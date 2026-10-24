@@ -27,6 +27,10 @@ export class LspClient {
     private handlers = new Map<string, Handler>();
     private writeQueue: Promise<void> = Promise.resolve();
     private versions = new Map<string, number>();
+    // True once the server has answered `initialize`. Requests before then fail.
+    ready = false;
+    // Documents opened before the server was ready; sent as soon as it is.
+    private pendingDocs = new Map<string, string>();
 
     constructor(private argv: string[], private rootUri: string) {}
 
@@ -56,16 +60,37 @@ export class LspClient {
                 textDocument: {
                     synchronization: { didSave: true },
                     publishDiagnostics: {},
-                    completion: { completionItem: { snippetSupport: false } },
+                    completion: {
+                        contextSupport: true,
+                        completionItem: {
+                            snippetSupport: false,
+                            documentationFormat: ['markdown', 'plaintext'],
+                            resolveSupport: {
+                                properties: ['additionalTextEdits', 'documentation', 'detail'],
+                            },
+                        },
+                    },
                     hover: { contentFormat: ['markdown', 'plaintext'] },
+                    signatureHelp: {
+                        signatureInformation: {
+                            documentationFormat: ['markdown', 'plaintext'],
+                            parameterInformation: { labelOffsetSupport: true },
+                            activeParameterSupport: true,
+                        },
+                    },
+                    definition: { linkSupport: true },
                 },
             },
         });
         this.notify('initialized', {});
+        this.ready = true;
+        for (const [uri, text] of this.pendingDocs) this.didOpen(uri, text);
+        this.pendingDocs.clear();
     }
 
     // ---- Document sync ----
     didOpen(uri: string, text: string) {
+        if (!this.ready) { this.pendingDocs.set(uri, text); return; }
         this.versions.set(uri, 1);
         this.notify('textDocument/didOpen', {
             textDocument: { uri, languageId: 'dart', version: 1, text },
@@ -74,6 +99,10 @@ export class LspClient {
 
     // Sends the full text each time. Simple and accepted by the Dart server.
     didChange(uri: string, text: string) {
+        if (!this.ready) {
+            if (this.pendingDocs.has(uri)) this.pendingDocs.set(uri, text);
+            return;
+        }
         const version = (this.versions.get(uri) ?? 1) + 1;
         this.versions.set(uri, version);
         this.notify('textDocument/didChange', {
@@ -83,11 +112,13 @@ export class LspClient {
     }
 
     didClose(uri: string) {
+        if (!this.ready) { this.pendingDocs.delete(uri); return; }
         this.versions.delete(uri);
         this.notify('textDocument/didClose', { textDocument: { uri } });
     }
 
     async stop() {
+        this.ready = false;
         try { await this.request('shutdown', undefined); } catch { /* ignore */ }
         this.notify('exit', undefined);
         this.proc?.force_exit();
@@ -163,7 +194,12 @@ export class LspClient {
                 : null;
             this.send({ jsonrpc: '2.0', id: msg.id, result });
         } else if (msg.method !== undefined) {
-            this.handlers.get(msg.method)?.(msg.params);
+            // A failing handler must never kill the read loop.
+            try {
+                this.handlers.get(msg.method)?.(msg.params);
+            } catch (e) {
+                console.error(`LSP handler for ${msg.method} failed:`, e);
+            }
         } else if (msg.id !== undefined) {
             const p = this.pending.get(msg.id);
             if (!p) return;

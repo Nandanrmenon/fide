@@ -9,10 +9,14 @@ function ensureTag(buffer: Gtk.TextBuffer, name: string, color: string): Gtk.Tex
     if (existing) return existing;
     const rgba = new Gdk.RGBA();
     rgba.parse(color);
-    return (buffer as any).create_tag(name, {
+    // GTK4 has no create_tag() in GJS; build the tag and add it to the table.
+    const tag = new Gtk.TextTag({
+        name,
         underline: Pango.Underline.ERROR,
         underline_rgba: rgba,
     });
+    buffer.get_tag_table().add(tag);
+    return tag;
 }
 
 // GTK 4.20 changed this method from returning an iter to returning [ok, iter].

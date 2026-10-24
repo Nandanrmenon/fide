@@ -4,7 +4,7 @@ import System from 'system';
 import { IdeWindow } from './window.js';
 
 const app = new Adw.Application({
-    application_id: 'dev.example.FlutterIde',
+    application_id: 'io.github.nahnah.Fide',
     flags: Gio.ApplicationFlags.DEFAULT_FLAGS,
 });
 

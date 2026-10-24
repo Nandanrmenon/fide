@@ -1,0 +1,23 @@
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect x="8" y="24" width="104" height="80" rx="12" fill="url(#paint0_linear_3_2)"/>
+<rect x="8" y="24" width="104" height="72" rx="12" fill="#1C71D8"/>
+<path d="M20 24H100C108 24 112 28 112 36V40H8V36C8 28 12 24 20 24Z" fill="#62A0EA"/>
+<rect x="20" y="30" width="24" height="4" rx="2" fill="white"/>
+<path d="M34 48L38 52L28 62L38 72L34 76L20 62L34 48Z" fill="white"/>
+<path d="M54 48L68 62L54 76L50 72L60 62L50 52L54 48Z" fill="white"/>
+<rect x="24" y="84" width="24" height="4" rx="2" fill="#99E5FF"/>
+<rect x="52" y="84" width="12" height="4" rx="2" fill="#62A0EA"/>
+<rect x="76" y="44" width="44" height="72" rx="10" fill="#C0BFBC"/>
+<rect x="76" y="44" width="44" height="66" rx="10" fill="#F6F5F4"/>
+<rect x="82" y="50" width="32" height="48" rx="5" fill="#33B9E8"/>
+<path d="M100 56L88 76H98L94 91L108 69H98L100 56Z" fill="white"/>
+<rect x="92" y="103" width="12" height="3" rx="1.5" fill="#77767B"/>
+<defs>
+<linearGradient id="paint0_linear_3_2" x1="8" y1="64" x2="112" y2="64" gradientUnits="userSpaceOnUse">
+<stop stop-color="#3584E4"/>
+<stop offset="0.18" stop-color="#1A5FB4"/>
+<stop offset="0.82" stop-color="#1A5FB4"/>
+<stop offset="1" stop-color="#3584E4"/>
+</linearGradient>
+</defs>
+</svg>

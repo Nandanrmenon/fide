@@ -1,0 +1,80 @@
+# Fide - Flutter IDE for Linux
+Fide is a lightweigth, native GTK4 & libadwaita IDE designed specifically for Flutter developement on Linux. Built with performance and GNOME HIG (Human Interface Guidelines) in mind, Fide provides a clean, distraction-free environment with an Xcode-inspired dashboard, multi-step project creation wizards, and deep desktop integration.
+
+> [!CAUTION]
+> Project Status & Disclaimer.
+> This project was built with the assistance of Large Language Models (LLMs) as a way to explore native app development. It’s an experimental release—while it works well for my use cases, you may encounter edge cases or unexpected bugs.
+
+## Screenshots
+
+| | |
+| :---: | :---: |
+| ![Screenshot 1](assets/s1.png) | ![Screenshot 2](assets/s2.png) |
+| ![Screenshot 3](assets/s3.png) | ![Screenshot 4](assets/s4.png) |
+| ![Screenshot 5](assets/s5.png) | ![Screenshot 6](assets/s6.png) |
+| ![Screenshot 7](assets/s7.png) | ![Screenshot 8](assets/s8.png) |
+| ![Screenshot 9](assets/s9.png) | ![Screenshot 10](assets/s10.png) |
+
+## Key Features
+
+- Interactive Project Creation Wizard: A guided multi-step flow to bootstrap new Flutter projects:
+    - Project naming (`snake_case`) and organization namespace/domain (e.g., `com.example`).
+    - Template selection (`app`, `package`, `plugin`, `skeleton`), complete with smart handling for pure Dart packages (automatically bypassing incompatible platform flags).
+    - Target platform configuration checkboxes (`Android`, `iOS`, `Linux`, `macOS`, `Windows`, `Web`).
+- Advanced Tabbed Interface
+    - Seamlessly manage multiple open files with GNOME's native tab bar.
+    - Fast switching, clean layout, and quick file closure handling.
+- Language Server Protocol (LSP) Integration:
+    - Real-time code diagnostics, autocomplete suggestions, and code navigation powered directly by the Dart/Flutter language server.
+- Integrated Terminal & Task Output:
+    - Dedicated build, run, and task output panels with real-time subprocess pipe streaming.
+    - Instantly track compilation logs, error output, and package installation progress without leaving the IDE.
+- Granular Editor Customization:
+    - Toggle Line Numbers and Current Line Highlighting for optimal readability.
+    - Configure Auto-Indentation and choose between tabs or spaces with custom Tab Widths (2, 4, or 8 spaces).
+- Background Auto-Save:
+    - Optional non-blocking background auto-save timer ensuring your modifications are preserved automatically every 5 seconds.
+
+## Tech Stack
+- Language: TypeScript (compiled via GJS / GNOME JavaScript)
+- UI Toolkit: GTK 4 & Libadwaita (`Adw`)
+- Core Tooling: Flutter SDK, Gio, GLib
+
+## Getting Started
+### Prerequisites
+Ensure you have the following packages installed on your Linux system (Arch Linux example):
+- `gjs`
+- `gtk4`
+- `libadwaita`
+- `nodejs` & `npm` (for building)
+- `flutter` (Flutter SDK installed and available in your PATH)
+
+### Development Setup
+
+1. Clone the repository
+```bash
+git clone https://github.com/yourusername/fide.git
+cd fide
+```
+2. Install dependencies and build
+```bash
+npm install
+npm run build
+```
+3. Run the application
+```bash
+npm start
+```
+
+### Packaging & Installation (Arch Linux)
+Fide includes support for packaging via an Arch Linux `PKGBUILD`.
+
+Build and install the package locally using makepkg:
+
+```bash
+makepkg -si
+```
+
+## Contributing
+
+Contributions, issues, and feature requests are welcome! Feel free to check the [issues page.](https://gitlab.com/nahnah/fide/issues)

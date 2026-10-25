@@ -12,6 +12,7 @@ import { LspClient } from './lsp/client.js';
 import { findDart, findFlutter, flutterFromSdk, loadConfiguredFlutter, saveConfiguredFlutter } from './flutter/sdk.js';
 import { applyDiagnostics } from './editor/diagnostics.js';
 import { Intellisense, iterAtLsp } from './editor/intellisense.js';
+import { IndentGuideView } from './editor/indent-guides.js';
 
 const SKIP_DIRS = new Set(['.dart_tool', '.git', 'node_modules']);
 
@@ -72,6 +73,17 @@ function ensureCss() {
             font-weight: bold;
             padding: 4px 8px;
         }
+        gtksourceview .space-drawing {
+            color: alpha(currentColor, 0.15);
+        }
+        .git-modified {
+            color: @warning_color;
+            font-weight: bold;
+        }
+        .git-untracked {
+            color: @success_color;
+            font-weight: bold;
+        }
     `;
     const provider = new Gtk.CssProvider();
     if ((provider as any).load_from_string) (provider as any).load_from_string(css);
@@ -83,6 +95,59 @@ function ensureCss() {
 
 const HISTORY_FILE = GLib.build_filenamev([GLib.get_user_config_dir(), 'fide', 'recent-projects.json']);
 const MODIFIED_ICON = Gio.ThemedIcon.new('media-record-symbolic');
+const STATE_FILE = GLib.build_filenamev([GLib.get_user_config_dir(), 'fide', 'workspace-states.json']);
+const CONFIG_FILE = GLib.build_filenamev([GLib.get_user_config_dir(), 'fide', 'config.json']);
+
+interface AppConfig {
+    autoSave?: boolean;
+}
+
+function loadConfig(): AppConfig {
+    try {
+        const [, bytes] = GLib.file_get_contents(CONFIG_FILE);
+        const data = JSON.parse(new TextDecoder().decode(bytes));
+        return data && typeof data === 'object' ? data : {};
+    } catch {
+        return {};
+    }
+}
+
+function saveConfig(config: AppConfig) {
+    try {
+        GLib.mkdir_with_parents(GLib.path_get_dirname(CONFIG_FILE), 0o755);
+        GLib.file_set_contents(CONFIG_FILE, JSON.stringify(config));
+    } catch (e) {
+        console.error('Could not save configuration:', e);
+    }
+}
+
+interface WorkspaceState {
+    openFiles: string[]; // file URIs
+    activeUri?: string;
+    expandedFolders: string[]; // relative paths or folder names
+    cursors: Record<string, { line: number; character: number }>;
+}
+
+function loadAllStates(): Record<string, WorkspaceState> {
+    try {
+        const [, bytes] = GLib.file_get_contents(STATE_FILE);
+        const data = JSON.parse(new TextDecoder().decode(bytes));
+        return data && typeof data === 'object' ? data : {};
+    } catch {
+        return {};
+    }
+}
+
+function saveWorkspaceState(projectPath: string, state: WorkspaceState) {
+    try {
+        const all = loadAllStates();
+        all[projectPath] = state;
+        GLib.mkdir_with_parents(GLib.path_get_dirname(STATE_FILE), 0o755);
+        GLib.file_set_contents(STATE_FILE, JSON.stringify(all));
+    } catch (e) {
+        console.error('Could not save workspace state:', e);
+    }
+}
 
 const isDart = (file: Gio.File) => /\.dart$/.test(file.get_basename() ?? '');
 
@@ -161,7 +226,8 @@ export class IdeWindow extends Adw.ApplicationWindow {
     private _stack: Gtk.Stack;
     private _split: Adw.OverlaySplitView;
     private _rightSplit: Adw.OverlaySplitView;
-    private _profileDropdown: Gtk.DropDown;
+    private _profileMenuBtn!: Gtk.MenuButton;
+    private _selectedProfile = 'Debug';
     private _paned: Gtk.Paned;
     private _panelBox: Gtk.Box;
     private _panelStack: Adw.ViewStack;
@@ -181,18 +247,23 @@ export class IdeWindow extends Adw.ApplicationWindow {
     private _items = new Map<Gtk.ListBoxRow, TreeItem>();
     private _treeItems: TreeItem[] = [];
     private _expandedFolders = new Set<string>();
+    private _fileSearchEntry!: Gtk.SearchEntry;
+    private _fileSearchQuery = '';
     private _runButton: Gtk.Button;
-    private _deviceDropdown: Gtk.DropDown;
-    private _deviceModel: Gtk.StringList;
+    private _deviceMenuBtn!: Gtk.MenuButton;
     private _devices: string[] = [];
+    private _deviceEntries: Array<{ id: string; name: string; running: boolean; isEmulator: boolean }> = [];
+    private _selectedDeviceIndex = 0;
     private _flutter: string | null = loadConfiguredFlutter() ?? findFlutter();
     private _project: Gio.File | null = null;
     private _runProject: Gio.File | null = null;
     private _runProcess: Gio.Subprocess | null = null;
     private _runStdin: Gio.OutputStream | null = null;
     private _terminalWidget: Vte.Terminal | null = null;
+    // git status tracking map: relative file path -> status code ('M', 'A', 'U', 'D', etc.)
+    private _gitStatuses = new Map<string, string>();
     // auto-save
-    private _autoSaveEnabled = false;
+    private _autoSaveEnabled = loadConfig().autoSave ?? false;
     private _autoSaveTimer = 0;
     // editor find / replace
     private _findSettings = new GtkSource.SearchSettings({ wrap_around: true });
@@ -235,6 +306,10 @@ export class IdeWindow extends Adw.ApplicationWindow {
     constructor(app: Adw.Application) {
         super({ application: app, default_width: 500, default_height: 650, title: 'Flutter IDE' });
         ensureCss();
+
+        if (this._autoSaveEnabled) {
+            this._startAutoSaveTimer();
+        }
 
         // --- Tabs (libadwaita) ---
         this._tabView = new Adw.TabView({ vexpand: true, hexpand: true });
@@ -281,7 +356,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
 
         // --- Bottom panel (stack + paned split) and footer action bar ---
         const PANELS: [string, string, string][] = [
-            ['debug', 'Debug Console', 'bug-symbolic'],
+            ['debug', 'Debug Console', 'applications-engineering-symbolic'],
             ['problems', 'Problems', 'dialog-warning-symbolic'],
             ['output', 'Output', 'view-list-symbolic'],
             ['terminal', 'Terminal', 'utilities-terminal-symbolic'],
@@ -338,7 +413,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         // --- Left Sidebar (Files & Git) ---
         this._list = new Gtk.ListBox({ selection_mode: Gtk.SelectionMode.SINGLE });
         this._list.add_css_class('navigation-sidebar');
-        
+
         this._list.connect('row-selected', (_l, row) => {
             if (!row) return;
             const item = this._items.get(row);
@@ -366,6 +441,20 @@ export class IdeWindow extends Adw.ApplicationWindow {
             hscrollbar_policy: Gtk.PolicyType.NEVER,
         });
 
+        // Files view container with file search entry at the top
+        this._fileSearchEntry = new Gtk.SearchEntry({
+            placeholder_text: 'Filter files…',
+            margin_start: 8, margin_end: 8, margin_top: 6, margin_bottom: 6,
+        });
+        this._fileSearchEntry.connect('search-changed', () => {
+            this._fileSearchQuery = this._fileSearchEntry.get_text().trim().toLowerCase();
+            this._renderTree();
+        });
+
+        const filesBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, vexpand: true });
+        filesBox.append(this._fileSearchEntry);
+        filesBox.append(sidebarScroll);
+
         this._projectTitleBtn = new Gtk.MenuButton({
             label: 'Flutter IDE',
             tooltip_text: 'Project & Recent Projects',
@@ -378,12 +467,29 @@ export class IdeWindow extends Adw.ApplicationWindow {
         sidebarHeader.pack_end(this._createMenuButton());
 
         const leftSidebarStack = new Adw.ViewStack();
-        leftSidebarStack.add_titled_with_icon(sidebarScroll, 'files', 'Files', 'folder-symbolic');
-        leftSidebarStack.add_titled_with_icon(this._buildGitPanel(), 'git', 'Git', 'git-symbolic');
-        
+        leftSidebarStack.add_titled_with_icon(filesBox, 'files', 'Files', 'folder-symbolic');
+        leftSidebarStack.add_titled_with_icon(this._buildGitPanel(), 'git', 'Source Control', 'git-branch-symbolic');
+
+        // Adw.ViewSwitcher for native tab-switching at the top
+        const viewSwitcher = new Adw.ViewSwitcher({
+            stack: leftSidebarStack,
+            policy: Adw.ViewSwitcherPolicy.WIDE,
+            hexpand: true,
+        });
+
+        const switcherTopBar = new Gtk.Box({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            halign: Gtk.Align.FILL,
+            margin_top: 4,
+            margin_bottom: 4,
+            margin_start: 8,
+            margin_end: 8,
+        });
+        switcherTopBar.append(viewSwitcher);
+
         const sidebarView = new Adw.ToolbarView({ content: leftSidebarStack });
         sidebarView.add_top_bar(sidebarHeader);
-        sidebarView.add_bottom_bar(new Adw.ViewSwitcherBar({ stack: leftSidebarStack, reveal: true }));
+        sidebarView.add_top_bar(switcherTopBar);
 
         // --- Content Area & Right Sidebar (Search) ---
         const sidebarToggle = new Gtk.ToggleButton({
@@ -391,27 +497,42 @@ export class IdeWindow extends Adw.ApplicationWindow {
             tooltip_text: 'Show or hide sidebar (Ctrl+B)',
         });
 
-        this._profileDropdown = new Gtk.DropDown({
-            model: new Gtk.StringList({ strings: ['Debug', 'Profile', 'Release'] }),
+        this._profileMenuBtn = new Gtk.MenuButton({
+            label: 'Debug',
             tooltip_text: 'Run profile',
+            valign: Gtk.Align.CENTER,
         });
-        this._deviceModel = new Gtk.StringList({ strings: ['No devices found'] });
-        this._deviceDropdown = new Gtk.DropDown({
-            model: this._deviceModel,
-            tooltip_text: 'Device to run on',
+        this._updateProfileMenu();
+
+        this._deviceMenuBtn = new Gtk.MenuButton({
+            child: new Adw.ButtonContent({
+                icon_name: 'phone-symbolic',
+                label: 'No devices found',
+                use_underline: false
+            }),
+            tooltip_text: 'Select device or start emulator',
+            valign: Gtk.Align.CENTER,
         });
-        this._deviceDropdown.set_enable_search(true);
+        this._updateDeviceMenu();
+
         this._runButton = new Gtk.Button({
             icon_name: 'media-playback-start-symbolic',
             tooltip_text: 'Run Flutter application (F5)',
         });
         this._runButton.add_css_class('run-start');
         this._runButton.connect('clicked', () => this._runApp());
-        const runControls = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL });
-        runControls.add_css_class('linked');
-        runControls.append(this._profileDropdown);
-        runControls.append(this._deviceDropdown);
-        runControls.append(this._runButton);
+
+        // Group 1: Profile, Devices, and Actions Menu grouped together
+        const primaryControls = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL});
+        primaryControls.add_css_class('linked');
+        primaryControls.append(this._profileMenuBtn);
+        primaryControls.append(this._deviceMenuBtn);
+        primaryControls.append(this._createProjectMenuButton());
+
+        // Group 2: Run / Stop & Live Reload Controls placed right of Group 1
+        const runControlsBox = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL });
+        runControlsBox.add_css_class('linked');
+        runControlsBox.append(this._runButton);
 
         this._reloadButton = new Gtk.Button({
             icon_name: 'view-refresh-symbolic',
@@ -430,9 +551,11 @@ export class IdeWindow extends Adw.ApplicationWindow {
         this._liveControls.append(this._reloadButton);
         this._liveControls.append(this._restartButton);
 
-        const headerCentre = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
-        headerCentre.append(runControls);
+        const headerCentre = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 12 });
+        headerCentre.append(primaryControls);
+        headerCentre.append(runControlsBox);
         headerCentre.append(this._liveControls);
+
         const contentHeader = new Adw.HeaderBar({ title_widget: headerCentre });
         contentHeader.pack_start(sidebarToggle);
 
@@ -443,7 +566,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
         contentHeader.pack_end(searchToggle);
 
         this._taskSpinner = new Gtk.Spinner({ visible: false, tooltip_text: 'A project task is running' });
-        contentHeader.pack_end(this._createProjectMenuButton());
         contentHeader.pack_end(this._taskSpinner);
 
         const editorContent = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
@@ -454,8 +576,8 @@ export class IdeWindow extends Adw.ApplicationWindow {
         contentView.add_bottom_bar(footer);
 
         // Right Search Sidebar Setup
-        const searchHeader = new Adw.HeaderBar({ 
-            title_widget: new Gtk.Label({ label: 'Search' }) 
+        const searchHeader = new Adw.HeaderBar({
+            title_widget: new Gtk.Label({ label: 'Search' })
         });
         const searchSidebarView = new Adw.ToolbarView({ content: this._buildSearchPanel() });
         searchSidebarView.add_top_bar(searchHeader);
@@ -479,7 +601,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         });
         this._split.bind_property('show-sidebar', sidebarToggle, 'active',
             GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE);
-        
+
         this._dashboard = this._createDashboard();
         this._ide = this._split;
         this.set_content(this._dashboard);
@@ -490,6 +612,70 @@ export class IdeWindow extends Adw.ApplicationWindow {
             this._closeProject();
             return false;
         });
+    }
+
+    private _updateProfileMenu() {
+        const popoverBox = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL,
+            spacing: 4,
+            margin_top: 6, margin_bottom: 6, margin_start: 6, margin_end: 6
+        });
+
+        const profiles = ['Debug', 'Profile', 'Release'];
+        const popover = this._profileMenuBtn.get_popover();
+
+        for (const profile of profiles) {
+            const isSelected = profile === this._selectedProfile;
+            const rowContent = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6 });
+            const checkIcon = new Gtk.Image({
+                icon_name: 'object-select-symbolic',
+                visible: isSelected
+            });
+
+            const label = new Gtk.Label({ label: profile, xalign: 0, hexpand: true });
+
+            rowContent.append(checkIcon);
+            rowContent.append(label);
+
+            const btn = new Gtk.Button({
+                child: rowContent,
+                hexpand: true,
+                halign: Gtk.Align.FILL
+            });
+            btn.add_css_class('flat');
+
+            btn.connect('clicked', () => {
+                this._selectedProfile = profile;
+                this._profileMenuBtn.set_label(profile);
+                popover?.popdown();
+                this._updateProfileMenu();
+            });
+            popoverBox.append(btn);
+        }
+
+        const newPopover = new Gtk.Popover();
+        newPopover.set_child(popoverBox);
+        this._profileMenuBtn.set_popover(newPopover);
+    }
+
+    private _refreshGitStatuses() {
+        if (!this._project || !this._project.get_path()) return;
+        try {
+            this._gitStatuses.clear();
+            const [, stdout] = GLib.spawn_command_line_sync(`git -C "${this._project.get_path()}" status --porcelain`);
+            if (stdout) {
+                const text = new TextDecoder().decode(stdout);
+                const lines = text.split('\n');
+                for (const line of lines) {
+                    if (line.length < 3) continue;
+                    const status = line.slice(0, 2).trim();
+                    const filePath = line.slice(3).trim();
+                    this._gitStatuses.set(filePath, status);
+                }
+            }
+        } catch (e) {
+            console.error('Failed to update git status:', e);
+        }
     }
 
     private _buildGitPanel(): Gtk.Widget {
@@ -533,6 +719,11 @@ export class IdeWindow extends Adw.ApplicationWindow {
     private _gitCommit(message: string) {
         if (!message.trim()) return;
         this._runTask(`git commit -am "${message}"`, ['commit', '-am', message]);
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
+            this._refreshGitStatuses();
+            this._renderTree();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     private _createNewItemMenuButton(): Gtk.MenuButton {
@@ -555,11 +746,27 @@ export class IdeWindow extends Adw.ApplicationWindow {
     }
 
     private _closeProject() {
-        if (this._autoSaveTimer) {
-            GLib.source_remove(this._autoSaveTimer);
-            this._autoSaveTimer = 0;
-            this._autoSaveEnabled = false;
+        if (this._project && this._project.get_path()) {
+            const projectPath = this._project.get_path()!;
+            const openFiles = [...this._tabs.keys()];
+            const activeUri = this._currentTab ? this._currentTab.file.get_uri() : undefined;
+
+            const expandedFolders: string[] = [];
+            for (const uri of this._expandedFolders) {
+                const folderFile = Gio.File.new_for_uri(uri);
+                const rel = this._project.get_relative_path(folderFile);
+                if (rel) expandedFolders.push(rel);
+            }
+
+            const cursors: Record<string, { line: number; character: number }> = {};
+            for (const [uri, tab] of this._tabs.entries()) {
+                const cursorIter = iterOf(tab.buffer.get_iter_at_mark(tab.buffer.get_insert()));
+                cursors[uri] = { line: cursorIter.get_line(), character: cursorIter.get_line_offset() };
+            }
+
+            saveWorkspaceState(projectPath, { openFiles, activeUri, expandedFolders, cursors });
         }
+
         void this._lsp?.stop();
         this._lsp = null;
         this._runProcess?.force_exit();
@@ -576,12 +783,9 @@ export class IdeWindow extends Adw.ApplicationWindow {
         this._pageTabs.clear();
         this._clearAllPanels();
         this._projectTitleBtn.set_label('Flutter IDE');
-        
-        // Recreate the dashboard so it loads the latest history (including new projects)
+
         this._dashboard = this._createDashboard();
         this.set_content(this._dashboard);
-        
-        // Shrink window frame back to narrow dashboard view and center it
         this.set_default_size(500, 650);
 
         this._setProjectActions(false);
@@ -589,14 +793,10 @@ export class IdeWindow extends Adw.ApplicationWindow {
 
     private _toggleAutoSave() {
         this._autoSaveEnabled = !this._autoSaveEnabled;
+        saveConfig({ autoSave: this._autoSaveEnabled });
+
         if (this._autoSaveEnabled) {
-            this._autoSaveTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5, () => {
-                if (!this._autoSaveEnabled) return GLib.SOURCE_REMOVE;
-                for (const tab of this._tabs.values()) {
-                    if (tab.modified) this._saveTab(tab);
-                }
-                return GLib.SOURCE_CONTINUE;
-            });
+            this._startAutoSaveTimer();
         } else {
             if (this._autoSaveTimer) {
                 GLib.source_remove(this._autoSaveTimer);
@@ -604,6 +804,17 @@ export class IdeWindow extends Adw.ApplicationWindow {
             }
         }
         this._updateProjectTitleMenu();
+    }
+
+    private _startAutoSaveTimer() {
+        if (this._autoSaveTimer) return;
+        this._autoSaveTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5, () => {
+            if (!this._autoSaveEnabled) return GLib.SOURCE_REMOVE;
+            for (const tab of this._tabs.values()) {
+                if (tab.modified) this._saveTab(tab);
+            }
+            return GLib.SOURCE_CONTINUE;
+        });
     }
 
     private _updateProjectTitleMenu() {
@@ -622,7 +833,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
             for (let i = 0; i < paths.length; i++) {
                 const p = paths[i];
                 const basename = Gio.File.new_for_path(p).get_basename() ?? p;
-                
+
                 const projectSubmenu = new Gio.Menu();
                 projectSubmenu.append('Open in Same Window', `win.open-recent("${p}")`);
 
@@ -723,10 +934,9 @@ export class IdeWindow extends Adw.ApplicationWindow {
             return;
         }
 
-        // Step 1: Name & Organization Namespace
         const nameEntry = new Gtk.Entry({ placeholder_text: 'my_flutter_app', activates_default: true });
         const orgEntry = new Gtk.Entry({ text: 'com.example', activates_default: true });
-        
+
         const box = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 8 });
         box.append(new Gtk.Label({ label: 'Project Name (snake_case):', xalign: 0 }));
         box.append(nameEntry);
@@ -757,7 +967,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
     }
 
     private _promptNewProjectTemplate(name: string, org: string) {
-        // Step 2: Project Template Selection
         const templateDropdown = new Gtk.DropDown({
             model: new Gtk.StringList({ strings: ['Application (app)', 'Package (package)', 'Plugin (plugin)', 'Skeleton App (skeleton)'] })
         });
@@ -787,7 +996,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
     }
 
     private _promptNewProjectPlatforms(name: string, org: string, template: string) {
-        // Packages are pure Dart and do not support platform flags
         const isPackage = template === 'package';
 
         const platformChecks: Record<string, Gtk.CheckButton> = {
@@ -800,11 +1008,11 @@ export class IdeWindow extends Adw.ApplicationWindow {
         };
 
         const platformsBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 4 });
-        platformsBox.append(new Gtk.Label({ 
-            label: isPackage ? 'Packages are pure Dart and do not target specific platforms.' : 'Target Platforms:', 
-            xalign: 0 
+        platformsBox.append(new Gtk.Label({
+            label: isPackage ? 'Packages are pure Dart and do not target specific platforms.' : 'Target Platforms:',
+            xalign: 0
         }));
-        
+
         const grid = new Gtk.Grid({ column_spacing: 16, row_spacing: 4 });
         if (!isPackage) {
             let i = 0;
@@ -843,7 +1051,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
                     this._appendPanel('output', `Creating Flutter project "${name}" (org: ${org}, template: ${template})...`);
 
                     const args = ['create', `--org=${org}`, `--template=${template}`];
-                    // Only pass platforms if it's not a package template
                     if (!isPackage && selectedPlatforms.length > 0) {
                         args.push(`--platforms=${selectedPlatforms.join(',')}`);
                     }
@@ -935,17 +1142,17 @@ export class IdeWindow extends Adw.ApplicationWindow {
         for (const path of paths) {
             const row = new Gtk.ListBoxRow();
             const box = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 12, margin_top: 8, margin_bottom: 8, margin_start: 12, margin_end: 12 });
-            
+
             const textBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, hexpand: true, valign: Gtk.Align.CENTER });
             const folderName = Gio.File.new_for_path(path).get_basename() ?? path;
-            
+
             const titleLabel = new Gtk.Label({ label: folderName, xalign: 0, ellipsize: Pango.EllipsizeMode.MIDDLE });
             titleLabel.add_css_class('heading');
-            
+
             const subLabel = new Gtk.Label({ label: path, xalign: 0, ellipsize: Pango.EllipsizeMode.MIDDLE });
             subLabel.add_css_class('dim-label');
             subLabel.add_css_class('caption');
-            
+
             textBox.append(titleLabel);
             textBox.append(subLabel);
 
@@ -975,17 +1182,15 @@ export class IdeWindow extends Adw.ApplicationWindow {
         const empty = new Gtk.Label({ label: paths.length ? '' : 'No recent projects', margin_top: 4 });
         empty.add_css_class('dim-label');
 
-        // Create New Project Button with icon and label (no ellipsis)
         const newProjContent = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, halign: Gtk.Align.CENTER });
         newProjContent.append(new Gtk.Image({ icon_name: 'folder-new-symbolic' }));
         newProjContent.append(new Gtk.Label({ label: 'New Project' }));
-        
+
         const newProjButton = new Gtk.Button({ child: newProjContent, hexpand: true });
         newProjButton.add_css_class('pill');
         newProjButton.add_css_class('suggested-action');
         newProjButton.connect('clicked', () => this._promptNewProject());
 
-        // Open Folder Button with icon and label (no ellipsis)
         const openContent = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, halign: Gtk.Align.CENTER });
         openContent.append(new Gtk.Image({ icon_name: 'folder-open-symbolic' }));
         openContent.append(new Gtk.Label({ label: 'Open Folder' }));
@@ -994,13 +1199,12 @@ export class IdeWindow extends Adw.ApplicationWindow {
         openButton.add_css_class('pill');
         openButton.connect('clicked', () => this._pickFolder());
 
-        // Placed side by side in a horizontal row box with spacing
         const btnBox = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8, hexpand: true });
         btnBox.append(newProjButton);
         btnBox.append(openButton);
 
         const listContainer = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, width_request: 360 });
-        
+
         const heading = new Gtk.Label({ label: 'Recent Projects', xalign: 0 });
         heading.add_css_class('heading');
         listContainer.append(heading);
@@ -1008,21 +1212,21 @@ export class IdeWindow extends Adw.ApplicationWindow {
         listContainer.append(empty);
         if (paths.length > 0) listContainer.append(list);
 
-        const body = new Gtk.Box({ 
-            orientation: Gtk.Orientation.VERTICAL, 
-            spacing: 16, 
-            halign: Gtk.Align.CENTER, 
-            valign: Gtk.Align.CENTER, 
-            vexpand: true, 
+        const body = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL,
+            spacing: 16,
+            halign: Gtk.Align.CENTER,
+            valign: Gtk.Align.CENTER,
+            vexpand: true,
             hexpand: true,
             width_request: 380,
         });
 
         let iconPath = '';
         const possiblePaths = [
-            '/usr/share/fide/assets/fide.svg',                                      // Production (Arch package)
-            GLib.build_filenamev([GLib.get_current_dir(), 'assets', 'fide.svg']),     // Dev (if run from project root)
-            GLib.build_filenamev([GLib.get_current_dir(), '..', 'assets', 'fide.svg']), // Dev (if run from dist/)
+            '/usr/share/fide/assets/fide.svg',
+            GLib.build_filenamev([GLib.get_current_dir(), 'assets', 'fide.svg']),
+            GLib.build_filenamev([GLib.get_current_dir(), '..', 'assets', 'fide.svg']),
         ];
 
         for (const p of possiblePaths) {
@@ -1040,7 +1244,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
         const titleLabel = new Gtk.Label({ label: 'Fide', css_classes: ['title-1'] });
         titleLabel.set_halign(Gtk.Align.CENTER);
 
-        // Subheading added under Fide title
         const subtitleLabel = new Gtk.Label({ label: 'IDE for Flutter', css_classes: ['dim-label'] });
         subtitleLabel.set_halign(Gtk.Align.CENTER);
         subtitleLabel.set_margin_bottom(4);
@@ -1058,7 +1261,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         view.add_top_bar(header);
         return view;
     }
-    
+
     private _showPanel(name: string | null) {
         this._activePanel = name;
         if (name) {
@@ -1093,15 +1296,14 @@ export class IdeWindow extends Adw.ApplicationWindow {
             default_height: 600,
         });
 
-        // --- Page 1: Appearance ---
-        const appearancePage = new Adw.PreferencesPage({ 
-            title: 'Appearance', 
-            icon_name: 'preferences-desktop-appearance-symbolic' 
+        const appearancePage = new Adw.PreferencesPage({
+            title: 'Appearance',
+            icon_name: 'preferences-desktop-appearance-symbolic'
         });
 
         const themeGroup = new Adw.PreferencesGroup({ title: 'Theme and Style' });
         const colorSchemeRow = new Adw.ActionRow({ title: 'Color Scheme' });
-        
+
         const styleManager = Adw.StyleManager.get_default();
         const colorSchemeDropdown = new Gtk.DropDown({
             model: new Gtk.StringList({ strings: ['System Default', 'Force Light', 'Force Dark'] }),
@@ -1113,14 +1315,14 @@ export class IdeWindow extends Adw.ApplicationWindow {
                 return 0;
             })(),
         });
-        
+
         colorSchemeDropdown.connect('notify::selected', () => {
             const sel = colorSchemeDropdown.get_selected();
             if (sel === 0) styleManager.set_color_scheme(Adw.ColorScheme.DEFAULT);
             else if (sel === 1) styleManager.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT);
             else if (sel === 2) styleManager.set_color_scheme(Adw.ColorScheme.FORCE_DARK);
         });
-        
+
         colorSchemeRow.add_suffix(colorSchemeDropdown);
         themeGroup.add(colorSchemeRow);
         appearancePage.add(themeGroup);
@@ -1132,16 +1334,15 @@ export class IdeWindow extends Adw.ApplicationWindow {
 
         prefWin.add(appearancePage);
 
-        // --- Page 2: Flutter & SDK ---
-        const flutterPage = new Adw.PreferencesPage({ 
-            title: 'Flutter and SDK', 
-            icon_name: 'applications-development-symbolic' 
+        const flutterPage = new Adw.PreferencesPage({
+            title: 'Flutter and SDK',
+            icon_name: 'applications-development-symbolic'
         });
-        
+
         const sdkGroup = new Adw.PreferencesGroup({ title: 'SDK Paths' });
-        const sdkRow = new Adw.ActionRow({ 
-            title: 'Flutter SDK Path', 
-            subtitle: this._flutter ?? 'Not configured' 
+        const sdkRow = new Adw.ActionRow({
+            title: 'Flutter SDK Path',
+            subtitle: this._flutter ?? 'Not configured'
         });
         const chooseSdk = new Gtk.Button({ label: 'Browse…', valign: Gtk.Align.CENTER });
         chooseSdk.connect('clicked', () => {
@@ -1153,9 +1354,9 @@ export class IdeWindow extends Adw.ApplicationWindow {
         flutterPage.add(sdkGroup);
 
         const flutterBehaviorGroup = new Adw.PreferencesGroup({ title: 'Workflow and Automation' });
-        const autoPubGetRow = new Adw.SwitchRow({ 
-            title: 'Auto Run Pub Get', 
-            subtitle: 'Automatically run pub get when pubspec.yaml is modified or saved' 
+        const autoPubGetRow = new Adw.SwitchRow({
+            title: 'Auto Run Pub Get',
+            subtitle: 'Automatically run pub get when pubspec.yaml is modified or saved'
         });
         autoPubGetRow.set_active(true);
         flutterBehaviorGroup.add(autoPubGetRow);
@@ -1163,10 +1364,9 @@ export class IdeWindow extends Adw.ApplicationWindow {
 
         prefWin.add(flutterPage);
 
-        // --- Page 3: Editor Settings ---
-        const editorPage = new Adw.PreferencesPage({ 
-            title: 'Editor', 
-            icon_name: 'text-x-generic-symbolic' 
+        const editorPage = new Adw.PreferencesPage({
+            title: 'Editor',
+            icon_name: 'text-x-generic-symbolic'
         });
 
         const displayGroup = new Adw.PreferencesGroup({ title: 'Display and Navigation' });
@@ -1181,7 +1381,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
 
         const formattingGroup = new Adw.PreferencesGroup({ title: 'Indentation and Spacing' });
         const spacesRow = new Adw.SwitchRow({ title: 'Insert Spaces Instead of Tabs', active: true });
-        
+
         const tabWidthRow = new Adw.ActionRow({ title: 'Tab Width' });
         const tabWidthDropdown = new Gtk.DropDown({
             model: new Gtk.StringList({ strings: ['2 spaces', '4 spaces', '8 spaces'] }),
@@ -1196,16 +1396,15 @@ export class IdeWindow extends Adw.ApplicationWindow {
 
         prefWin.add(editorPage);
 
-        // --- Page 4: Workspace & Environment ---
-        const workspacePage = new Adw.PreferencesPage({ 
-            title: 'Workspace', 
-            icon_name: 'folder-symbolic' 
+        const workspacePage = new Adw.PreferencesPage({
+            title: 'Workspace',
+            icon_name: 'folder-symbolic'
         });
 
         const saveGroup = new Adw.PreferencesGroup({ title: 'Saving and Backups' });
-        const autoSavePrefRow = new Adw.SwitchRow({ 
-            title: 'Background Auto-Save', 
-            subtitle: 'Automatically save modified files every 5 seconds' 
+        const autoSavePrefRow = new Adw.SwitchRow({
+            title: 'Background Auto-Save',
+            subtitle: 'Automatically save modified files every 5 seconds'
         });
         autoSavePrefRow.set_active(this._autoSaveEnabled);
         autoSavePrefRow.connect('notify::active', () => {
@@ -1223,11 +1422,11 @@ export class IdeWindow extends Adw.ApplicationWindow {
 
     private _promptCreateItem(isDirectory: boolean) {
         if (!this._project) return;
-        
+
         let targetDir = this._project;
         if (this._selectedItem) {
-            targetDir = this._selectedItem.directory 
-                ? this._selectedItem.file 
+            targetDir = this._selectedItem.directory
+                ? this._selectedItem.file
                 : (this._selectedItem.file.get_parent() ?? this._project);
         }
 
@@ -1247,7 +1446,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         dialog.set_response_appearance('create', Adw.ResponseAppearance.SUGGESTED);
         dialog.set_default_response('create');
         dialog.set_close_response('cancel');
-        
+
         dialog.connect('response', (_d: Adw.AlertDialog, id: string) => {
             if (id !== 'create') return;
             const name = entry.get_text().trim();
@@ -1266,6 +1465,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
                     stream.close(null);
                     this._openFile(newFile);
                 }
+                this._refreshGitStatuses();
                 this._refreshTree();
             } catch (e) {
                 console.error(`Could not create ${isDirectory ? 'folder' : 'file'}:`, e);
@@ -1300,6 +1500,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
                     item.file.delete(null);
                 }
                 this._selectedItem = null;
+                this._refreshGitStatuses();
                 this._refreshTree();
             } catch (e) {
                 console.error(`Could not delete item:`, e);
@@ -1323,8 +1524,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
         }
         dir.delete(null);
     }
-
-    // ---- Editor / tabs ----
 
     private _applyScheme(buffer: GtkSource.Buffer) {
         const id = Adw.StyleManager.get_default().dark ? 'Adwaita-dark' : 'Adwaita';
@@ -1362,7 +1561,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         buffer.set_text(text, -1);
         buffer.end_irreversible_action();
 
-        const view = new GtkSource.View({
+        const view = new IndentGuideView({
             buffer,
             show_line_numbers: true,
             highlight_current_line: true,
@@ -1374,6 +1573,9 @@ export class IdeWindow extends Adw.ApplicationWindow {
             top_margin: 6,
             left_margin: 6,
         });
+        const spaceDrawer = view.get_space_drawer();
+        spaceDrawer.set_enable_matrix(false);
+
         const scroll = new Gtk.ScrolledWindow({ child: view, vexpand: true, hexpand: true });
 
         const page = this._tabView.append(scroll);
@@ -1392,6 +1594,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
                     if (t) this._flushDidChange(t);
                 },
                 openLocation: (u, line, ch) => this._openLocation(u, line, ch),
+                applyWorkspaceEdit: (edit) => this.applyWorkspaceEdit(edit),
             });
         }
         this._syncSelection();
@@ -1411,6 +1614,57 @@ export class IdeWindow extends Adw.ApplicationWindow {
         if (isDart(tab.file)) this._lsp?.didClose(tab.file.get_uri());
         this._tabs.delete(tab.file.get_uri());
         this._pageTabs.delete(tab.page);
+    }
+
+    applyWorkspaceEdit(edit: any) {
+        if (!edit) return;
+        if (edit.changes) {
+            for (const [uri, edits] of Object.entries(edit.changes)) {
+                const file = Gio.File.new_for_uri(uri);
+                const tab = this._tabs.get(uri);
+                if (tab) {
+                    this._applyEditsToTab(tab, edits as any[]);
+                } else {
+                    try {
+                        this._openFile(file);
+                        const openedTab = this._tabs.get(uri);
+                        if (openedTab) {
+                            this._applyEditsToTab(openedTab, edits as any[]);
+                        }
+                    } catch (e) {
+                        console.error('Failed to apply workspace edit to file:', e);
+                    }
+                }
+            }
+        }
+        if (edit.documentChanges) {
+            for (const change of edit.documentChanges) {
+                if ('textDocument' in change && 'edits' in change) {
+                    const uri = change.textDocument.uri;
+                    const tab = this._tabs.get(uri);
+                    if (tab) {
+                        this._applyEditsToTab(tab, change.edits);
+                    }
+                }
+            }
+        }
+    }
+
+    private _applyEditsToTab(tab: EditorTab, edits: any[]) {
+        const sorted = [...edits].sort((a, b) =>
+            b.range.start.line - a.range.start.line ||
+            b.range.start.character - a.range.start.character);
+        tab.buffer.begin_user_action();
+        try {
+            for (const edit of sorted) {
+                const s = iterAtLsp(tab.buffer, edit.range.start);
+                const e = iterAtLsp(tab.buffer, edit.range.end);
+                tab.buffer.delete(s, e);
+                tab.buffer.insert(s, edit.newText, -1);
+            }
+        } finally {
+            tab.buffer.end_user_action();
+        }
     }
 
     private _syncSelection() {
@@ -1475,10 +1729,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         this._project = folder;
         this._setProjectActions(true);
         this.set_content(this._ide);
-        
-        // Expand window frame for full IDE workspace
         this.set_default_size(1400, 900);
-        
         this._stack.set_visible_child_name('loading');
 
         const basename = folder.get_basename() ?? 'Flutter IDE';
@@ -1486,9 +1737,57 @@ export class IdeWindow extends Adw.ApplicationWindow {
         this._updateProjectTitleMenu();
 
         const path = folder.get_path();
+        this._expandedFolders.clear();
+        this._treeItems = collectFiles(folder, this._showHidden);
+        this._refreshGitStatuses();
+
         if (path) {
-            const history = [path, ...loadHistory().filter(item => item !== path)].slice(0, 12);
-            saveHistory(history);
+            const allStates = loadAllStates();
+            const state = allStates[path];
+            if (state) {
+                if (Array.isArray(state.expandedFolders)) {
+                    for (const rel of state.expandedFolders) {
+                        const folderFile = folder.get_child(rel);
+                        if (folderFile.query_exists(null)) {
+                            this._expandedFolders.add(folderFile.get_uri());
+                        }
+                    }
+                }
+            }
+        }
+
+        this._renderTree();
+        this._syncSelection();
+
+        if (path) {
+            const allStates = loadAllStates();
+            const state = allStates[path];
+            if (state && Array.isArray(state.openFiles)) {
+                let activeTabToSelect: EditorTab | null = null;
+                for (const uri of state.openFiles) {
+                    try {
+                        const file = Gio.File.new_for_uri(uri);
+                        if (file.query_exists(null)) {
+                            this._openFile(file);
+                            const tab = this._tabs.get(uri);
+                            if (tab && state.cursors && state.cursors[uri]) {
+                                const pos = state.cursors[uri];
+                                const iter = iterAtLsp(tab.buffer, { line: pos.line, character: pos.character });
+                                tab.buffer.place_cursor(iter);
+                                tab.view.scroll_to_mark(tab.buffer.get_insert(), 0.1, true, 0, 0.3);
+                            }
+                            if (uri === state.activeUri) {
+                                activeTabToSelect = tab ?? null;
+                            }
+                        }
+                    } catch (e) {
+                        console.error('Could not restore file:', uri, e);
+                    }
+                }
+                if (activeTabToSelect) {
+                    this._selectTab(activeTabToSelect);
+                }
+            }
         }
 
         GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
@@ -1524,6 +1823,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
 
             this._expandedFolders.clear();
             this._treeItems = collectFiles(folder, this._showHidden);
+            this._refreshGitStatuses();
             this._renderTree();
             this._syncSelection();
 
@@ -1750,7 +2050,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         if (!this._project) return;
         const currentShow = this._rightSplit.get_show_sidebar();
         this._rightSplit.set_show_sidebar(!currentShow);
-        
+
         if (!currentShow) {
             const tab = this._currentTab;
             if (tab) {
@@ -2040,6 +2340,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
     private _refreshTree() {
         if (!this._project) return;
         this._treeItems = collectFiles(this._project, this._showHidden);
+        this._refreshGitStatuses();
         this._renderTree();
     }
 
@@ -2049,23 +2350,61 @@ export class IdeWindow extends Adw.ApplicationWindow {
         this._items.clear();
 
         const visible: TreeItem[] = [];
-        const ancestors: string[] = [];
-        for (const item of this._treeItems) {
-            ancestors.length = item.depth;
-            const parentVisible = ancestors.every(path => this._expandedFolders.has(path));
-            if (!parentVisible) continue;
-            visible.push(item);
-            ancestors[item.depth] = item.path;
+        const query = this._fileSearchQuery;
+
+        if (query) {
+            const matchingUris = new Set<string>();
+            const ancestorUris = new Set<string>();
+
+            for (const item of this._treeItems) {
+                if (item.label.toLowerCase().includes(query)) {
+                    matchingUris.add(item.path);
+                    let parentFile = item.file.get_parent();
+                    while (parentFile && this._project && parentFile.has_prefix(this._project)) {
+                        ancestorUris.add(parentFile.get_uri());
+                        parentFile = parentFile.get_parent();
+                    }
+                }
+            }
+
+            for (const item of this._treeItems) {
+                if (matchingUris.has(item.path) || ancestorUris.has(item.path)) {
+                    visible.push(item);
+                }
+            }
+        } else {
+            const ancestors: string[] = [];
+            for (const item of this._treeItems) {
+                ancestors.length = item.depth;
+                const parentVisible = ancestors.every(path => this._expandedFolders.has(path));
+                if (!parentVisible) continue;
+                visible.push(item);
+                ancestors[item.depth] = item.path;
+            }
         }
 
         let selectedRowToSet: Gtk.ListBoxRow | null = null;
 
         for (const item of visible) {
-            const icon = new Gtk.Image({
-                icon_name: item.directory
-                    ? (this._expandedFolders.has(item.path) ? 'folder-open-symbolic' : 'folder-symbolic')
-                    : this._fileIcon(item.label),
-            });
+            let iconName = 'document-open-recent-symbolic';
+            let arrowIconName: string | null = null;
+
+            if (item.directory) {
+                const isExpanded = query ? true : this._expandedFolders.has(item.path);
+                iconName = isExpanded ? 'folder-open-symbolic' : 'folder-symbolic';
+                arrowIconName = isExpanded ? 'pan-down-symbolic' : 'pan-end-symbolic';
+            } else {
+                iconName = this._fileIcon(item);
+            }
+
+            const themedIcon = Gio.ThemedIcon.new_from_names([
+                iconName,
+                'text-x-generic-symbolic',
+                'document-open-symbolic',
+            ]);
+
+            const icon = Gtk.Image.new_from_gicon(themedIcon);
+
             const label = new Gtk.Label({
                 label: item.label,
                 tooltip_text: item.label,
@@ -2075,15 +2414,50 @@ export class IdeWindow extends Adw.ApplicationWindow {
                 margin_top: 4,
                 margin_bottom: 4,
             });
+
+            // Git Status Badge
+            const relPath = this._project ? this._project.get_relative_path(item.file) : null;
+            const gitStatus = relPath ? this._gitStatuses.get(relPath) : null;
+            let statusBadgeLabel: string | null = null;
+            let badgeCssClass = '';
+
+            if (gitStatus) {
+                if (gitStatus.includes('M')) {
+                    statusBadgeLabel = 'M';
+                    badgeCssClass = 'git-modified';
+                } else if (gitStatus.includes('A') || gitStatus.includes('?')) {
+                    statusBadgeLabel = 'U';
+                    badgeCssClass = 'git-untracked';
+                } else if (gitStatus.includes('D')) {
+                    statusBadgeLabel = 'D';
+                    badgeCssClass = 'git-modified';
+                }
+            }
+
             const content = new Gtk.Box({
                 spacing: 7,
                 margin_start: 8 + item.depth * 14,
                 margin_end: 8,
             });
+
+            if (item.directory && arrowIconName) {
+                content.append(new Gtk.Image({ icon_name: arrowIconName }));
+            } else {
+                const spacer = new Gtk.Box({ width_request: 16 });
+                content.append(spacer);
+            }
+
             content.append(icon);
             content.append(label);
+
+            if (statusBadgeLabel) {
+                const badge = new Gtk.Label({ label: statusBadgeLabel });
+                if (badgeCssClass) badge.add_css_class(badgeCssClass);
+                content.append(badge);
+            }
+
             const listRow = new Gtk.ListBoxRow({ child: content, activatable: true, selectable: true });
-            
+
             const clickGesture = new Gtk.GestureClick({ button: 3 });
             clickGesture.connect('pressed', (_gesture, _nPress, x, y) => {
                 this._list.select_row(listRow);
@@ -2113,17 +2487,48 @@ export class IdeWindow extends Adw.ApplicationWindow {
 
         const popover = new Gtk.PopoverMenu({ menu_model: menu });
         popover.set_parent(row);
-        
+
         const rect = new Gdk.Rectangle({ x: Math.floor(x), y: Math.floor(y), width: 1, height: 1 });
         popover.set_pointing_to(rect);
         popover.popup();
     }
 
-    private _fileIcon(name: string): string {
-        if (name.endsWith('.dart')) return 'text-x-script-symbolic';
-        if (name.endsWith('.yaml')) return 'text-x-generic-symbolic';
-        if (name.endsWith('.md')) return 'text-x-markdown-symbolic';
-        return 'text-x-generic-symbolic';
+    private _fileIcon(item: TreeItem): string {
+        if (item.directory) {
+            const name = item.label.toLowerCase();
+            switch (name) {
+                case 'lib': return 'folder-development-symbolic';
+                case 'test': return 'test-tube-symbolic';
+                case 'assets':
+                case 'images': return 'folder-images-symbolic';
+                case 'android': return 'android-symbolic';
+                case 'ios': return 'phone-symbolic';
+                case 'linux':
+                case 'windows':
+                case 'macos': return 'computer-symbolic';
+                case 'web': return 'text-html-symbolic';
+                default: return 'folder-symbolic';
+            }
+        }
+
+        const ext = extensionOf(item.label);
+        switch (ext) {
+            case 'dart': return 'text-x-script-symbolic';
+            case 'js':
+            case 'ts':
+            case 'mjs': return 'text-x-javascript-symbolic';
+            case 'json': return 'application-x-addon-symbolic';
+            case 'yaml':
+            case 'yml': return 'text-x-generic-template-symbolic';
+            case 'md': return 'text-markdown-symbolic';
+            case 'png':
+            case 'jpg':
+            case 'jpeg':
+            case 'svg':
+            case 'webp': return 'image-x-generic-symbolic';
+            case 'lock': return 'changes-prevent-symbolic';
+            default: return 'text-x-generic-symbolic';
+        }
     }
 
     private _openFile(file: Gio.File) {
@@ -2160,6 +2565,8 @@ export class IdeWindow extends Adw.ApplicationWindow {
             stream.write_all(bytes, null);
             stream.close(null);
             this._setModified(tab, false);
+            this._refreshGitStatuses();
+            this._renderTree();
             if (isDart(tab.file)) this._reloadAfterSave();
         } catch (e) {
             console.error('Could not save file:', e);
@@ -2193,26 +2600,170 @@ export class IdeWindow extends Adw.ApplicationWindow {
             return;
         }
         try {
-            const process = Gio.Subprocess.new(
-                [this._flutter, 'devices', '--machine'],
-                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
-            );
-            const [, stdout, stderr] = await new Promise<[boolean, string, string]>((resolve, reject) => {
-                (process as any).communicate_utf8_async(null, null, (_p: Gio.Subprocess, result: Gio.AsyncResult) => {
-                    try { resolve((process as any).communicate_utf8_finish(result)); }
-                    catch (e) { reject(e); }
-                });
-            });
-            if (!process.get_successful()) throw new Error(stderr || 'flutter devices failed');
-            const devices = JSON.parse(stdout) as Array<{ id: string; name: string }>;
-            this._devices = devices.map(d => d.id);
-            this._deviceModel.splice(0, this._deviceModel.get_n_items(), devices.map(d => d.name || d.id));
-            if (devices.length === 0) this._deviceModel.append('No devices found');
+            const entries: Array<{ id: string; name: string; running: boolean; isEmulator: boolean }> = [];
+
+            try {
+                const [, devStdout] = GLib.spawn_command_line_sync(`${this._flutter} devices --machine`);
+                if (devStdout) {
+                    const text = new TextDecoder().decode(devStdout);
+                    const connectedDevices = JSON.parse(text || '[]') as Array<{ id: string; name: string }>;
+                    for (const d of connectedDevices) {
+                        entries.push({ id: d.id, name: d.name || d.id, running: true, isEmulator: false });
+                    }
+                }
+            } catch (e) {
+                console.error('Failed to fetch running devices:', e);
+            }
+
+            try {
+                const [, emuStdout] = GLib.spawn_command_line_sync(`${this._flutter} emulators`);
+                if (emuStdout) {
+                    const text = new TextDecoder().decode(emuStdout);
+                    const lines = text.split('\n');
+                    for (const line of lines) {
+                        if (!line.includes('•') || line.includes('available emulator')) continue;
+                        const parts = line.split('•').map(p => p.trim());
+                        if (parts.length >= 2 && parts[0] && parts[1]) {
+                            const id = parts[0];
+                            const name = parts[1];
+
+                            if (id === 'Id' || name === 'Name' || parts.includes('Manufacturer')) continue;
+
+                            const isRunning = entries.some(d => d.id === id || d.name?.includes(name));
+                            if (!isRunning) {
+                                entries.push({
+                                    id,
+                                    name,
+                                    running: false,
+                                    isEmulator: true
+                                });
+                            }
+                        }
+                    }
+                }
+            } catch (e) {
+                console.error('Failed to fetch emulators:', e);
+            }
+
+            this._deviceEntries = entries;
+            this._devices = entries.map(e => e.id);
+            this._updateDeviceMenu();
         } catch (e) {
-            console.error('Could not list Flutter devices:', e);
+            console.error('Could not list Flutter devices/emulators:', e);
+            this._deviceEntries = [];
             this._devices = [];
-            this._deviceModel.splice(0, this._deviceModel.get_n_items(), ['No devices found']);
+            this._updateDeviceMenu();
         }
+    }
+
+    private _updateDeviceMenu() {
+        const popoverBox = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL,
+            spacing: 4,
+            margin_top: 6, margin_bottom: 6, margin_start: 6, margin_end: 6
+        });
+
+        const btnContent = this._deviceMenuBtn.get_child() as Adw.ButtonContent;
+
+        if (this._deviceEntries.length === 0) {
+            if (btnContent) {
+                btnContent.set_label('No devices found');
+            }
+            popoverBox.append(new Gtk.Label({ label: 'No devices or emulators found', margin_start: 12, margin_end: 12 }));
+        } else {
+            if (this._selectedDeviceIndex >= this._deviceEntries.length) {
+                this._selectedDeviceIndex = 0;
+            }
+            const current = this._deviceEntries[this._selectedDeviceIndex] ?? this._deviceEntries[0];
+            if (current && btnContent) {
+                btnContent.set_label(current.name);
+            }
+
+            for (let i = 0; i < this._deviceEntries.length; i++) {
+                const entry = this._deviceEntries[i];
+                const rowBox = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+
+                const itemContentBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, hexpand: true });
+                
+                const titleRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6 });
+                const devIconName = entry.isEmulator || entry.id.includes('android') || entry.id.includes('ios')
+                    ? 'phone-symbolic'
+                    : 'computer-symbolic';
+
+                titleRow.append(new Gtk.Image({ icon_name: devIconName }));
+                titleRow.append(new Gtk.Label({ label: entry.name, xalign: 0 }));
+
+                const statusIconName = entry.running ? 'media-record-symbolic' : 'action-unavailable-symbolic';
+                const statusText = entry.running ? 'online' : 'offline';
+                
+                const detailRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 4 });
+                const statusImage = new Gtk.Image({ icon_name: statusIconName, pixel_size: 10 });
+                const detailLabel = new Gtk.Label({
+                    label: `ID: ${entry.id} • `,
+                    xalign: 0
+                });
+                detailLabel.add_css_class('dim-label');
+                detailLabel.add_css_class('caption');
+
+                const statusTextLabel = new Gtk.Label({ label: statusText, xalign: 0 });
+                statusTextLabel.add_css_class('dim-label');
+                statusTextLabel.add_css_class('caption');
+
+                detailRow.append(detailLabel);
+                detailRow.append(statusImage);
+                detailRow.append(statusTextLabel);
+
+                itemContentBox.append(titleRow);
+                itemContentBox.append(detailRow);
+
+                const selectBtn = new Gtk.Button({
+                    child: itemContentBox,
+                    hexpand: true,
+                    halign: Gtk.Align.FILL
+                });
+                selectBtn.add_css_class('flat');
+
+                const popover = this._deviceMenuBtn.get_popover();
+
+                selectBtn.connect('clicked', () => {
+                    this._selectedDeviceIndex = i;
+                    if (btnContent) {
+                        btnContent.set_label(entry.name);
+                    }
+                    popover?.popdown();
+                });
+                rowBox.append(selectBtn);
+
+                if (entry.isEmulator && !entry.running) {
+                    const playBtn = new Gtk.Button({
+                        icon_name: 'media-playback-start-symbolic',
+                        tooltip_text: `Start emulator ${entry.name}`,
+                        valign: Gtk.Align.CENTER,
+                        width_request: 36,
+                        height_request: 36,
+                    });
+                    playBtn.add_css_class('suggested-action');
+                    playBtn.connect('clicked', () => {
+                        popover?.popdown();
+                        this._showPanel('output');
+                        this._appendPanel('output', `Starting emulator "${entry.id}"...`);
+                        this._runTask(`flutter emulators --launch ${entry.id}`, ['emulators', '--launch', entry.id]);
+
+                        GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 4, () => {
+                            void this._refreshDevices();
+                            return GLib.SOURCE_REMOVE;
+                        });
+                    });
+                    rowBox.append(playBtn);
+                }
+
+                popoverBox.append(rowBox);
+            }
+        }
+
+        const popover = new Gtk.Popover();
+        popover.set_child(popoverBox);
+        this._deviceMenuBtn.set_popover(popover);
     }
 
     private _setRunning(running: boolean) {
@@ -2229,8 +2780,8 @@ export class IdeWindow extends Adw.ApplicationWindow {
         this._liveControls.set_visible(running);
         if (!running) this._appReady = false;
         this._updateLive();
-        this._profileDropdown.set_sensitive(!running);
-        this._deviceDropdown.set_sensitive(!running);
+        this._profileMenuBtn.set_sensitive(!running);
+        this._deviceMenuBtn.set_sensitive(!running);
     }
 
     private _createProjectMenuButton(): Gtk.MenuButton {
@@ -2314,7 +2865,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
                 proc.wait_finish(res);
                 message = !proc.get_if_exited() ? `${title} was cancelled.`
                     : proc.get_exit_status() === 0 ? `✓ ${title} finished.`
-                    : `✗ ${title} failed (exit code ${proc.get_exit_status()}).`;
+                        : `✗ ${title} failed (exit code ${proc.get_exit_status()}).`;
             } catch (e) {
                 console.error('Waiting for task failed:', e);
             }
@@ -2325,6 +2876,8 @@ export class IdeWindow extends Adw.ApplicationWindow {
             if (this._taskProcess === proc) {
                 this._taskProcess = null;
                 this._setTaskRunning(false);
+                this._refreshGitStatuses();
+                this._renderTree();
             }
         });
     }
@@ -2421,12 +2974,35 @@ export class IdeWindow extends Adw.ApplicationWindow {
             this._stopApp();
             return;
         }
-        const device = this._devices[this._deviceDropdown.get_selected()];
-        if (!device) {
-            console.error('Select a connected device before running.');
+        const selectedIndex = this._selectedDeviceIndex;
+        const entry = this._deviceEntries[selectedIndex];
+        if (!entry) {
+            console.error('Select a connected device or emulator before running.');
             return;
         }
-        const mode = ['debug', 'profile', 'release'][this._profileDropdown.get_selected()] ?? 'debug';
+
+        if (entry.isEmulator && !entry.running) {
+            this._showPanel('output');
+            this._appendPanel('output', `Starting emulator "${entry.name}"...`);
+            this._runTask(`flutter emulators --launch ${entry.id}`, ['emulators', '--launch', entry.id]);
+
+            GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 4, () => {
+                void this._refreshDevices().then(() => {
+                    const found = this._deviceEntries.find(d => d.id === entry.id && d.running);
+                    if (found) {
+                        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                            this._runApp();
+                            return GLib.SOURCE_REMOVE;
+                        });
+                    }
+                });
+                return GLib.SOURCE_REMOVE;
+            });
+            return;
+        }
+
+        const device = entry.id;
+        const mode = this._selectedProfile.toLowerCase();
         const launcher = new Gio.SubprocessLauncher({
             flags: Gio.SubprocessFlags.STDIN_PIPE |
                 Gio.SubprocessFlags.STDOUT_PIPE |

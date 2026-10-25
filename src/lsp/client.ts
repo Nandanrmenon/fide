@@ -32,7 +32,7 @@ export class LspClient {
     // Documents opened before the server was ready; sent as soon as it is.
     private pendingDocs = new Map<string, string>();
 
-    constructor(private argv: string[], private rootUri: string) {}
+    constructor(private argv: string[], private rootUri: string) { }
 
     onNotification(method: string, handler: Handler) {
         this.handlers.set(method, handler);
@@ -79,6 +79,13 @@ export class LspClient {
                         },
                     },
                     definition: { linkSupport: true },
+                },
+                codeAction: {
+                    codeActionLiteralSupport: {
+                        codeActionKind: {
+                            valueSet: ['', 'quickfix', 'refactor', 'refactor.extract', 'refactor.inline', 'refactor.rewrite', 'source']
+                        }
+                    }
                 },
             },
         });
@@ -147,15 +154,16 @@ export class LspClient {
         // Serialize writes so messages never interleave.
         this.writeQueue = this.writeQueue
             .then(() => this.stdin.write_all_async(data, GLib.PRIORITY_DEFAULT, null))
-            .then(() => {})
+            .then(() => { })
             .catch(e => console.error('LSP write failed:', e));
     }
 
+
     private async readLoop() {
         try {
-            for (;;) {
+            for (; ;) {
                 let length = -1;
-                for (;;) {
+                for (; ;) {
                     const [line] = await (this.stdout as any).read_line_async(GLib.PRIORITY_DEFAULT, null);
                     if (line === null) return; // EOF
                     const text = new TextDecoder().decode(line).trim();
@@ -207,5 +215,27 @@ export class LspClient {
             if (msg.error) p.reject(new Error(msg.error.message));
             else p.resolve(msg.result);
         }
+    }
+
+    async codeAction(uri: string, range: { start: Position; end: Position }, diagnostics: any[] = []): Promise<any[]> {
+        if (!this.ready) return [];
+        try {
+            const res = await this.request('textDocument/codeAction', {
+                textDocument: { uri },
+                range,
+                context: { diagnostics, only: ['refactor', 'quickfix', 'source'] },
+            });
+            return Array.isArray(res) ? res : [];
+        } catch (e) {
+            console.debug('codeAction failed:', e);
+            return [];
+        }
+    }
+
+    async executeCommand(command: string, arguments_?: any[]): Promise<any> {
+        return await this.request('workspace/executeCommand', {
+            command,
+            arguments: arguments_,
+        });
     }
 }

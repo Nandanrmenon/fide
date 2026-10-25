@@ -35,11 +35,10 @@ interface Session {
 
 export interface IntellisenseHost {
     lsp(): LspClient | null;
-    /** Send any pending edit to the language server before we query it. */
     flush(): void;
     openLocation(uri: string, line: number, character: number): void;
+    applyWorkspaceEdit(edit: any): void;
 }
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -184,6 +183,14 @@ export class Intellisense {
     private hoverTimer = 0;
     private hoverOrigin = { x: -100, y: -100 };
 
+    // Code actions
+    private codeActionPopover!: Gtk.Popover;
+    private codeActionScroller!: Gtk.ScrolledWindow;
+    private codeActionList!: Gtk.ListBox;
+    private codeActionRows: Gtk.ListBoxRow[] = [];
+    private codeActionItemMap = new Map<Gtk.ListBoxRow, any>();
+    private codeActionShown = false;
+
     constructor(
         private view: GtkSource.View,
         private uri: string,
@@ -194,6 +201,7 @@ export class Intellisense {
         this.buildCompletionUi();
         this.buildSignatureUi();
         this.buildHoverUi();
+        this.buildCodeActionUi();
 
         this.buffer.connect('changed', () => {
             if (!this.suppress) this.scheduleUpdate();
@@ -289,7 +297,6 @@ export class Intellisense {
         popover.set_pointing_to(new Gdk.Rectangle({ x: wx, y: wy, width: 1, height: r.height }));
     }
 
-    // The word under a widget-relative point, or null (whitespace, punctuation, past line end).
     private iterAtPoint(x: number, y: number): Gtk.TextIter | null {
         const [bx, by] = this.view.window_to_buffer_coords(
             Gtk.TextWindowType.WIDGET, Math.round(x), Math.round(y));
@@ -307,8 +314,6 @@ export class Intellisense {
         this.signatureSeq++;
         this.hideHover();
     }
-
-    // ---- Update loop (typing) ----
 
     private scheduleUpdate() {
         if (this.updateTimer) GLib.source_remove(this.updateTimer);
@@ -343,7 +348,7 @@ export class Intellisense {
         const pos = { line: cur.get_line(), character: before.length };
         const s = this.session;
         if (s && s.line === pos.line && s.startChar === startChar && !s.incomplete) {
-            this.showFiltered(); // same word: filter what we already have
+            this.showFiltered();
             return;
         }
         const dotTrigger = afterDot && prefix === '';
@@ -358,8 +363,6 @@ export class Intellisense {
         if (cur.get_line() !== this.session.line || start !== this.session.startChar)
             this.hideCompletion();
     }
-
-    // ---- Completion ----
 
     private buildCompletionUi() {
         this.list = new Gtk.ListBox({
@@ -406,7 +409,7 @@ export class Intellisense {
                 position: pos,
                 context: triggerCharacter ? { triggerKind, triggerCharacter } : { triggerKind },
             });
-            if (this.disposed || id !== this.completionSeq) return; // stale
+            if (this.disposed || id !== this.completionSeq) return;
             const items: CompletionItem[] = Array.isArray(res) ? res : (res?.items ?? []);
             this.session = { line: pos.line, startChar, items, incomplete: !!res?.isIncomplete };
             this.showFiltered();
@@ -494,7 +497,7 @@ export class Intellisense {
     }
 
     private hideCompletion() {
-        this.completionSeq++; // cancel anything in flight
+        this.completionSeq++;
         this.closeCompletionPopup();
         this.session = null;
     }
@@ -537,7 +540,6 @@ export class Intellisense {
         }
         if (item.insertTextFormat === 2)
             newText = newText.replace(/\$\{\d+:([^}]*)\}/g, '$1').replace(/\$\d+/g, '');
-        // The user may have typed more since the server computed the range.
         if (range.end.line === cursorPos.line && range.end.character < cursorPos.character)
             range = { start: range.start, end: cursorPos };
 
@@ -555,7 +557,6 @@ export class Intellisense {
             this.suppress = false;
         }
 
-        // Auto-imports etc. come as additional edits (often only after resolve).
         if (item.additionalTextEdits?.length) {
             this.applyEdits(item.additionalTextEdits);
         } else if (item.data !== undefined) {
@@ -590,20 +591,46 @@ export class Intellisense {
     // ---- Keyboard ----
 
     private onKey(keyval: number, state: number): boolean {
+        // Intercept Ctrl + / immediately at the top before GTK triggers select-all
+        if ((state & Gdk.ModifierType.CONTROL_MASK) && keyval === Gdk.KEY_slash) {
+            this.toggleComment();
+            return true;
+        }
+
         this.hideHover();
         const modified = (state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK)) !== 0;
 
-        if ((state & Gdk.ModifierType.CONTROL_MASK) && keyval === Gdk.KEY_space) {
-            this.update(true);
+        if ((state & Gdk.ModifierType.CONTROL_MASK) && keyval === Gdk.KEY_period) {
+            void this.triggerCodeActions();
             return true;
         }
 
         if (keyval === Gdk.KEY_Escape) {
-            const had = this.completionShown || this.signatureShown;
+            const had = this.completionShown || this.signatureShown || this.codeActionShown;
             this.hideCompletion();
             this.closeSignaturePopup();
+            this.closeCodeActionPopup();
             this.signatureSeq++;
             return had;
+        }
+
+        if (this.codeActionShown && !modified) {
+            switch (keyval) {
+                case Gdk.KEY_Down: this.moveCodeActionSelection(1); return true;
+                case Gdk.KEY_Up: this.moveCodeActionSelection(-1); return true;
+                case Gdk.KEY_Return:
+                case Gdk.KEY_KP_Enter:
+                case Gdk.KEY_Tab: {
+                    const row = this.codeActionList.get_selected_row();
+                    const action = row ? this.codeActionItemMap.get(row) : undefined;
+                    if (action) {
+                        void this.executeCodeAction(action);
+                        return true;
+                    }
+                    return false;
+                }
+                default: return false;
+            }
         }
         if (!this.completionVisible() || modified) return false;
 
@@ -624,8 +651,6 @@ export class Intellisense {
             default: return false;
         }
     }
-
-    // ---- Signature help ----
 
     private buildSignatureUi() {
         this.signatureLabel = new Gtk.Label({
@@ -685,7 +710,6 @@ export class Intellisense {
                 ? `${esc(label.slice(0, hs))}<b><u>${esc(label.slice(hs, he))}</u></b>${esc(label.slice(he))}`
                 : esc(label));
 
-            // Anchor at the call's opening parenthesis so it doesn't jitter while typing.
             const col = this.openParenColumn(before);
             const anchor = iterAtLsp(this.buffer, {
                 line: cur.get_line(),
@@ -711,8 +735,6 @@ export class Intellisense {
         }
         return -1;
     }
-
-    // ---- Hover ----
 
     private buildHoverUi() {
         this.hoverLabel = new Gtk.Label({
@@ -774,6 +796,217 @@ export class Intellisense {
             this.hover.popup();
         } catch (e) {
             if (!this.disposed) console.debug('hover failed:', e);
+        }
+    }
+
+    private buildCodeActionUi() {
+        this.codeActionList = new Gtk.ListBox({
+            selection_mode: Gtk.SelectionMode.SINGLE,
+            can_focus: false,
+            focusable: false,
+        });
+        this.codeActionList.connect('row-activated', (_l, row: Gtk.ListBoxRow) => {
+            const action = this.codeActionItemMap.get(row);
+            if (action) void this.executeCodeAction(action);
+        });
+        this.codeActionScroller = new Gtk.ScrolledWindow({
+            child: this.codeActionList,
+            hscrollbar_policy: Gtk.PolicyType.NEVER,
+            width_request: 420,
+            min_content_width: 420,
+            max_content_height: 280,
+            propagate_natural_height: true,
+            can_focus: false,
+            focusable: false,
+        });
+        this.codeActionPopover = new Gtk.Popover({
+            child: this.codeActionScroller,
+            autohide: false,
+            has_arrow: false,
+            can_focus: false,
+            halign: Gtk.Align.START,
+            position: Gtk.PositionType.BOTTOM,
+        });
+        this.codeActionPopover.add_css_class('fide-popup');
+        this.codeActionPopover.set_parent(this.view);
+    }
+
+    async triggerCodeActions() {
+        const lsp = this.host.lsp();
+        if (!lsp?.ready) return;
+        this.host.flush();
+
+        const cur = this.cursorIter();
+        const pos = this.positionOf(cur);
+        const range = { start: pos, end: pos };
+
+        try {
+            const actions = await lsp.codeAction(this.uri, range, []);
+            if (this.disposed) return;
+
+            if (!actions || actions.length === 0) {
+                let child: Gtk.Widget | null;
+                while ((child = this.codeActionList.get_first_child()) !== null) this.codeActionList.remove(child);
+                this.codeActionRows = [];
+                this.codeActionItemMap.clear();
+
+                const box = new Gtk.Box({
+                    spacing: 8, margin_start: 12, margin_end: 12, margin_top: 8, margin_bottom: 8,
+                });
+                const label = new Gtk.Label({ label: 'No code actions available', xalign: 0 });
+                label.add_css_class('dim-label');
+                box.append(label);
+
+                const row = new Gtk.ListBoxRow({ child: box, activatable: false, selectable: false });
+                this.codeActionList.append(row);
+
+                this.pointAt(this.codeActionPopover, cur);
+                this.codeActionShown = true;
+                this.codeActionPopover.popup();
+                return;
+            }
+
+            let child: Gtk.Widget | null;
+            while ((child = this.codeActionList.get_first_child()) !== null) this.codeActionList.remove(child);
+            this.codeActionRows = [];
+            this.codeActionItemMap.clear();
+
+            for (const action of actions) {
+                const box = new Gtk.Box({
+                    spacing: 8, margin_start: 8, margin_end: 8, margin_top: 4, margin_bottom: 4,
+                });
+                const iconName = action.kind?.startsWith('refactor') ? 'view-list-symbolic' : 'dialog-information-symbolic';
+                box.append(new Gtk.Image({ icon_name: iconName }));
+                box.append(new Gtk.Label({
+                    label: action.title, xalign: 0, hexpand: true,
+                    ellipsize: Pango.EllipsizeMode.END, max_width_chars: 50,
+                }));
+                const row = new Gtk.ListBoxRow({ child: box, can_focus: false, focusable: false });
+                this.codeActionRows.push(row);
+                this.codeActionItemMap.set(row, action);
+                this.codeActionList.append(row);
+            }
+
+            this.codeActionList.select_row(this.codeActionRows[0]);
+            this.codeActionScroller.get_vadjustment().set_value(0);
+            this.pointAt(this.codeActionPopover, cur);
+            this.codeActionShown = true;
+            this.codeActionPopover.popup();
+        } catch (e) {
+            if (!this.disposed) console.debug('codeAction request failed:', e);
+        }
+    }
+
+    private async executeCodeAction(action: any) {
+        this.closeCodeActionPopup();
+        const lsp = this.host.lsp();
+        
+        let resolvedAction = action;
+        if (lsp && !action.edit && !action.command && action.data !== undefined) {
+            try {
+                resolvedAction = await lsp.request('codeAction/resolve', action);
+            } catch (e) {
+                console.debug('codeAction/resolve failed:', e);
+            }
+        }
+
+        if (resolvedAction.edit) {
+            this.host.applyWorkspaceEdit(resolvedAction.edit);
+        }
+        if (resolvedAction.command) {
+            const cmd = resolvedAction.command;
+            try {
+                await lsp?.executeCommand(cmd.command, cmd.arguments);
+            } catch (e) {
+                console.debug('executeCommand failed:', e);
+            }
+        }
+    }
+
+    private closeCodeActionPopup() {
+        this.codeActionShown = false;
+        this.codeActionPopover.popdown();
+    }
+
+    private moveCodeActionSelection(delta: number) {
+        const n = this.codeActionRows.length;
+        if (n === 0) return;
+        const current = this.codeActionList.get_selected_row();
+        const idx = current ? this.codeActionRows.indexOf(current) : -1;
+        const next = this.codeActionRows[(idx + delta + n) % n];
+        this.codeActionList.select_row(next);
+        const adj = this.codeActionScroller.get_vadjustment();
+        const [ok, rect] = (next as any).compute_bounds(this.codeActionList);
+        if (ok) {
+            const top: number = rect.get_y();
+            const bottom: number = top + rect.get_height();
+            if (top < adj.get_value()) adj.set_value(top);
+            else if (bottom > adj.get_value() + adj.get_page_size())
+                adj.set_value(bottom - adj.get_page_size());
+        }
+    }
+
+    private toggleComment() {
+        const buf = this.buffer;
+        const [hasSelection, selStart, selEnd] = buf.get_selection_bounds();
+
+        let startLine: number;
+        let endLine: number;
+
+        if (hasSelection) {
+            startLine = selStart.get_line();
+            endLine = selEnd.get_line();
+            if (endLine > startLine && selEnd.get_line_offset() === 0) {
+                endLine--;
+            }
+        } else {
+            const cursor = unwrapIter(buf.get_iter_at_mark(buf.get_insert()));
+            startLine = cursor.get_line();
+            endLine = startLine;
+        }
+
+        let allCommented = true;
+        const linesText: string[] = [];
+        for (let l = startLine; l <= endLine; l++) {
+            const lineStart = unwrapIter((buf as any).get_iter_at_line(l));
+            const lineEnd = lineStart.copy();
+            if (!lineEnd.ends_line()) lineEnd.forward_to_line_end();
+            const text = buf.get_text(lineStart, lineEnd, false);
+            linesText.push(text);
+            const trimmed = text.trimStart();
+            if (trimmed.length > 0 && !trimmed.startsWith('//')) {
+                allCommented = false;
+            }
+        }
+
+        buf.begin_user_action();
+        this.suppress = true;
+        try {
+            for (let l = startLine; l <= endLine; l++) {
+                const lineIdx = l - startLine;
+                const text = linesText[lineIdx];
+                const lineStart = unwrapIter((buf as any).get_iter_at_line(l));
+
+                if (allCommented) {
+                    const matchIdx = text.indexOf('//');
+                    if (matchIdx !== -1) {
+                        const sIter = lineStart.copy();
+                        sIter.forward_chars(matchIdx);
+                        const eIter = sIter.copy();
+                        eIter.forward_chars(text.slice(matchIdx, matchIdx + 3).startsWith('// ') ? 3 : 2);
+                        buf.delete(sIter, eIter);
+                    }
+                } else {
+                    const lineEnd = lineStart.copy();
+                    if (!lineEnd.ends_line()) lineEnd.forward_to_line_end();
+                    if (text.trim().length > 0) {
+                        buf.insert(lineStart, '// ', -1);
+                    }
+                }
+            }
+        } finally {
+            buf.end_user_action();
+            this.suppress = false;
         }
     }
 }

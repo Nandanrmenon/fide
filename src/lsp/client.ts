@@ -17,6 +17,13 @@ export interface Diagnostic {
 }
 
 type Handler = (params: any) => void;
+// Handles a request sent BY the server; the return value is the reply.
+type RequestHandler = (params: any) => any;
+
+const CODE_ACTION_KINDS = [
+    '', 'quickfix', 'refactor', 'refactor.extract', 'refactor.inline',
+    'refactor.rewrite', 'source', 'source.organizeImports', 'source.fixAll',
+];
 
 export class LspClient {
     private proc: Gio.Subprocess | null = null;
@@ -25,17 +32,30 @@ export class LspClient {
     private nextId = 1;
     private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
     private handlers = new Map<string, Handler>();
+    private requestHandlers = new Map<string, RequestHandler>();
     private writeQueue: Promise<void> = Promise.resolve();
     private versions = new Map<string, number>();
+    private stdinClosed = false;
+    private stopping = false;
     // True once the server has answered `initialize`. Requests before then fail.
     ready = false;
     // Documents opened before the server was ready; sent as soon as it is.
     private pendingDocs = new Map<string, string>();
+    private onExitCallback?: () => void;
 
     constructor(private argv: string[], private rootUri: string) { }
 
     onNotification(method: string, handler: Handler) {
         this.handlers.set(method, handler);
+    }
+
+    // Register a handler for a request the server sends to us (e.g. workspace/applyEdit).
+    onRequest(method: string, handler: RequestHandler) {
+        this.requestHandlers.set(method, handler);
+    }
+
+    onServerExit(cb: () => void) {
+        this.onExitCallback = cb;
     }
 
     async start() {
@@ -44,6 +64,21 @@ export class LspClient {
             Gio.SubprocessFlags.STDIN_PIPE |
             Gio.SubprocessFlags.STDOUT_PIPE |
             Gio.SubprocessFlags.STDERR_PIPE);
+
+        // Log why the process ended (exit code or signal).
+        const proc = this.proc;
+        proc.wait_async(null, (p, res) => {
+            try {
+                p!.wait_finish(res);
+                const how = p!.get_if_exited()
+                    ? `exit ${p!.get_exit_status()}`
+                    : `signal ${p!.get_term_sig()}`;
+                console.error(`[dart ls] process ended: ${how}`);
+            } catch (e) {
+                console.error('[dart ls] wait failed:', e);
+            }
+        });
+
         void this.drainStderr();
         this.stdin = this.proc.get_stdin_pipe()!;
         this.stdout = new Gio.DataInputStream({
@@ -58,13 +93,20 @@ export class LspClient {
             rootUri: this.rootUri,
             workspaceFolders: [{ uri: this.rootUri, name: 'project' }],
             capabilities: {
+                initializationOptions: {
+                    suggestFromUnimportedLibraries: true,
+                },
+                workspace: {
+                    applyEdit: true,
+                    workspaceEdit: { documentChanges: false },
+                },
                 textDocument: {
                     synchronization: { didSave: true },
                     publishDiagnostics: {},
                     completion: {
                         contextSupport: true,
                         completionItem: {
-                            snippetSupport: false,
+                            snippetSupport: true,
                             documentationFormat: ['markdown', 'plaintext'],
                             resolveSupport: {
                                 properties: ['additionalTextEdits', 'documentation', 'detail'],
@@ -80,14 +122,13 @@ export class LspClient {
                         },
                     },
                     definition: { linkSupport: true },
-                    codeAction: { codeActionLiteralSupport: { codeActionKind: { valueSet: [/* ... */] } } },
-                },
-                codeAction: {
-                    codeActionLiteralSupport: {
-                        codeActionKind: {
-                            valueSet: ['', 'quickfix', 'refactor', 'refactor.extract', 'refactor.inline', 'refactor.rewrite', 'source']
-                        }
-                    }
+                    codeAction: {
+                        dataSupport: true,
+                        resolveSupport: { properties: ['edit'] },
+                        codeActionLiteralSupport: {
+                            codeActionKind: { valueSet: CODE_ACTION_KINDS },
+                        },
+                    },
                 },
             },
         });
@@ -112,7 +153,9 @@ export class LspClient {
             if (this.pendingDocs.has(uri)) this.pendingDocs.set(uri, text);
             return;
         }
-        const version = (this.versions.get(uri) ?? 1) + 1;
+        // Never send a change for a document the server doesn't know about.
+        if (!this.versions.has(uri)) return;
+        const version = this.versions.get(uri)! + 1;
         this.versions.set(uri, version);
         this.notify('textDocument/didChange', {
             textDocument: { uri, version },
@@ -127,8 +170,10 @@ export class LspClient {
     }
 
     async stop() {
+        this.stopping = true; // an intentional stop must not trigger the restart callback
+        const wasReady = this.ready;
         this.ready = false;
-        if (this.proc) {
+        if (this.proc && wasReady && !this.stdinClosed) {
             const timeout = new Promise<void>(resolve =>
                 GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => { resolve(); return GLib.SOURCE_REMOVE; }));
             try { await Promise.race([this.request('shutdown', undefined), timeout]); } catch { /* ignore */ }
@@ -142,6 +187,10 @@ export class LspClient {
     request(method: string, params: any): Promise<any> {
         const id = this.nextId++;
         return new Promise((resolve, reject) => {
+            if (this.stdinClosed) {
+                reject(new Error('LSP connection closed'));
+                return;
+            }
             this.pending.set(id, { resolve, reject });
             this.send({ jsonrpc: '2.0', id, method, params });
         });
@@ -152,6 +201,7 @@ export class LspClient {
     }
 
     private send(obj: any) {
+        if (this.stdinClosed) return;
         const body = new TextEncoder().encode(JSON.stringify(obj));
         const header = new TextEncoder().encode(`Content-Length: ${body.length}\r\n\r\n`);
         const data = new Uint8Array(header.length + body.length);
@@ -159,9 +209,16 @@ export class LspClient {
         data.set(body, header.length);
         // Serialize writes so messages never interleave.
         this.writeQueue = this.writeQueue
-            .then(() => this.stdin.write_all_async(data, GLib.PRIORITY_DEFAULT, null))
+            .then(() => {
+                if (this.stdinClosed) return;
+                return this.stdin.write_all_async(data, GLib.PRIORITY_DEFAULT, null);
+            })
             .then(() => { })
-            .catch(e => console.error('LSP write failed:', e));
+            .catch(e => {
+                // A failed write means the pipe is gone; stop writing instead of spamming errors.
+                this.stdinClosed = true;
+                console.error('LSP write failed:', e);
+            });
     }
 
     private async drainStderr() {
@@ -184,7 +241,10 @@ export class LspClient {
                 let length = -1;
                 for (; ;) {
                     const [line] = await (this.stdout as any).read_line_async(GLib.PRIORITY_DEFAULT, null);
-                    if (line === null) return; // EOF
+                    if (line === null) {
+                        console.error('LSP: stdout EOF (server closed its output)');
+                        return;
+                    }
                     const text = new TextDecoder().decode(line).trim();
                     if (text === '') break;
                     const m = /^Content-Length:\s*(\d+)/i.exec(text);
@@ -192,14 +252,25 @@ export class LspClient {
                 }
                 if (length < 0) continue;
                 const body = await this.readExact(length);
-                this.dispatch(JSON.parse(new TextDecoder().decode(body)));
+
+                // A single bad message must not kill the whole connection.
+                let msg: any;
+                try {
+                    msg = JSON.parse(new TextDecoder().decode(body));
+                } catch (e) {
+                    console.error('LSP: could not parse message, skipping:', e);
+                    continue;
+                }
+                this.dispatch(msg);
             }
         } catch (e) {
             console.error('LSP read loop ended:', e);
         } finally {
             this.ready = false;
+            this.stdinClosed = true;
             for (const p of this.pending.values()) p.reject(new Error('LSP connection closed'));
             this.pending.clear();
+            if (!this.stopping && this.onExitCallback) this.onExitCallback();
         }
     }
 
@@ -220,9 +291,18 @@ export class LspClient {
     private dispatch(msg: any) {
         if (msg.method !== undefined && msg.id !== undefined) {
             // Request from the server: answer it or the server may stall.
-            const result = msg.method === 'workspace/configuration'
-                ? (msg.params?.items ?? []).map(() => null)
-                : null;
+            let result: any = null;
+            try {
+                const custom = this.requestHandlers.get(msg.method);
+                if (custom) result = custom(msg.params);
+                else if (msg.method === 'workspace/configuration')
+                    result = (msg.params?.items ?? []).map(() => null);
+                else if (msg.method === 'workspace/applyEdit')
+                    result = { applied: false };
+            } catch (e) {
+                console.error(`LSP request handler for ${msg.method} failed:`, e);
+                if (msg.method === 'workspace/applyEdit') result = { applied: false };
+            }
             this.send({ jsonrpc: '2.0', id: msg.id, result });
         } else if (msg.method !== undefined) {
             // A failing handler must never kill the read loop.

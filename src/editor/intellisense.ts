@@ -24,6 +24,7 @@ interface CompletionItem {
     textEdit?: TextEdit | { newText: string; insert: LspRange; replace: LspRange };
     additionalTextEdits?: TextEdit[];
     data?: unknown;
+    labelDetails?: { detail?: string; description?: string };
 }
 
 interface Session {
@@ -149,6 +150,11 @@ function ensureCss() {
         Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
 }
 
+const cloneRange = (r: LspRange): LspRange => ({
+    start: { ...r.start },
+    end: { ...r.end },
+});
+
 // ---------------------------------------------------------------------------
 // Intellisense: completion, signature help, hover and go-to-definition for one
 // editor view.
@@ -158,13 +164,17 @@ export class Intellisense {
     private buffer: Gtk.TextBuffer;
     private disposed = false;
     private suppress = false; // true while we edit the buffer ourselves
+    private editSeq = 0; // bumps on every user edit; detects typing during an async step
 
     // completion
     private completion!: Gtk.Popover;
     private scroller!: Gtk.ScrolledWindow;
     private list!: Gtk.ListBox;
+    private footer!: Gtk.Label;
     private rows: Gtk.ListBoxRow[] = [];
     private rowItems = new Map<Gtk.ListBoxRow, CompletionItem>();
+    private resolveCache = new Map<CompletionItem, any>();
+    private resolveTimer = 0;
     private session: Session | null = null;
     private completionSeq = 0;
     private completionShown = false;
@@ -204,7 +214,9 @@ export class Intellisense {
         this.buildCodeActionUi();
 
         this.buffer.connect('changed', () => {
-            if (!this.suppress) this.scheduleUpdate();
+            if (this.suppress) return;
+            this.editSeq++;
+            this.scheduleUpdate();
         });
         this.buffer.connect('notify::cursor-position', () => this.onCursorMoved());
 
@@ -240,8 +252,10 @@ export class Intellisense {
         this.disposed = true;
         if (this.updateTimer) GLib.source_remove(this.updateTimer);
         if (this.hoverTimer) GLib.source_remove(this.hoverTimer);
+        if (this.resolveTimer) GLib.source_remove(this.resolveTimer);
         this.updateTimer = 0;
         this.hoverTimer = 0;
+        this.resolveTimer = 0;
 
         for (const p of [this.completion, this.signature, this.hover, this.codeActionPopover]) {
             if (p) {
@@ -395,8 +409,10 @@ export class Intellisense {
         });
         this.list.connect('row-activated', (_l, row: Gtk.ListBoxRow) => {
             const item = this.rowItems.get(row);
-            if (item) this.accept(item);
+            if (item) void this.accept(item);
         });
+        this.list.connect('row-selected', (_l, row: Gtk.ListBoxRow | null) => this.onRowSelected(row));
+
         this.scroller = new Gtk.ScrolledWindow({
             child: this.list,
             hscrollbar_policy: Gtk.PolicyType.NEVER,
@@ -407,8 +423,27 @@ export class Intellisense {
             can_focus: false,
             focusable: false,
         });
+
+        // Footer shows the import path (or other detail) of the highlighted item.
+        this.footer = new Gtk.Label({
+            xalign: 0,
+            wrap: true,
+            wrap_mode: Pango.WrapMode.WORD_CHAR,
+            max_width_chars: 60,
+            margin_top: 4, margin_bottom: 6, margin_start: 10, margin_end: 10,
+            visible: false,
+        });
+        this.footer.add_css_class('dim-label');
+        this.footer.add_css_class('caption');
+
+        // The scroller and footer live in one box; the popover's child is that box.
+        const body = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
+        body.append(this.scroller);
+        body.append(new Gtk.Separator());
+        body.append(this.footer);
+
         this.completion = new Gtk.Popover({
-            child: this.scroller,
+            child: body,
             autohide: false,
             has_arrow: false,
             can_focus: false,
@@ -434,6 +469,11 @@ export class Intellisense {
             });
             if (this.disposed || id !== this.completionSeq) return;
             const items: CompletionItem[] = Array.isArray(res) ? res : (res?.items ?? []);
+            console.log('completion: prefix =',
+                JSON.stringify(WORD_END.exec(this.lineBefore(this.cursorIter()))?.[0]),
+                ',', items.length, 'items, incomplete =', !!res?.isIncomplete,
+                ', has Scaffold =', items.some(i => i.label === 'Scaffold'));
+            this.resolveCache.clear();
             this.session = { line: pos.line, startChar, items, incomplete: !!res?.isIncomplete };
             this.showFiltered();
         } catch (e) {
@@ -488,10 +528,13 @@ export class Intellisense {
                 label: item.label, xalign: 0, hexpand: true,
                 ellipsize: Pango.EllipsizeMode.END, max_width_chars: 40,
             }));
-            if (item.detail) {
+            const inline = item.labelDetails?.description ?? item.detail;
+            if (inline) {
                 const detail = new Gtk.Label({
-                    label: item.detail, xalign: 1,
-                    ellipsize: Pango.EllipsizeMode.END, max_width_chars: 28,
+                    label: inline, xalign: 1,
+                    // Keep the end of long package paths visible.
+                    ellipsize: Pango.EllipsizeMode.START,
+                    max_width_chars: 28,
                 });
                 detail.add_css_class('dim-label');
                 box.append(detail);
@@ -503,6 +546,42 @@ export class Intellisense {
         }
         this.list.select_row(this.rows[0]);
         this.scroller.get_vadjustment().set_value(0);
+    }
+
+    // Lazily resolves the highlighted item so the footer can show its import path.
+    private onRowSelected(row: Gtk.ListBoxRow | null) {
+        if (this.resolveTimer) {
+            GLib.source_remove(this.resolveTimer);
+            this.resolveTimer = 0;
+        }
+        const item = row ? this.rowItems.get(row) : undefined;
+        if (!item) {
+            this.footer.set_visible(false);
+            return;
+        }
+        this.showFooter(item);
+        if (item.data === undefined || this.resolveCache.has(item)) return;
+
+        this.resolveTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 120, () => {
+            this.resolveTimer = 0;
+            const lsp = this.host.lsp();
+            if (!lsp?.ready || this.disposed) return GLib.SOURCE_REMOVE;
+            this.host.flush();
+            lsp.request('completionItem/resolve', item).then((r: any) => {
+                if (this.disposed || !r) return;
+                this.resolveCache.set(item, r);
+                const sel = this.list.get_selected_row();
+                if (sel && this.rowItems.get(sel) === item) this.showFooter(item);
+            }).catch(() => { /* optional */ });
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    private showFooter(item: CompletionItem) {
+        const resolved = this.resolveCache.get(item);
+        const text: string = resolved?.detail ?? item.labelDetails?.description ?? item.detail ?? '';
+        this.footer.set_label(text);
+        this.footer.set_visible(text !== '');
     }
 
     private completionVisible(): boolean {
@@ -546,64 +625,94 @@ export class Intellisense {
             adj.set_value(bottom - adj.get_page_size());
     }
 
-    private accept(item: CompletionItem) {
+    // Accepts a completion item.
+    //
+    // Everything (the main edit plus the server's additionalTextEdits, e.g. the
+    // flutter/material.dart import) is expressed in the coordinates of the document
+    // as it was when completion was requested, then applied bottom-to-top in a single
+    // user action. Nothing on the server's item is mutated.
+    private async accept(item: CompletionItem) {
         const cur = this.cursorIter();
         const cursorPos = this.positionOf(cur);
         const startChar = this.session?.startChar ?? cursorPos.character;
 
+        // Copy ranges: they belong to the server's item and are sent back on resolve.
         let range: LspRange;
         let newText: string;
         const te = item.textEdit;
         if (te) {
             newText = te.newText;
-            range = 'range' in te ? te.range : te.replace;
+            range = cloneRange('range' in te ? te.range : te.replace);
         } else {
             newText = item.insertText ?? item.label;
-            range = { start: { line: cursorPos.line, character: startChar }, end: cursorPos };
+            range = {
+                start: { line: cursorPos.line, character: startChar },
+                end: { ...cursorPos },
+            };
         }
+
         if (item.insertTextFormat === 2)
             newText = newText.replace(/\$\{\d+:([^}]*)\}/g, '$1').replace(/\$\d+/g, '');
         if (range.end.line === cursorPos.line && range.end.character < cursorPos.character)
-            range = { start: range.start, end: cursorPos };
+            range = { start: range.start, end: { ...cursorPos } };
 
+        // Grab anything already resolved for the footer before the cache is cleared.
+        const cached = this.resolveCache.get(item);
         this.hideCompletion();
-        this.suppress = true;
-        this.buffer.begin_user_action();
-        try {
-            const s = iterAtLsp(this.buffer, range.start);
-            const e = iterAtLsp(this.buffer, range.end);
-            this.buffer.delete(s, e);
-            this.buffer.insert(s, newText, -1);
-            this.buffer.place_cursor(s);
-        } finally {
-            this.buffer.end_user_action();
-            this.suppress = false;
-        }
 
-        if (item.additionalTextEdits?.length) {
-            this.applyEdits(item.additionalTextEdits);
-        } else if (item.data !== undefined) {
-            this.host.lsp()?.request('completionItem/resolve', item)
-                .then((r: any) => {
-                    if (!this.disposed && r?.additionalTextEdits?.length)
-                        this.applyEdits(r.additionalTextEdits);
-                })
-                .catch(() => { /* optional */ });
+        let extra: TextEdit[] = item.additionalTextEdits ?? [];
+        if (!extra.length && cached?.additionalTextEdits?.length)
+            extra = cached.additionalTextEdits;
+
+        // Resolve BEFORE touching the buffer, so every edit refers to one document version.
+        if (!extra.length && item.data !== undefined) {
+            this.host.flush(); // the server must have the current text before resolving
+            const seq = this.editSeq;
+            try {
+                const lsp = this.host.lsp();
+                if (lsp?.ready) {
+                    const timeout = new Promise<null>(resolve =>
+                        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 3000, () => { resolve(null); return GLib.SOURCE_REMOVE; }));
+                    const r: any = await Promise.race([lsp.request('completionItem/resolve', item), timeout]);
+                    // If the user typed while we waited, the server's edits no longer line up.
+                    if (r?.additionalTextEdits?.length && seq === this.editSeq)
+                        extra = r.additionalTextEdits;
+                }
+            } catch { /* resolve is optional */ }
         }
+        if (this.disposed) return;
+
+        this.applyEdits([{ range, newText }, ...extra], 0);
+        this.host.flush(); // one didChange with the final text
     }
 
-    private applyEdits(edits: TextEdit[]) {
-        const sorted = [...edits].sort((a, b) =>
-            b.range.start.line - a.range.start.line ||
-            b.range.start.character - a.range.start.character);
+    // All edits are in original-document coordinates. They are applied from the bottom
+    // of the file upwards so earlier positions stay valid. The caret is placed after the
+    // edit at `caretEditIndex` (-1 = leave the caret alone).
+    private applyEdits(edits: TextEdit[], caretEditIndex = -1) {
+        const indexed = edits.map((edit, i) => ({ edit, i }));
+        indexed.sort((a, b) =>
+            b.edit.range.start.line - a.edit.range.start.line ||
+            b.edit.range.start.character - a.edit.range.start.character ||
+            a.i - b.i);
+
+        let caret: Gtk.TextMark | null = null;
         this.suppress = true;
         this.buffer.begin_user_action();
         try {
-            for (const edit of sorted) {
+            for (const { edit, i } of indexed) {
                 const s = iterAtLsp(this.buffer, edit.range.start);
                 const e = iterAtLsp(this.buffer, edit.range.end);
                 this.buffer.delete(s, e);
                 this.buffer.insert(s, edit.newText, -1);
+                // `s` now sits after the inserted text. A right-gravity mark there follows
+                // any later edit that lands above it (such as the import).
+                if (i === caretEditIndex)
+                    caret = this.buffer.create_mark(null, s, false);
+            }
+            if (caret) {
+                this.buffer.place_cursor(unwrapIter(this.buffer.get_iter_at_mark(caret)));
+                this.buffer.delete_mark(caret);
             }
         } finally {
             this.buffer.end_user_action();
@@ -666,7 +775,7 @@ export class Intellisense {
                 const row = this.list.get_selected_row();
                 const item = row ? this.rowItems.get(row) : undefined;
                 if (item) {
-                    this.accept(item);
+                    void this.accept(item);
                     return true;
                 }
                 return false;
@@ -867,12 +976,12 @@ export class Intellisense {
             const actions = await lsp.codeAction(this.uri, range, []);
             if (this.disposed) return;
 
-            if (!actions || actions.length === 0) {
-                let child: Gtk.Widget | null;
-                while ((child = this.codeActionList.get_first_child()) !== null) this.codeActionList.remove(child);
-                this.codeActionRows = [];
-                this.codeActionItemMap.clear();
+            let child: Gtk.Widget | null;
+            while ((child = this.codeActionList.get_first_child()) !== null) this.codeActionList.remove(child);
+            this.codeActionRows = [];
+            this.codeActionItemMap.clear();
 
+            if (!actions || actions.length === 0) {
                 const box = new Gtk.Box({
                     spacing: 8, margin_start: 12, margin_end: 12, margin_top: 8, margin_bottom: 8,
                 });
@@ -888,11 +997,6 @@ export class Intellisense {
                 this.codeActionPopover.popup();
                 return;
             }
-
-            let child: Gtk.Widget | null;
-            while ((child = this.codeActionList.get_first_child()) !== null) this.codeActionList.remove(child);
-            this.codeActionRows = [];
-            this.codeActionItemMap.clear();
 
             for (const action of actions) {
                 const box = new Gtk.Box({
@@ -1019,12 +1123,8 @@ export class Intellisense {
                         eIter.forward_chars(text.slice(matchIdx, matchIdx + 3).startsWith('// ') ? 3 : 2);
                         buf.delete(sIter, eIter);
                     }
-                } else {
-                    const lineEnd = lineStart.copy();
-                    if (!lineEnd.ends_line()) lineEnd.forward_to_line_end();
-                    if (text.trim().length > 0) {
-                        buf.insert(lineStart, '// ', -1);
-                    }
+                } else if (text.trim().length > 0) {
+                    buf.insert(lineStart, '// ', -1);
                 }
             }
         } finally {

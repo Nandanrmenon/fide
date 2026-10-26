@@ -727,6 +727,19 @@ export class IdeWindow extends Adw.ApplicationWindow {
         const lsp = new LspClient(
             [findDart(), 'language-server', '--protocol=lsp'], folder.get_uri());
 
+        // --- ADD THIS BLOCK TO AUTO-RESTART IF THE LSP CRASHES ---
+        lsp.onServerExit(() => {
+            console.debug('Dart LSP crashed or closed. Restarting in 2 seconds...');
+            GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
+                if (this._project && this._lsp === lsp) {
+                    this._lsp = null;
+                    this._reindexProject();
+                }
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+        // --------------------------------------------------------
+
         let firstDiagnosticReceived = false;
         lsp.onNotification('textDocument/publishDiagnostics', p => {
             if (!firstDiagnosticReceived) {

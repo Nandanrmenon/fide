@@ -211,7 +211,7 @@ function buildVisibleTree(dir: Gio.File, showHidden: boolean, expandedFolders: S
 
             if (type === Gio.FileType.DIRECTORY) {
                 if (SKIP_DIRS.has(name)) continue;
-                
+
                 out.push({ file: child, label: name, depth, directory: true, path: childUri });
 
                 if (expandedFolders.has(childUri)) {
@@ -225,7 +225,7 @@ function buildVisibleTree(dir: Gio.File, showHidden: boolean, expandedFolders: S
         }
     } catch (e) {
         if (children) {
-            try { children.close(null); } catch {}
+            try { children.close(null); } catch { }
         }
         console.error(`Skipping unreadable directory:`, e);
     }
@@ -262,7 +262,7 @@ function collectProjectFilesSafe(dir: Gio.File, showHidden: boolean, depth = 0, 
         }
     } catch (e) {
         if (children) {
-            try { children.close(null); } catch {}
+            try { children.close(null); } catch { }
         }
     }
     return out;
@@ -726,7 +726,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         const folder = this._project;
         const lsp = new LspClient(
             [findDart(), 'language-server', '--protocol=lsp'], folder.get_uri());
-        
+
         let firstDiagnosticReceived = false;
         lsp.onNotification('textDocument/publishDiagnostics', p => {
             if (!firstDiagnosticReceived) {
@@ -806,7 +806,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         for (const [uri, diagnostics] of this._fileDiagnostics.entries()) {
             const file = Gio.File.new_for_uri(uri);
             const relPath = this._project ? (this._project.get_relative_path(file) ?? file.get_basename()) : file.get_basename();
-            
+
             for (const d of diagnostics) {
                 totalCount++;
                 const line = d.range?.start?.line ?? 0;
@@ -985,7 +985,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         this._currentTab = null;
         this._currentUri = null;
         this._fileDiagnostics.clear();
-        
+
         // Cleanly forget all tabs and dispose intellisense / popovers
         for (const tab of [...this._tabs.values()]) {
             this._forgetTab(tab);
@@ -1098,7 +1098,10 @@ export class IdeWindow extends Adw.ApplicationWindow {
         add('close-tab', '<Primary>w', () => {
             if (this._currentTab) this._tabView.close_page(this._currentTab.page);
         });
-        add('trigger-completion', '<Primary>space', () => this._currentTab?.intellisense?.triggerCompletion());
+        add('trigger-completion', '<Primary>space', () => {
+            console.log('action fired, intellisense =', !!this._currentTab?.intellisense);
+            this._currentTab?.intellisense?.triggerCompletion();
+        });
         add('go-to-definition', 'F12', () => void this._currentTab?.intellisense?.goToDefinition());
         add('find', '<Primary>f', () => this._openFind(false));
         add('replace', '<Primary>h', () => this._openFind(true));
@@ -1590,7 +1593,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
             cfg.chromePath = p || undefined;
             saveConfig(cfg);
             chromePathRow.set_subtitle(cfg.chromePath ?? 'Default (System PATH / Flatpak wrapper)');
-            
+
             if (cfg.chromePath) {
                 GLib.setenv('CHROME_EXECUTABLE', cfg.chromePath, true);
             } else {
@@ -2087,7 +2090,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
 
             const lsp = new LspClient(
                 [findDart(), 'language-server', '--protocol=lsp'], folder.get_uri());
-            
+
             let firstDiagnosticReceived = false;
             lsp.onNotification('textDocument/publishDiagnostics', p => {
                 if (!firstDiagnosticReceived) {
@@ -2849,7 +2852,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
             this._setModified(tab, false);
             this._refreshGitStatuses();
             this._renderTree();
-            
+
             // Only hot-reload on manual saves or if you want it bound strictly to Ctrl+S
             if (isDart(tab.file) && isManual) {
                 this._reloadAfterSave();
@@ -2946,7 +2949,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
                                 const idLower = id.toLowerCase();
                                 const nameLower = name.toLowerCase();
                                 return runningIdLower.includes(idLower) || idLower.includes(runningIdLower) ||
-                                       runningIdLower.includes('emulator') || runningIdLower.includes('sdk') || runningIdLower.includes('gphone');
+                                    runningIdLower.includes('emulator') || runningIdLower.includes('sdk') || runningIdLower.includes('gphone');
                             });
 
                             const isRunning = !!matchingRunningKey;
@@ -3026,7 +3029,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
                 });
 
                 const itemContentBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, hexpand: true });
-                
+
                 const titleRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6 });
                 const devIconName = entry.isEmulator || entry.id.includes('android') || entry.id.includes('ios') || entry.id.includes('gphone')
                     ? 'phone-symbolic'
@@ -3037,7 +3040,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
 
                 const statusIconName = entry.running ? 'media-record-symbolic' : 'action-unavailable-symbolic';
                 const statusText = entry.running ? 'online' : 'offline';
-                
+
                 const detailRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 4 });
                 const statusImage = new Gtk.Image({ icon_name: statusIconName, pixel_size: 10 });
                 const detailLabel = new Gtk.Label({

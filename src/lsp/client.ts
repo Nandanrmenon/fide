@@ -43,7 +43,8 @@ export class LspClient {
             this.argv,
             Gio.SubprocessFlags.STDIN_PIPE |
             Gio.SubprocessFlags.STDOUT_PIPE |
-            Gio.SubprocessFlags.STDERR_SILENCE);
+            Gio.SubprocessFlags.STDERR_PIPE);
+        void this.drainStderr();
         this.stdin = this.proc.get_stdin_pipe()!;
         this.stdout = new Gio.DataInputStream({
             base_stream: this.proc.get_stdout_pipe()!,
@@ -79,6 +80,7 @@ export class LspClient {
                         },
                     },
                     definition: { linkSupport: true },
+                    codeAction: { codeActionLiteralSupport: { codeActionKind: { valueSet: [/* ... */] } } },
                 },
                 codeAction: {
                     codeActionLiteralSupport: {
@@ -126,8 +128,12 @@ export class LspClient {
 
     async stop() {
         this.ready = false;
-        try { await this.request('shutdown', undefined); } catch { /* ignore */ }
-        this.notify('exit', undefined);
+        if (this.proc) {
+            const timeout = new Promise<void>(resolve =>
+                GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => { resolve(); return GLib.SOURCE_REMOVE; }));
+            try { await Promise.race([this.request('shutdown', undefined), timeout]); } catch { /* ignore */ }
+            this.notify('exit', undefined);
+        }
         this.proc?.force_exit();
         this.proc = null;
     }
@@ -158,6 +164,19 @@ export class LspClient {
             .catch(e => console.error('LSP write failed:', e));
     }
 
+    private async drainStderr() {
+        const err = new Gio.DataInputStream({
+            base_stream: this.proc!.get_stderr_pipe()!,
+            close_base_stream: true,
+        });
+        try {
+            for (; ;) {
+                const [line] = await (err as any).read_line_async(GLib.PRIORITY_DEFAULT, null);
+                if (line === null) return;
+                console.error('[dart ls]', new TextDecoder().decode(line));
+            }
+        } catch { /* closed */ }
+    }
 
     private async readLoop() {
         try {
@@ -177,6 +196,10 @@ export class LspClient {
             }
         } catch (e) {
             console.error('LSP read loop ended:', e);
+        } finally {
+            this.ready = false;
+            for (const p of this.pending.values()) p.reject(new Error('LSP connection closed'));
+            this.pending.clear();
         }
     }
 

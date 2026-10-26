@@ -260,6 +260,7 @@ export class Intellisense {
     // ---- Public actions ----
 
     triggerCompletion() {
+        console.log('trigger, ready =', this.host.lsp()?.ready);
         this.update(true);
     }
 
@@ -302,8 +303,21 @@ export class Intellisense {
 
     private pointAt(popover: Gtk.Popover, iter: Gtk.TextIter) {
         const r = this.view.get_iter_location(iter);
-        const [wx, wy] = this.view.translate_coordinates(this.view.get_root() as Gtk.Widget, r.x, r.y) ?? [r.x, r.y];
-        popover.set_pointing_to(new Gdk.Rectangle({ x: Math.round(wx), y: Math.round(wy), width: 1, height: r.height }));
+
+        // Buffer coords -> view widget coords (scroll + gutter included).
+        const [wx, wy] = this.view.buffer_to_window_coords(
+            Gtk.TextWindowType.WIDGET,
+            r.x,
+            r.y,
+        );
+
+        const rect = new Gdk.Rectangle();
+        rect.x = Math.round(wx);
+        rect.y = Math.round(wy);
+        rect.width = 1;
+        rect.height = r.height;
+
+        popover.set_pointing_to(rect);
     }
 
     private iterAtPoint(x: number, y: number): Gtk.TextIter | null {
@@ -402,8 +416,7 @@ export class Intellisense {
             position: Gtk.PositionType.BOTTOM,
         });
         this.completion.add_css_class('fide-popup');
-        const root = this.view.get_root() as Gtk.Widget ?? this.view;
-        this.completion.set_parent(root);
+        this.completion.set_parent(this.view);
     }
 
     private async requestCompletion(
@@ -910,7 +923,7 @@ export class Intellisense {
     private async executeCodeAction(action: any) {
         this.closeCodeActionPopup();
         const lsp = this.host.lsp();
-        
+
         let resolvedAction = action;
         if (lsp && !action.edit && !action.command && action.data !== undefined) {
             try {

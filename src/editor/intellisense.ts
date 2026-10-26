@@ -242,9 +242,18 @@ export class Intellisense {
         if (this.hoverTimer) GLib.source_remove(this.hoverTimer);
         this.updateTimer = 0;
         this.hoverTimer = 0;
-        for (const p of [this.completion, this.signature, this.hover]) {
-            p.popdown();
-            p.unparent();
+
+        for (const p of [this.completion, this.signature, this.hover, this.codeActionPopover]) {
+            if (p) {
+                try {
+                    p.popdown();
+                    if (p.get_parent()) {
+                        p.unparent();
+                    }
+                } catch (e) {
+                    console.debug('popover cleanup error:', e);
+                }
+            }
         }
     }
 
@@ -293,8 +302,8 @@ export class Intellisense {
 
     private pointAt(popover: Gtk.Popover, iter: Gtk.TextIter) {
         const r = this.view.get_iter_location(iter);
-        const [wx, wy] = this.view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, r.x, r.y);
-        popover.set_pointing_to(new Gdk.Rectangle({ x: wx, y: wy, width: 1, height: r.height }));
+        const [wx, wy] = this.view.translate_coordinates(this.view.get_root() as Gtk.Widget, r.x, r.y) ?? [r.x, r.y];
+        popover.set_pointing_to(new Gdk.Rectangle({ x: Math.round(wx), y: Math.round(wy), width: 1, height: r.height }));
     }
 
     private iterAtPoint(x: number, y: number): Gtk.TextIter | null {
@@ -393,7 +402,8 @@ export class Intellisense {
             position: Gtk.PositionType.BOTTOM,
         });
         this.completion.add_css_class('fide-popup');
-        this.completion.set_parent(this.view);
+        const root = this.view.get_root() as Gtk.Widget ?? this.view;
+        this.completion.set_parent(root);
     }
 
     private async requestCompletion(

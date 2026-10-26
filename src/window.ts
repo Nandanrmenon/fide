@@ -1087,6 +1087,9 @@ export class IdeWindow extends Adw.ApplicationWindow {
         add('delete-item', '', () => {
             if (this._selectedItem) this._promptDeleteItem(this._selectedItem);
         });
+        add('rename-item', '', () => {
+            if (this._selectedItem) this._promptRenameItem(this._selectedItem);
+        });
         add('save', '<Primary>s', () => {
             if (this._currentTab) this._saveTab(this._currentTab, true);
         });
@@ -1763,6 +1766,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         });
         dialog.present(this);
     }
+    
 
     private _deleteRecursively(dir: Gio.File) {
         const children = dir.enumerate_children('standard::name,standard::type', Gio.FileQueryInfoFlags.NONE, null);
@@ -1778,6 +1782,65 @@ export class IdeWindow extends Adw.ApplicationWindow {
             }
         }
         dir.delete(null);
+    }
+
+    private _promptRenameItem(item: TreeItem) {
+        const oldName = item.file.get_basename() ?? '';
+        const entry = new Gtk.Entry({
+            text: oldName,
+            activates_default: true,
+        });
+
+        const dialog = new Adw.AlertDialog({
+            heading: `Rename ${item.directory ? 'Folder' : 'File'}`,
+            body: `Enter new name for "${oldName}":`,
+        });
+        dialog.set_extra_child(entry);
+        dialog.add_response('cancel', 'Cancel');
+        dialog.add_response('rename', 'Rename');
+        dialog.set_response_appearance('rename', Adw.ResponseAppearance.SUGGESTED);
+        dialog.set_default_response('rename');
+        dialog.set_close_response('cancel');
+
+        dialog.connect('response', (_d: Adw.AlertDialog, id: string) => {
+            if (id !== 'rename') return;
+            const newName = entry.get_text().trim();
+            if (!newName || newName === oldName) return;
+
+            try {
+                const parent = item.file.get_parent();
+                if (!parent) return;
+                const newFile = parent.get_child(newName);
+
+                // Check if an editor tab is open for this file
+                const oldUri = item.file.get_uri();
+                const tab = this._tabs.get(oldUri);
+
+                if (tab) {
+                    this._tabView.close_page(tab.page);
+                }
+
+                // Perform rename/move on disk
+                item.file.move(newFile, Gio.FileCopyFlags.NONE, null, null);
+
+                // If it was open, reopen it under the new path/URI
+                if (tab) {
+                    this._openFile(newFile);
+                }
+
+                this._selectedItem = null;
+                this._refreshGitStatuses();
+                this._refreshTree();
+            } catch (e) {
+                console.error('Could not rename item:', e);
+            }
+        });
+        dialog.present(this);
+        entry.grab_focus();
+        
+        // Select filename text up to the extension for quick renaming convenience
+        const dotIdx = oldName.lastIndexOf('.');
+        entry.select_region(0, dotIdx > 0 ? dotIdx : oldName.length);
     }
 
     private _applyScheme(buffer: GtkSource.Buffer) {
@@ -2761,6 +2824,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         const menu = new Gio.Menu();
         menu.append('New File…', 'win.new-file');
         menu.append('New Folder…', 'win.new-folder');
+        menu.append('Rename…', 'win.rename-item');
         menu.append('Delete…', 'win.delete-item');
 
         const popover = new Gtk.PopoverMenu({ menu_model: menu });

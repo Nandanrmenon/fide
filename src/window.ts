@@ -268,6 +268,195 @@ function collectProjectFilesSafe(dir: Gio.File, showHidden: boolean, depth = 0, 
     return out;
 }
 
+export class WelcomeWindow extends Adw.ApplicationWindow {
+    static {
+        GObject.registerClass(this);
+    }
+
+    constructor(app: Adw.Application) {
+        super({ application: app, default_width: 500, default_height: 650, title: 'Fide' });
+        ensureCss();
+
+        const dashboard = this._createDashboard();
+        this.set_content(dashboard);
+    }
+
+    private _pickFolder() {
+        const dialog = new Gtk.FileDialog({ title: 'Open Flutter Project' });
+        dialog.select_folder(this, null, (d, res) => {
+            try {
+                const folder = (d as Gtk.FileDialog).select_folder_finish(res);
+                if (folder) {
+                    const ideWin = new IdeWindow(this.get_application() as Adw.Application);
+                    ideWin._loadFolder(folder);
+                    ideWin.present();
+                    this.close();
+                }
+            } catch (e) {
+                if (!(e instanceof GLib.Error && e.matches(Gtk.DialogError, Gtk.DialogError.DISMISSED)))
+                    console.error(e);
+            }
+        });
+    }
+
+    private _createDashboard(): Gtk.Widget {
+        const list = new Gtk.ListBox({ selection_mode: Gtk.SelectionMode.NONE });
+        list.add_css_class('boxed-list');
+        const paths = loadHistory();
+        for (const path of paths) {
+            const row = new Gtk.ListBoxRow();
+            const box = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 12, margin_top: 8, margin_bottom: 8, margin_start: 12, margin_end: 12 });
+
+            const textBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, hexpand: true, valign: Gtk.Align.CENTER });
+            const folderName = Gio.File.new_for_path(path).get_basename() ?? path;
+
+            const titleLabel = new Gtk.Label({ label: folderName, xalign: 0, ellipsize: Pango.EllipsizeMode.MIDDLE });
+            titleLabel.add_css_class('heading');
+
+            const subLabel = new Gtk.Label({ label: path, xalign: 0, ellipsize: Pango.EllipsizeMode.MIDDLE });
+            subLabel.add_css_class('dim-label');
+            subLabel.add_css_class('caption');
+
+            textBox.append(titleLabel);
+            textBox.append(subLabel);
+
+            const remove = new Gtk.Button({ icon_name: 'user-trash-symbolic', tooltip_text: 'Remove from recent projects', valign: Gtk.Align.CENTER });
+            remove.add_css_class('flat');
+            remove.connect('clicked', () => {
+                const remaining = loadHistory().filter(item => item !== path);
+                saveHistory(remaining);
+                list.remove(row);
+            });
+
+            box.append(textBox);
+            box.append(remove);
+            row.set_child(box);
+            list.append(row);
+        }
+
+        list.connect('row-activated', (_l, row: Gtk.ListBoxRow) => {
+            const index = row.get_index();
+            const targetPath = paths[index];
+            if (targetPath) {
+                const folder = Gio.File.new_for_path(targetPath);
+                if (folder.query_exists(null)) {
+                    const ideWin = new IdeWindow(this.get_application() as Adw.Application);
+                    ideWin._loadFolder(folder);
+                    ideWin.present();
+                    this.close();
+                }
+            }
+        });
+
+        const empty = new Gtk.Label({ label: paths.length ? '' : 'No recent projects', margin_top: 4 });
+        empty.add_css_class('dim-label');
+
+        const newProjContent = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, halign: Gtk.Align.CENTER });
+        newProjContent.append(new Gtk.Image({ icon_name: 'folder-new-symbolic' }));
+        newProjContent.append(new Gtk.Label({ label: 'New Project' }));
+
+        const newProjButton = new Gtk.Button({ child: newProjContent, hexpand: true });
+        newProjButton.add_css_class('pill');
+        newProjButton.add_css_class('suggested-action');
+        newProjButton.connect('clicked', () => {
+            const ideWin = new IdeWindow(this.get_application() as Adw.Application);
+            ideWin._promptNewProject();
+            ideWin.present();
+            this.close();
+        });
+
+        const openContent = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, halign: Gtk.Align.CENTER });
+        openContent.append(new Gtk.Image({ icon_name: 'folder-open-symbolic' }));
+        openContent.append(new Gtk.Label({ label: 'Open Folder' }));
+
+        const openButton = new Gtk.Button({ child: openContent, hexpand: true });
+        openButton.add_css_class('pill');
+        openButton.connect('clicked', () => this._pickFolder());
+
+        const btnBox = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8, hexpand: true });
+        btnBox.append(newProjButton);
+        btnBox.append(openButton);
+
+        const listContainer = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, width_request: 360 });
+
+        const heading = new Gtk.Label({ label: 'Recent Projects', xalign: 0 });
+        heading.add_css_class('heading');
+        listContainer.append(heading);
+
+        listContainer.append(empty);
+        if (paths.length > 0) listContainer.append(list);
+
+        const body = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL,
+            spacing: 16,
+            halign: Gtk.Align.CENTER,
+            valign: Gtk.Align.CENTER,
+            vexpand: true,
+            hexpand: true,
+            width_request: 380,
+        });
+
+        let iconPath = '';
+        const possiblePaths = [
+            '/usr/share/fide/assets/fide.svg',
+            GLib.build_filenamev([GLib.get_current_dir(), 'assets', 'fide.svg']),
+            GLib.build_filenamev([GLib.get_current_dir(), '..', 'assets', 'fide.svg']),
+        ];
+
+        for (const p of possiblePaths) {
+            if (Gio.File.new_for_path(p).query_exists(null)) {
+                iconPath = p;
+                break;
+            }
+        }
+
+        const appIcon = iconPath ? Gtk.Image.new_from_file(iconPath) : new Gtk.Image({ icon_name: 'applications-development-symbolic' });
+        appIcon.set_pixel_size(128);
+        appIcon.set_halign(Gtk.Align.CENTER);
+        appIcon.set_margin_bottom(2);
+
+        const titleLabel = new Gtk.Label({ label: 'Fide', css_classes: ['title-1'] });
+        titleLabel.set_halign(Gtk.Align.CENTER);
+
+        const subtitleLabel = new Gtk.Label({ label: 'IDE for Flutter', css_classes: ['dim-label'] });
+        subtitleLabel.set_halign(Gtk.Align.CENTER);
+        subtitleLabel.set_margin_bottom(4);
+
+        body.append(appIcon);
+        body.append(titleLabel);
+        body.append(subtitleLabel);
+        body.append(btnBox);
+        body.append(new Gtk.Separator({ margin_top: 4, margin_bottom: 4 }));
+        body.append(listContainer);
+
+        const view = new Adw.ToolbarView({ content: new Gtk.ScrolledWindow({ child: body }) });
+        const header = new Adw.HeaderBar({ title_widget: new Adw.WindowTitle({ title: '', subtitle: '' }) });
+        header.pack_end(this._createMenuButton());
+        view.add_top_bar(header);
+        return view;
+    }
+
+    private _createMenuButton(): Gtk.MenuButton {
+        const section = (items: [string, string][]) => {
+            const m = new Gio.Menu();
+            for (const [label, action] of items) m.append(label, action);
+            return m;
+        };
+        const menu = new Gio.Menu();
+        menu.append_section(null, section([
+            ['Open Folder…', 'win.open-folder'],
+            ['New Flutter Project…', 'win.new-project'],
+            ['Preferences', 'win.preferences'],
+            ['Quit', 'win.quit'],
+        ]));
+        return new Gtk.MenuButton({
+            icon_name: 'open-menu-symbolic',
+            menu_model: menu,
+            tooltip_text: 'Main menu',
+        });
+    }
+}
+
 export class IdeWindow extends Adw.ApplicationWindow {
     static {
         GObject.registerClass(this);
@@ -349,8 +538,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
     private _reloadTimer = 0;
     private _panelScrollers = new Map<string, () => void>();
     private _panelBuffers = new Map<string, Gtk.TextBuffer>();
-    private _dashboard: Gtk.Widget;
-    private _ide: Gtk.Widget;
 
     private _lsp: LspClient | null = null;
     private _currentUri: string | null = null;
@@ -358,7 +545,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
     private _activeContextMenuPopover: Gtk.Popover | null = null;
 
     constructor(app: Adw.Application) {
-        super({ application: app, default_width: 500, default_height: 650, title: 'Flutter IDE' });
+        super({ application: app, default_width: 1400, default_height: 900, title: 'Fide' });
         ensureCss();
 
         if (this._autoSaveEnabled) {
@@ -376,18 +563,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
             return true;
         });
 
-        const openFolderButton = new Gtk.Button({ label: 'Open Folder', halign: Gtk.Align.CENTER });
-        openFolderButton.add_css_class('pill');
-        openFolderButton.add_css_class('suggested-action');
-        openFolderButton.connect('clicked', () => this._pickFolder());
-        const welcome = new Adw.StatusPage({
-            icon_name: 'document-open-symbolic',
-            title: 'No File Open',
-            description: 'Select a file from the sidebar to start editing.',
-            child: openFolderButton,
-            vexpand: true,
-            hexpand: true,
-        });
         const loadingBox = new Adw.StatusPage({
             icon_name: 'content-loading-symbolic',
             title: 'Loading Project…',
@@ -397,14 +572,13 @@ export class IdeWindow extends Adw.ApplicationWindow {
         });
 
         this._stack = new Gtk.Stack({ vexpand: true, hexpand: true });
-        this._stack.add_named(welcome, 'welcome');
         this._stack.add_named(loadingBox, 'loading');
 
         const editorBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL });
         editorBox.append(this._buildFindBar());
         editorBox.append(this._tabView);
         this._stack.add_named(editorBox, 'editor');
-        this._stack.set_visible_child_name('welcome');
+        this._stack.set_visible_child_name('editor');
 
         const PANELS: [string, string, string][] = [
             ['debug', 'Debug Console', 'applications-engineering-symbolic'],
@@ -531,7 +705,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         filesBox.append(sidebarScroll);
 
         this._projectTitleBtn = new Gtk.MenuButton({
-            label: 'Flutter IDE',
+            label: 'Fide',
             tooltip_text: 'Project & Recent Projects',
             has_frame: false,
         });
@@ -595,7 +769,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         this._runButton.add_css_class('run-start');
         this._runButton.connect('clicked', () => this._runApp());
 
-        const primaryControls = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6 });
+        const primaryControls = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 0 });
         primaryControls.add_css_class('linked');
         primaryControls.append(this._profileMenuBtn);
         primaryControls.append(this._deviceMenuBtn);
@@ -672,10 +846,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         this._split.bind_property('show-sidebar', sidebarToggle, 'active',
             GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE);
 
-        this._dashboard = this._createDashboard();
-        this._ide = this._split;
-        this.set_content(this._dashboard);
-
+        this.set_content(this._split);
         this._setupActions(app);
 
         this.connect('close-request', () => {
@@ -687,13 +858,40 @@ export class IdeWindow extends Adw.ApplicationWindow {
     private _updateStatusPopover() {
         const box = new Gtk.Box({
             orientation: Gtk.Orientation.VERTICAL,
-            spacing: 8,
-            margin_top: 10, margin_bottom: 10, margin_start: 10, margin_end: 10,
+            spacing: 12,
+            margin_top: 12, margin_bottom: 12, margin_start: 12, margin_end: 12,
         });
 
         const titleLabel = new Gtk.Label({ label: 'Project Indexing', xalign: 0 });
         titleLabel.add_css_class('heading');
         box.append(titleLabel);
+
+        const isIndexing = this._statusMenuBtn.get_label() === 'Indexing…';
+        
+        const statusRow = new Gtk.Box({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            spacing: 10,
+            halign: Gtk.Align.START,
+        });
+
+        const spinner = new Gtk.Spinner({
+            spinning: isIndexing,
+            visible: isIndexing,
+            width_request: 18,
+            height_request: 18,
+        });
+
+        const statusTextLabel = new Gtk.Label({
+            label: isIndexing ? 'Analyzing project files...' : '✓ Project is fully indexed and ready',
+            xalign: 0,
+        });
+        if (!isIndexing) {
+            statusTextLabel.add_css_class('success');
+        }
+
+        statusRow.append(spinner);
+        statusRow.append(statusTextLabel);
+        box.append(statusRow);
 
         const timeLabel = new Gtk.Label({ label: `Last indexed: ${this._lastIndexedTime}`, xalign: 0 });
         timeLabel.add_css_class('dim-label');
@@ -717,6 +915,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         if (!this._project) return;
         this._statusMenuBtn.set_label('Indexing…');
         this._statusMenuBtn.set_visible(true);
+        this._updateStatusPopover();
 
         if (this._lsp) {
             void this._lsp.stop();
@@ -724,21 +923,23 @@ export class IdeWindow extends Adw.ApplicationWindow {
         }
 
         const folder = this._project;
-        const lsp = new LspClient(
-            [findDart(), 'language-server', '--protocol=lsp'], folder.get_uri());
+        const dartPath = findDart();
+        if (!dartPath) {
+            this._statusMenuBtn.set_label('SDK Error');
+            this._updateStatusPopover();
+            return;
+        }
 
-        // --- ADD THIS BLOCK TO AUTO-RESTART IF THE LSP CRASHES ---
+        const lsp = new LspClient(
+            [dartPath, 'language-server', '--protocol=lsp'], folder.get_uri());
+
         lsp.onServerExit(() => {
-            console.debug('Dart LSP crashed or closed. Restarting in 2 seconds...');
-            GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
-                if (this._project && this._lsp === lsp) {
-                    this._lsp = null;
-                    this._reindexProject();
-                }
-                return GLib.SOURCE_REMOVE;
-            });
+            console.warn('Dart LSP process exited unexpectedly.');
+            if (this._statusMenuBtn.get_label() === 'Indexing…') {
+                this._statusMenuBtn.set_label('LSP Error');
+                this._updateStatusPopover();
+            }
         });
-        // --------------------------------------------------------
 
         let firstDiagnosticReceived = false;
         lsp.onNotification('textDocument/publishDiagnostics', p => {
@@ -758,7 +959,11 @@ export class IdeWindow extends Adw.ApplicationWindow {
         });
 
         this._lsp = lsp;
-        lsp.start().catch(e => console.error('LSP failed to start:', e));
+        lsp.start().catch(e => {
+            console.error('LSP failed to start:', e);
+            this._statusMenuBtn.set_label('LSP Error');
+            this._updateStatusPopover();
+        });
     }
 
     private _updateProfileMenu() {
@@ -959,7 +1164,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
     }
 
     private _closeProject() {
-        // Dismiss any active context menu popovers before destroying widgets
         if (this._activeContextMenuPopover) {
             this._activeContextMenuPopover.popdown();
             this._activeContextMenuPopover = null;
@@ -999,7 +1203,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
         this._currentUri = null;
         this._fileDiagnostics.clear();
 
-        // Cleanly forget all tabs and dispose intellisense / popovers
         for (const tab of [...this._tabs.values()]) {
             this._forgetTab(tab);
             this._tabView.close_page(tab.page);
@@ -1007,13 +1210,24 @@ export class IdeWindow extends Adw.ApplicationWindow {
         this._tabs.clear();
         this._pageTabs.clear();
         this._clearAllPanels();
-        this._projectTitleBtn.set_label('Flutter IDE');
 
-        this._dashboard = this._createDashboard();
-        this.set_content(this._dashboard);
-        this.set_default_size(500, 650);
+        const app = this.get_application() as Adw.Application;
+        
+        const existingWindows = app.get_windows();
+        let welcomeWin: WelcomeWindow | null = null;
+        for (const win of existingWindows) {
+            if (win instanceof WelcomeWindow) {
+                welcomeWin = win;
+                break;
+            }
+        }
 
-        this._setProjectActions(false);
+        if (!welcomeWin) {
+            welcomeWin = new WelcomeWindow(app);
+        }
+        
+        welcomeWin.present();
+        this.close();
     }
 
     private _toggleAutoSave() {
@@ -1036,7 +1250,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         this._autoSaveTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5, () => {
             if (!this._autoSaveEnabled) return GLib.SOURCE_REMOVE;
             for (const tab of this._tabs.values()) {
-                if (tab.modified) this._saveTab(tab, false); // Background save (no hot reload)
+                if (tab.modified) this._saveTab(tab, false);
             }
             return GLib.SOURCE_CONTINUE;
         });
@@ -1091,7 +1305,18 @@ export class IdeWindow extends Adw.ApplicationWindow {
             this._actions.set(name, action);
             if (accel) app.set_accels_for_action(`win.${name}`, [accel]);
         };
-        add('open-folder', '<Primary>o', () => this._pickFolder());
+        add('open-folder', '<Primary>o', () => {
+            const dialog = new Gtk.FileDialog({ title: 'Open Flutter Project' });
+            dialog.select_folder(this, null, (d, res) => {
+                try {
+                    const folder = (d as Gtk.FileDialog).select_folder_finish(res);
+                    if (folder) this._loadFolder(folder);
+                } catch (e) {
+                    if (!(e instanceof GLib.Error && e.matches(Gtk.DialogError, Gtk.DialogError.DISMISSED)))
+                        console.error(e);
+                }
+            });
+        });
         add('new-project', '', () => this._promptNewProject());
         add('close-project', '', () => this._closeProject());
         add('toggle-autosave', '', () => this._toggleAutoSave());
@@ -1115,7 +1340,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
             if (this._currentTab) this._tabView.close_page(this._currentTab.page);
         });
         add('trigger-completion', '<Primary>space', () => {
-            console.log('action fired, intellisense =', !!this._currentTab?.intellisense);
             this._currentTab?.intellisense?.triggerCompletion();
         });
         add('go-to-definition', 'F12', () => void this._currentTab?.intellisense?.goToDefinition());
@@ -1139,7 +1363,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
         add('toggle-panel', '<Primary>j', () =>
             this._showPanel(this._activePanel ? null : this._lastPanel));
         add('preferences', '<Primary>comma', () => this._showPreferences());
-
         add('quit', '<Primary>q', () => this.close());
 
         const openRecentAction = new Gio.SimpleAction({
@@ -1162,10 +1385,10 @@ export class IdeWindow extends Adw.ApplicationWindow {
         this._actions.get('go-to-definition')?.set_enabled(false);
         for (const name of ['stop', 'hot-reload', 'hot-restart', 'find', 'replace', 'find-next', 'find-previous', 'cancel-task'])
             this._actions.get(name)?.set_enabled(false);
-        this._setProjectActions(false);
+        this._setProjectActions(true);
     }
 
-    private _promptNewProject() {
+    _promptNewProject() {
         if (!this._flutter) {
             this._pickFlutterSdk();
             return;
@@ -1372,133 +1595,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
         });
     }
 
-    private _createDashboard(): Gtk.Widget {
-        const list = new Gtk.ListBox({ selection_mode: Gtk.SelectionMode.NONE });
-        list.add_css_class('boxed-list');
-        const paths = loadHistory();
-        for (const path of paths) {
-            const row = new Gtk.ListBoxRow();
-            const box = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 12, margin_top: 8, margin_bottom: 8, margin_start: 12, margin_end: 12 });
-
-            const textBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, hexpand: true, valign: Gtk.Align.CENTER });
-            const folderName = Gio.File.new_for_path(path).get_basename() ?? path;
-
-            const titleLabel = new Gtk.Label({ label: folderName, xalign: 0, ellipsize: Pango.EllipsizeMode.MIDDLE });
-            titleLabel.add_css_class('heading');
-
-            const subLabel = new Gtk.Label({ label: path, xalign: 0, ellipsize: Pango.EllipsizeMode.MIDDLE });
-            subLabel.add_css_class('dim-label');
-            subLabel.add_css_class('caption');
-
-            textBox.append(titleLabel);
-            textBox.append(subLabel);
-
-            const remove = new Gtk.Button({ icon_name: 'user-trash-symbolic', tooltip_text: 'Remove from recent projects', valign: Gtk.Align.CENTER });
-            remove.add_css_class('flat');
-            remove.connect('clicked', () => {
-                const remaining = loadHistory().filter(item => item !== path);
-                saveHistory(remaining);
-                list.remove(row);
-            });
-
-            box.append(textBox);
-            box.append(remove);
-            row.set_child(box);
-            list.append(row);
-        }
-
-        list.connect('row-activated', (_l, row: Gtk.ListBoxRow) => {
-            const index = row.get_index();
-            const targetPath = paths[index];
-            if (targetPath) {
-                const folder = Gio.File.new_for_path(targetPath);
-                if (folder.query_exists(null)) this._loadFolder(folder);
-            }
-        });
-
-        const empty = new Gtk.Label({ label: paths.length ? '' : 'No recent projects', margin_top: 4 });
-        empty.add_css_class('dim-label');
-
-        const newProjContent = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, halign: Gtk.Align.CENTER });
-        newProjContent.append(new Gtk.Image({ icon_name: 'folder-new-symbolic' }));
-        newProjContent.append(new Gtk.Label({ label: 'New Project' }));
-
-        const newProjButton = new Gtk.Button({ child: newProjContent, hexpand: true });
-        newProjButton.add_css_class('pill');
-        newProjButton.add_css_class('suggested-action');
-        newProjButton.connect('clicked', () => this._promptNewProject());
-
-        const openContent = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, halign: Gtk.Align.CENTER });
-        openContent.append(new Gtk.Image({ icon_name: 'folder-open-symbolic' }));
-        openContent.append(new Gtk.Label({ label: 'Open Folder' }));
-
-        const openButton = new Gtk.Button({ child: openContent, hexpand: true });
-        openButton.add_css_class('pill');
-        openButton.connect('clicked', () => this._pickFolder());
-
-        const btnBox = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8, hexpand: true });
-        btnBox.append(newProjButton);
-        btnBox.append(openButton);
-
-        const listContainer = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, width_request: 360 });
-
-        const heading = new Gtk.Label({ label: 'Recent Projects', xalign: 0 });
-        heading.add_css_class('heading');
-        listContainer.append(heading);
-
-        listContainer.append(empty);
-        if (paths.length > 0) listContainer.append(list);
-
-        const body = new Gtk.Box({
-            orientation: Gtk.Orientation.VERTICAL,
-            spacing: 16,
-            halign: Gtk.Align.CENTER,
-            valign: Gtk.Align.CENTER,
-            vexpand: true,
-            hexpand: true,
-            width_request: 380,
-        });
-
-        let iconPath = '';
-        const possiblePaths = [
-            '/usr/share/fide/assets/fide.svg',
-            GLib.build_filenamev([GLib.get_current_dir(), 'assets', 'fide.svg']),
-            GLib.build_filenamev([GLib.get_current_dir(), '..', 'assets', 'fide.svg']),
-        ];
-
-        for (const p of possiblePaths) {
-            if (Gio.File.new_for_path(p).query_exists(null)) {
-                iconPath = p;
-                break;
-            }
-        }
-
-        const appIcon = iconPath ? Gtk.Image.new_from_file(iconPath) : new Gtk.Image({ icon_name: 'applications-development-symbolic' });
-        appIcon.set_pixel_size(128);
-        appIcon.set_halign(Gtk.Align.CENTER);
-        appIcon.set_margin_bottom(2);
-
-        const titleLabel = new Gtk.Label({ label: 'Fide', css_classes: ['title-1'] });
-        titleLabel.set_halign(Gtk.Align.CENTER);
-
-        const subtitleLabel = new Gtk.Label({ label: 'IDE for Flutter', css_classes: ['dim-label'] });
-        subtitleLabel.set_halign(Gtk.Align.CENTER);
-        subtitleLabel.set_margin_bottom(4);
-
-        body.append(appIcon);
-        body.append(titleLabel);
-        body.append(subtitleLabel);
-        body.append(btnBox);
-        body.append(new Gtk.Separator({ margin_top: 4, margin_bottom: 4 }));
-        body.append(listContainer);
-
-        const view = new Adw.ToolbarView({ content: new Gtk.ScrolledWindow({ child: body }) });
-        const header = new Adw.HeaderBar({ title_widget: new Adw.WindowTitle({ title: '', subtitle: '' }) });
-        header.pack_end(this._createMenuButton());
-        view.add_top_bar(header);
-        return view;
-    }
-
     private _showPanel(name: string | null) {
         this._activePanel = name;
         if (name) {
@@ -1589,6 +1685,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         sdkRow.add_suffix(chooseSdk);
         sdkGroup.add(sdkRow);
         flutterPage.add(sdkGroup);
+
         const browserGroup = new Adw.PreferencesGroup({ title: 'Web and Browser Support' });
         const chromePathRow = new Adw.ActionRow({
             title: 'Chrome Executable Path',
@@ -1779,7 +1876,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
         });
         dialog.present(this);
     }
-    
 
     private _deleteRecursively(dir: Gio.File) {
         const children = dir.enumerate_children('standard::name,standard::type', Gio.FileQueryInfoFlags.NONE, null);
@@ -1825,7 +1921,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
                 if (!parent) return;
                 const newFile = parent.get_child(newName);
 
-                // Check if an editor tab is open for this file
                 const oldUri = item.file.get_uri();
                 const tab = this._tabs.get(oldUri);
 
@@ -1833,10 +1928,8 @@ export class IdeWindow extends Adw.ApplicationWindow {
                     this._tabView.close_page(tab.page);
                 }
 
-                // Perform rename/move on disk
                 item.file.move(newFile, Gio.FileCopyFlags.NONE, null, null);
 
-                // If it was open, reopen it under the new path/URI
                 if (tab) {
                     this._openFile(newFile);
                 }
@@ -1851,7 +1944,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
         dialog.present(this);
         entry.grab_focus();
         
-        // Select filename text up to the extension for quick renaming convenience
         const dotIdx = oldName.lastIndexOf('.');
         entry.select_region(0, dotIdx > 0 ? dotIdx : oldName.length);
     }
@@ -2003,7 +2095,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         const tab = (page ? this._pageTabs.get(page) : null) ?? null;
         this._currentTab = tab;
         this._currentUri = tab && isDart(tab.file) ? tab.file.get_uri() : null;
-        this._stack.set_visible_child_name(tab ? 'editor' : 'welcome');
+        this._stack.set_visible_child_name(tab ? 'editor' : 'editor');
         this._tabBar.set_visible(this._tabView.get_n_pages() > 0);
         this._actions.get('close-tab')?.set_enabled(tab !== null);
         this._actions.get('trigger-completion')?.set_enabled(tab?.intellisense != null);
@@ -2011,7 +2103,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         for (const name of ['find', 'replace', 'find-next', 'find-previous'])
             this._actions.get(name)?.set_enabled(tab !== null);
         this._attachFindContext(tab);
-        this.set_title(tab ? `${tab.file.get_basename() ?? ''} — Flutter IDE` : 'Flutter IDE');
+        this.set_title(tab ? `${tab.file.get_basename() ?? ''} — Fide` : 'Fide');
         if (tab) tab.view.grab_focus();
     }
 
@@ -2041,33 +2133,21 @@ export class IdeWindow extends Adw.ApplicationWindow {
         this._tabView.set_selected_page(tab.page);
     }
 
-    private _pickFolder() {
-        const dialog = new Gtk.FileDialog({ title: 'Open Flutter Project' });
-        dialog.select_folder(this, null, (d, res) => {
-            try {
-                const folder = (d as Gtk.FileDialog).select_folder_finish(res);
-                if (folder) this._loadFolder(folder);
-            } catch (e) {
-                if (!(e instanceof GLib.Error && e.matches(Gtk.DialogError, Gtk.DialogError.DISMISSED)))
-                    console.error(e);
-            }
-        });
-    }
-
-    private _loadFolder(folder: Gio.File) {
-        this._closeProject();
-
+    _loadFolder(folder: Gio.File) {
         this._project = folder;
         this._setProjectActions(true);
-        this.set_content(this._ide);
-        this.set_default_size(1400, 900);
-        this._stack.set_visible_child_name('loading');
 
-        const basename = folder.get_basename() ?? 'Flutter IDE';
+        const basename = folder.get_basename() ?? 'Fide';
         this._projectTitleBtn.set_label(basename);
         this._updateProjectTitleMenu();
 
         const path = folder.get_path();
+        if (path) {
+            const history = loadHistory().filter(p => p !== path);
+            history.unshift(path);
+            saveHistory(history.slice(0, 20));
+        }
+
         this._expandedFolders.clear();
         this._treeItems = buildVisibleTree(folder, this._showHidden, this._expandedFolders);
         this._refreshGitStatuses();
@@ -2163,9 +2243,26 @@ export class IdeWindow extends Adw.ApplicationWindow {
 
             this._statusMenuBtn.set_label('Indexing…');
             this._statusMenuBtn.set_visible(true);
+            this._updateStatusPopover();
+
+            const dartPath = findDart();
+            if (!dartPath) {
+                console.error('ERROR: Could not find Dart SDK executable!');
+                this._statusMenuBtn.set_label('SDK Error');
+                this._updateStatusPopover();
+                return GLib.SOURCE_REMOVE;
+            }
 
             const lsp = new LspClient(
-                [findDart(), 'language-server', '--protocol=lsp'], folder.get_uri());
+                [dartPath, 'language-server', '--protocol=lsp'], folder.get_uri());
+
+            lsp.onServerExit(() => {
+                console.warn('Dart LSP process exited unexpectedly.');
+                if (this._statusMenuBtn.get_label() === 'Indexing…') {
+                    this._statusMenuBtn.set_label('LSP Error');
+                    this._updateStatusPopover();
+                }
+            });
 
             let firstDiagnosticReceived = false;
             lsp.onNotification('textDocument/publishDiagnostics', p => {
@@ -2185,7 +2282,11 @@ export class IdeWindow extends Adw.ApplicationWindow {
             });
 
             this._lsp = lsp;
-            lsp.start().catch(e => console.error('LSP failed to start:', e));
+            lsp.start().catch(e => {
+                console.error('LSP failed to start:', e);
+                this._statusMenuBtn.set_label('LSP Error');
+                this._updateStatusPopover();
+            });
             void this._refreshDevices();
 
             return GLib.SOURCE_REMOVE;
@@ -2930,7 +3031,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
             this._refreshGitStatuses();
             this._renderTree();
 
-            // Only hot-reload on manual saves or if you want it bound strictly to Ctrl+S
             if (isDart(tab.file) && isManual) {
                 this._reloadAfterSave();
             }
@@ -2967,12 +3067,8 @@ export class IdeWindow extends Adw.ApplicationWindow {
         }
         const config = loadConfig();
         if (config.chromePath) {
-            // If the user entered a flatpak ID like 'com.google.Chrome' or a custom path
             if (config.chromePath.includes('.') && !config.chromePath.startsWith('/')) {
-                // Set environment variable to a wrapper handler or prefix it
                 GLib.setenv('CHROME_EXECUTABLE', 'flatpak', true);
-                // Note: Flutter allows passing browser arguments, but if it's flatpak, 
-                // we can also handle it by checking if flatpak should be prepended.
             } else {
                 GLib.setenv('CHROME_EXECUTABLE', config.chromePath, true);
             }
@@ -2980,11 +3076,9 @@ export class IdeWindow extends Adw.ApplicationWindow {
             GLib.unsetenv('CHROME_EXECUTABLE');
         }
         try {
-            // Track actively running device IDs from `flutter devices --machine`
             const activeRunningIds = new Set<string>();
             const map = new Map<string, { id: string; name: string; running: boolean; isEmulator: boolean }>();
 
-            // 1. Fetch actively running devices first
             try {
                 const [, devStdout] = GLib.spawn_command_line_sync(`${this._flutter} devices --machine`);
                 if (devStdout) {
@@ -3005,7 +3099,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
                 console.error('Failed to fetch running devices:', e);
             }
 
-            // 2. Fetch configured emulators and map their offline/online status accurately
             try {
                 const [, emuStdout] = GLib.spawn_command_line_sync(`${this._flutter} emulators`);
                 if (emuStdout) {
@@ -3020,11 +3113,9 @@ export class IdeWindow extends Adw.ApplicationWindow {
 
                             if (id === 'Id' || name === 'Name' || parts.includes('Manufacturer')) continue;
 
-                            // Check if this specific emulator ID or an active running device corresponds to it
                             let matchingRunningKey = Array.from(activeRunningIds).find(runningId => {
                                 const runningIdLower = runningId.toLowerCase();
                                 const idLower = id.toLowerCase();
-                                const nameLower = name.toLowerCase();
                                 return runningIdLower.includes(idLower) || idLower.includes(runningIdLower) ||
                                     runningIdLower.includes('emulator') || runningIdLower.includes('sdk') || runningIdLower.includes('gphone');
                             });
@@ -3032,7 +3123,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
                             const isRunning = !!matchingRunningKey;
 
                             if (isRunning && matchingRunningKey) {
-                                // Keep or register as running emulator
                                 const runningDevice = map.get(matchingRunningKey);
                                 const displayName = runningDevice ? runningDevice.name : `${name} (${id})`;
                                 map.delete(matchingRunningKey);
@@ -3043,7 +3133,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
                                     isEmulator: true
                                 });
                             } else {
-                                // Explicitly offline emulator
                                 map.set(id, {
                                     id,
                                     name,
@@ -3081,6 +3170,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         if (this._deviceEntries.length === 0) {
             if (btnContent) {
                 btnContent.set_label('No devices found');
+                btnContent.set_icon_name('phone-symbolic');
             }
             popoverBox.append(new Gtk.Label({ label: 'No devices or emulators found', margin_start: 12, margin_end: 12 }));
         } else {
@@ -3088,8 +3178,14 @@ export class IdeWindow extends Adw.ApplicationWindow {
                 this._selectedDeviceIndex = 0;
             }
             const current = this._deviceEntries[this._selectedDeviceIndex] ?? this._deviceEntries[0];
+            
+            const devIconName = current.isEmulator || current.id.includes('android') || current.id.includes('ios') || current.id.includes('gphone')
+                ? 'phone-symbolic'
+                : (current.id === 'chrome' ? 'web-browser-symbolic' : 'computer-symbolic');
+
             if (current && btnContent) {
                 btnContent.set_label(current.name);
+                btnContent.set_icon_name(devIconName);
             }
 
             for (let i = 0; i < this._deviceEntries.length; i++) {
@@ -3097,7 +3193,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
                 const isSelected = i === this._selectedDeviceIndex;
                 const rowBox = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
 
-                // Radio / Check indicator for the selected device
                 const checkIcon = new Gtk.Image({
                     icon_name: 'object-select-symbolic',
                     visible: isSelected,
@@ -3108,11 +3203,11 @@ export class IdeWindow extends Adw.ApplicationWindow {
                 const itemContentBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, hexpand: true });
 
                 const titleRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6 });
-                const devIconName = entry.isEmulator || entry.id.includes('android') || entry.id.includes('ios') || entry.id.includes('gphone')
+                const itemDevIcon = entry.isEmulator || entry.id.includes('android') || entry.id.includes('ios') || entry.id.includes('gphone')
                     ? 'phone-symbolic'
                     : (entry.id === 'chrome' ? 'web-browser-symbolic' : 'computer-symbolic');
 
-                titleRow.append(new Gtk.Image({ icon_name: devIconName }));
+                titleRow.append(new Gtk.Image({ icon_name: itemDevIcon }));
                 titleRow.append(new Gtk.Label({ label: entry.name, xalign: 0 }));
 
                 const statusIconName = entry.running ? 'media-record-symbolic' : 'action-unavailable-symbolic';
@@ -3151,9 +3246,10 @@ export class IdeWindow extends Adw.ApplicationWindow {
                     this._selectedDeviceIndex = i;
                     if (btnContent) {
                         btnContent.set_label(entry.name);
+                        btnContent.set_icon_name(itemDevIcon);
                     }
                     popover?.popdown();
-                    this._updateDeviceMenu(); // Refresh menu to move the selection checkmark
+                    this._updateDeviceMenu();
                 });
 
                 rowBox.append(checkIcon);
@@ -3242,9 +3338,10 @@ export class IdeWindow extends Adw.ApplicationWindow {
             ['Cancel Running Task', 'win.cancel-task'],
         ]));
         return new Gtk.MenuButton({
-            child: new Adw.ButtonContent({ icon_name: 'system-run-symbolic', label: 'Actions' }),
+            icon_name: 'system-run-symbolic',
             menu_model: menu,
             tooltip_text: 'Project Tasks & Build Actions',
+            valign: Gtk.Align.CENTER,
         });
     }
 

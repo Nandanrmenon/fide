@@ -101,6 +101,7 @@ const CONFIG_FILE = GLib.build_filenamev([GLib.get_user_config_dir(), 'fide', 'c
 
 interface AppConfig {
     autoSave?: boolean;
+    chromePath?: string;
 }
 
 function loadConfig(): AppConfig {
@@ -1022,7 +1023,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
         this._autoSaveTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 5, () => {
             if (!this._autoSaveEnabled) return GLib.SOURCE_REMOVE;
             for (const tab of this._tabs.values()) {
-                if (tab.modified) this._saveTab(tab);
+                if (tab.modified) this._saveTab(tab, false); // Background save (no hot reload)
             }
             return GLib.SOURCE_CONTINUE;
         });
@@ -1086,8 +1087,14 @@ export class IdeWindow extends Adw.ApplicationWindow {
         add('delete-item', '', () => {
             if (this._selectedItem) this._promptDeleteItem(this._selectedItem);
         });
-        add('save', '<Primary>s', () => this._saveFile());
-        add('save-all', '<Primary><Shift>s', () => this._saveAll());
+        add('save', '<Primary>s', () => {
+            if (this._currentTab) this._saveTab(this._currentTab, true);
+        });
+        add('save-all', '<Primary><Shift>s', () => {
+            for (const tab of this._tabs.values()) {
+                if (tab.modified) this._saveTab(tab, true);
+            }
+        });
         add('close-tab', '<Primary>w', () => {
             if (this._currentTab) this._tabView.close_page(this._currentTab.page);
         });
@@ -1563,6 +1570,40 @@ export class IdeWindow extends Adw.ApplicationWindow {
         sdkRow.add_suffix(chooseSdk);
         sdkGroup.add(sdkRow);
         flutterPage.add(sdkGroup);
+        const browserGroup = new Adw.PreferencesGroup({ title: 'Web and Browser Support' });
+        const chromePathRow = new Adw.ActionRow({
+            title: 'Chrome Executable Path',
+            subtitle: loadConfig().chromePath ?? 'Default (System PATH / Flatpak wrapper)'
+        });
+
+        const chromeEntryBox = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6, valign: Gtk.Align.CENTER });
+        const chromeEntry = new Gtk.Entry({
+            text: loadConfig().chromePath ?? '',
+            placeholder_text: 'e.g. flatpak run com.google.Chrome or /usr/bin/chrome',
+            hexpand: true,
+            width_chars: 28
+        });
+        const saveChromeBtn = new Gtk.Button({ label: 'Save' });
+        saveChromeBtn.connect('clicked', () => {
+            const p = chromeEntry.get_text().trim();
+            const cfg = loadConfig();
+            cfg.chromePath = p || undefined;
+            saveConfig(cfg);
+            chromePathRow.set_subtitle(cfg.chromePath ?? 'Default (System PATH / Flatpak wrapper)');
+            
+            if (cfg.chromePath) {
+                GLib.setenv('CHROME_EXECUTABLE', cfg.chromePath, true);
+            } else {
+                GLib.unsetenv('CHROME_EXECUTABLE');
+            }
+            void this._refreshDevices();
+        });
+
+        chromeEntryBox.append(chromeEntry);
+        chromeEntryBox.append(saveChromeBtn);
+        chromePathRow.add_suffix(chromeEntryBox);
+        browserGroup.add(chromePathRow);
+        flutterPage.add(browserGroup);
 
         const flutterBehaviorGroup = new Adw.PreferencesGroup({ title: 'Workflow and Automation' });
         const autoPubGetRow = new Adw.SwitchRow({
@@ -2799,7 +2840,7 @@ export class IdeWindow extends Adw.ApplicationWindow {
             if (tab.modified) this._saveTab(tab);
     }
 
-    private _saveTab(tab: EditorTab) {
+    private _saveTab(tab: EditorTab, isManual = false) {
         try {
             const stream = tab.file.replace(null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, null);
             const bytes = new TextEncoder().encode(this._bufferText(tab.buffer));
@@ -2808,7 +2849,11 @@ export class IdeWindow extends Adw.ApplicationWindow {
             this._setModified(tab, false);
             this._refreshGitStatuses();
             this._renderTree();
-            if (isDart(tab.file)) this._reloadAfterSave();
+            
+            // Only hot-reload on manual saves or if you want it bound strictly to Ctrl+S
+            if (isDart(tab.file) && isManual) {
+                this._reloadAfterSave();
+            }
         } catch (e) {
             console.error('Could not save file:', e);
         }
@@ -2839,6 +2884,20 @@ export class IdeWindow extends Adw.ApplicationWindow {
         if (!this._flutter) {
             this._pickFlutterSdk();
             return;
+        }
+        const config = loadConfig();
+        if (config.chromePath) {
+            // If the user entered a flatpak ID like 'com.google.Chrome' or a custom path
+            if (config.chromePath.includes('.') && !config.chromePath.startsWith('/')) {
+                // Set environment variable to a wrapper handler or prefix it
+                GLib.setenv('CHROME_EXECUTABLE', 'flatpak', true);
+                // Note: Flutter allows passing browser arguments, but if it's flatpak, 
+                // we can also handle it by checking if flatpak should be prepended.
+            } else {
+                GLib.setenv('CHROME_EXECUTABLE', config.chromePath, true);
+            }
+        } else {
+            GLib.unsetenv('CHROME_EXECUTABLE');
         }
         try {
             // Track actively running device IDs from `flutter devices --machine`
@@ -2955,14 +3014,23 @@ export class IdeWindow extends Adw.ApplicationWindow {
 
             for (let i = 0; i < this._deviceEntries.length; i++) {
                 const entry = this._deviceEntries[i];
+                const isSelected = i === this._selectedDeviceIndex;
                 const rowBox = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 8 });
+
+                // Radio / Check indicator for the selected device
+                const checkIcon = new Gtk.Image({
+                    icon_name: 'object-select-symbolic',
+                    visible: isSelected,
+                    valign: Gtk.Align.CENTER,
+                    margin_start: 4
+                });
 
                 const itemContentBox = new Gtk.Box({ orientation: Gtk.Orientation.VERTICAL, spacing: 2, hexpand: true });
                 
                 const titleRow = new Gtk.Box({ orientation: Gtk.Orientation.HORIZONTAL, spacing: 6 });
-                const devIconName = entry.isEmulator || entry.id.includes('android') || entry.id.includes('ios')
+                const devIconName = entry.isEmulator || entry.id.includes('android') || entry.id.includes('ios') || entry.id.includes('gphone')
                     ? 'phone-symbolic'
-                    : 'computer-symbolic';
+                    : (entry.id === 'chrome' ? 'web-browser-symbolic' : 'computer-symbolic');
 
                 titleRow.append(new Gtk.Image({ icon_name: devIconName }));
                 titleRow.append(new Gtk.Label({ label: entry.name, xalign: 0 }));
@@ -3005,7 +3073,10 @@ export class IdeWindow extends Adw.ApplicationWindow {
                         btnContent.set_label(entry.name);
                     }
                     popover?.popdown();
+                    this._updateDeviceMenu(); // Refresh menu to move the selection checkmark
                 });
+
+                rowBox.append(checkIcon);
                 rowBox.append(selectBtn);
 
                 if (entry.isEmulator && !entry.running) {
@@ -3023,7 +3094,6 @@ export class IdeWindow extends Adw.ApplicationWindow {
                         this._appendPanel('output', `Starting emulator "${entry.id}"...`);
                         this._runTask(`flutter emulators --launch ${entry.id}`, ['emulators', '--launch', entry.id]);
 
-                        // Poll multiple times over 12 seconds to catch when the emulator finishes booting up
                         let checks = 0;
                         const pollInterval = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3, () => {
                             checks++;

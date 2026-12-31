@@ -1,9 +1,0 @@
-[Desktop Entry]
-Name=Fide
-Comment=A native GTK4 application
-Exec=fide
-Icon=io.github.nahnah.Fide
-Terminal=false
-Type=Application
-Categories=Development;Utility;
-StartupNotify=true

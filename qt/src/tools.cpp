@@ -86,7 +86,7 @@ QString chosenPath(const QJsonObject &saved, const QString &program)
 {
     if (const QString own = saved[program].toString(); !own.isEmpty())
         return own;
-    // The GTK version keeps its choice in a file, called flutter-sdk for Flutter.
+    // The former GTK version keeps its choice in a file, called flutter-sdk for Flutter.
     QFile file(Settings::dir() + u'/' + program + QStringLiteral("-sdk"));
     return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).trimmed() : QString();
 }
@@ -120,7 +120,7 @@ bool fits(const QJsonObject &setting, const QString &folder)
 }
 
 const QString kSettings = QStringLiteral("settings");
-// The GTK version has this setting too, so both use config.json for it. That version drops
+// The former GTK version has this setting too, so both use config.json for it. That version drops
 // keys it does not know, so all others are kept with the plugins.
 const QString kShared = QStringLiteral("chromePath");
 

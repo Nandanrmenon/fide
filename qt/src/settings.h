@@ -6,7 +6,7 @@
 #include <QPoint>
 #include <QStringList>
 
-// Everything lives as JSON in <config>/fide, using the same files as the GTK version.
+// Everything lives as JSON in <config>/fide, using the same files as the former GTK version.
 namespace Settings {
 
 struct Editor {
@@ -33,7 +33,7 @@ void setDirForTesting(const QString &path);
 QJsonObject config();
 void setConfigValue(const QString &key, const QJsonValue &value);
 // Which plugins are installed and what the user set for them. It has a file of its own
-// because the GTK version drops keys it does not know from config.json.
+// because the former GTK version drops keys it does not know from config.json.
 QJsonObject pluginState();
 void setPluginState(const QString &key, const QJsonValue &value);
 Editor editor();

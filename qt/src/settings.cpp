@@ -146,7 +146,7 @@ bool autoSave()
     return config()[u"autoSave"].toBool();
 }
 
-// The GTK version would drop it from config.json.
+// The former GTK version would drop it from config.json.
 bool formatOnSave()
 {
     return pluginState()[u"formatOnSave"].toBool();

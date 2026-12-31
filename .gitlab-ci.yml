@@ -1,4 +1,4 @@
-# Builds, tests and packages the Qt version (qt/) on every platform it supports.
+# Builds, tests and packages Fide on every platform it supports.
 # Pushing a tag such as v2.0.0 also publishes the packages as a GitLab release.
 stages: [check, build, release]
 

@@ -417,7 +417,7 @@ private slots:
         QVERIFY(Tools::setConfiguredPath(name, path(QStringLiteral("sdk"))));
         QCOMPARE(QFileInfo(Tools::find(name)), QFileInfo(path(flutter)));
         QCOMPARE(QFileInfo(Tools::find(QStringLiteral("dart"))), QFileInfo(path(dart)));
-        // The GTK version's choice counts if there is none here.
+        // The former GTK version's choice counts if there is none here.
         QVERIFY(Tools::setConfiguredPath(name, {}));
         QVERIFY(QFileInfo(Tools::find(name)) != QFileInfo(path(flutter)));
         write(QStringLiteral("config/flutter-sdk"), path(flutter).toUtf8());

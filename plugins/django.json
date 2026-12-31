@@ -5,11 +5,34 @@
   "description": "Django server, migrations and tests",
   "category": "Frameworks",
   "requires": ["python"],
+  "tests": [
+    {
+      "languages": ["python"],
+      "files": "(^|/)test[^/]*\\.py$",
+      "when": {"files": ["manage.py"]},
+      "pattern": "^[ \\t]+(?:async[ \\t]+)?def[ \\t]+(?<name>test\\w*)",
+      "group": "^class[ \\t]+(?<name>\\w+)",
+      "separator": ".",
+      "command": "python manage.py test ${module}.${id}",
+      "debug": {
+        "with": "debugpy",
+        "program": "${folder}/manage.py",
+        "args": ["test", "${module}.${id}"],
+        "django": true
+      }
+    }
+  ],
   "projects": [
     {
       "name": "Django",
       "when": {"files": ["manage.py"]},
-      "run": [{"name": "runserver", "command": "python manage.py runserver"}],
+      "run": [
+        {
+          "name": "runserver",
+          "command": "python manage.py runserver",
+          "debug": {"with": "debugpy", "program": "${folder}/manage.py", "args": ["runserver", "--noreload"], "django": true}
+        }
+      ],
       "tasks": [
         {"name": "Make Migrations", "command": "python manage.py makemigrations"},
         {"name": "Migrate", "command": "python manage.py migrate"},

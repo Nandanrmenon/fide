@@ -74,6 +74,38 @@ QIcon Icons::get(Shape shape)
             painter.setPen(QPen(QColor(0x2e, 0xa0, 0x5a), 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             painter.drawPolyline(QPolygonF({{3, 8.5}, {6.5, 12}, {13, 4.5}}));
             break;
+        case Bug:
+            painter.setPen(QPen(QColor(0x2e, 0xa0, 0x5a), 1.3, Qt::SolidLine, Qt::RoundCap));
+            for (const int side : {-1, 1})
+                for (const qreal y : {-2.5, 0.5, 3.5})
+                    painter.drawLine(QPointF(8 + side * 3, 8.5 + y * 0.8), QPointF(8 + side * 6.2, 8.5 + y * 1.3));
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(0x2e, 0xa0, 0x5a));
+            painter.drawEllipse(QRectF(4.3, 5, 7.4, 9));
+            painter.drawEllipse(QRectF(5.6, 1.8, 4.8, 4.4));
+            break;
+        case Pause:
+            painter.setBrush(QColor(0x3a, 0x8f, 0xdc));
+            painter.drawRoundedRect(QRectF(3.5, 3, 3, 10), 0.8, 0.8);
+            painter.drawRoundedRect(QRectF(9.5, 3, 3, 10), 0.8, 0.8);
+            break;
+        case StepOver:
+        case StepInto:
+        case StepOut: {
+            const QColor blue(0x3a, 0x8f, 0xdc);
+            painter.setBrush(gray);
+            painter.drawEllipse(QPointF(8, 13), 1.8, 1.8);
+            painter.setPen(QPen(blue, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.setBrush(Qt::NoBrush);
+            if (shape == StepOver) {
+                painter.drawArc(QRectF(2.5, 4, 11, 9), 20 * 16, 140 * 16);
+                painter.drawPolyline(QPolygonF({{13.6, 3.4}, {13.2, 7.2}, {9.6, 6.6}}));
+            } else {
+                painter.drawLine(QPointF(8, 1.8), QPointF(8, 8.8));
+                painter.drawPolyline(shape == StepInto ? QPolygonF({{5, 6}, {8, 9}, {11, 6}}) : QPolygonF({{5, 4.6}, {8, 1.6}, {11, 4.6}}));
+            }
+            break;
+        }
         case Power:
             painter.setPen(QPen(QColor(0xd9, 0x4f, 0x4f), 1.8, Qt::SolidLine, Qt::RoundCap));
             painter.drawArc(QRectF(3, 3.5, 10, 10), 125 * 16, 290 * 16);

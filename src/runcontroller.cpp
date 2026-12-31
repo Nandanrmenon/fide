@@ -1,35 +1,58 @@
 #include "runcontroller.h"
 
+#include "debugger.h"
 #include "icons.h"
 #include "languages.h"
+#include "managedservers.h"
+#include "settings.h"
+#include "shortcuts.h"
+#include "tools.h"
 
 #include <QAction>
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
 #include <QInputDialog>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QMenu>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QToolBar>
 
-RunController::RunController(QWidget *window)
-    : QObject(window), m_window(window), m_toolBar(new QToolBar(tr("Run"), window)), m_targets(new QComboBox),
+namespace {
+
+QStringList lines(const QJsonValue &value)
+{
+    return value.isString() ? QStringList{value.toString()} : QVariant(value.toArray().toVariantList()).toStringList();
+}
+
+} // namespace
+
+RunController::RunController(Debugger *debugger, QWidget *window)
+    : QObject(window), m_window(window), m_debugger(debugger), m_toolBar(new QToolBar(tr("Run"), window)), m_targets(new QComboBox),
       m_deviceList(new QComboBox)
 {
-    const auto action = [&](const QString &text, Icons::Shape shape, const QKeySequence &shortcut, auto slot) {
-        auto *a = new QAction(Icons::get(shape), text, this);
-        a->setShortcut(shortcut);
-        a->setToolTip(QStringLiteral("%1 (%2)").arg(text, shortcut.toString(QKeySequence::NativeText)));
+    const auto action = [&](const char *id, Icons::Shape shape, auto slot) {
+        QAction *a = Shortcuts::action(QString::fromLatin1(id), this);
+        a->setIcon(Icons::get(shape));
+        const auto showKeys = [a] {
+            const QString keys = a->shortcut().toString(QKeySequence::NativeText);
+            a->setToolTip(keys.isEmpty() ? a->text() : QStringLiteral("%1 (%2)").arg(a->text(), keys));
+        };
+        showKeys();
+        connect(a, &QAction::changed, a, showKeys);
         connect(a, &QAction::triggered, this, slot);
         return a;
     };
-    m_runAction = action(tr("Run"), Icons::Play, QKeySequence(Qt::Key_F5), [this] { run(); });
-    m_stopAction = action(tr("Stop"), Icons::Stop, QKeySequence(Qt::SHIFT | Qt::Key_F5), [this] { stop(); });
-    m_reloadAction = action(tr("Hot Reload"), Icons::Bolt, QKeySequence(Qt::CTRL | Qt::Key_F5),
-                            [this] { sendControl(QStringLiteral("reload")); });
-    m_restartAction = action(tr("Hot Restart"), Icons::Restart,
-                             QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F5), [this] { sendControl(QStringLiteral("restart")); });
+    m_runAction = action("run.run", Icons::Play, [this] { run(); });
+    m_debugAction = action("debug.start", Icons::Bug, [this] { debug(); });
+    m_testAction = Shortcuts::action(QStringLiteral("run.test"), this);
+    connect(m_testAction, &QAction::triggered, this, &RunController::testRequested);
+    m_stopAction = action("run.stop", Icons::Stop, [this] { stop(); });
+    m_reloadAction = action("run.reload", Icons::Bolt, [this] { sendControl(QStringLiteral("reload")); });
+    m_restartAction = action("run.restart", Icons::Restart, [this] { sendControl(QStringLiteral("restart")); });
     m_cancelAction = new QAction(tr("Cancel Running Task"), this);
     connect(m_cancelAction, &QAction::triggered, this, [this] { m_task.stop(); });
 
@@ -42,7 +65,7 @@ RunController::RunController(QWidget *window)
     m_toolBar->setMovable(false);
     m_toolBar->addWidget(m_targets);
     m_deviceItem = m_toolBar->addWidget(m_deviceList);
-    m_toolBar->addActions({m_runAction, m_stopAction, m_reloadAction, m_restartAction});
+    m_toolBar->addActions({m_runAction, m_debugAction, m_stopAction, m_reloadAction, m_restartAction});
 
     connect(m_targets, &QComboBox::currentIndexChanged, this, &RunController::targetChanged);
     connect(&m_devices, &Devices::changed, this, &RunController::showDevices);
@@ -63,6 +86,22 @@ RunController::RunController(QWidget *window)
         m_reloadReady = false;
         updateActions();
         emit runningChanged(false);
+    });
+    connect(m_debugger, &Debugger::output, this, &RunController::consoleOutput);
+    connect(m_debugger, &Debugger::stateChanged, this, [this, active = false]() mutable {
+        if (!m_debugger->isActive()) {
+            m_controls = {};
+            m_reloadReady = false;
+        }
+        updateActions();
+        if (std::exchange(active, m_debugger->isActive()) != m_debugger->isActive())
+            emit runningChanged(m_debugger->isActive());
+    });
+    connect(m_debugger, &Debugger::event, this, [this](const QString &name) {
+        if (m_debugger->isActive() && name == m_controls[u"ready"].toString()) {
+            m_reloadReady = true;
+            updateActions();
+        }
     });
     connect(&m_task, &ProcessRunner::output, this, &RunController::taskOutput);
     connect(&m_task, &ProcessRunner::finished, this, [this](int code, bool stopped) {
@@ -97,7 +136,7 @@ void RunController::fillProjectMenu()
     if (!m_menu)
         return;
     m_menu->clear();
-    m_menu->addActions({m_runAction, m_stopAction, m_reloadAction, m_restartAction});
+    m_menu->addActions({m_runAction, m_testAction, m_stopAction, m_reloadAction, m_restartAction});
     QString group;
     for (const Command &command : std::as_const(m_project.tasks)) {
         if (command.group != group) {
@@ -205,7 +244,7 @@ void RunController::showDevices()
 
 void RunController::updateActions()
 {
-    const bool busy = m_app.isRunning() || m_emulatorTimer.isActive();
+    const bool busy = isRunning() || m_emulatorTimer.isActive() || m_preparing;
     const Command *command = target();
     m_deviceItem->setVisible(!m_devices.source().isEmpty());
     m_targets->setEnabled(!busy);
@@ -213,13 +252,15 @@ void RunController::updateActions()
     for (QComboBox *box : std::as_const(m_options))
         box->setEnabled(!busy);
     m_runAction->setEnabled(!busy && !m_project.root.isEmpty());
+    m_debugAction->setEnabled((!busy && !m_project.root.isEmpty()) || m_debugger->state() == Debugger::Paused);
+    m_debugAction->setText(m_debugger->state() == Debugger::Paused ? tr("Continue") : tr("Debug"));
     m_stopAction->setEnabled(busy);
-    const QJsonObject controls = m_app.isRunning() ? m_controls
+    const QJsonObject controls = isRunning() ? m_controls
         : command ? command->details[u"controls"].toObject() : QJsonObject();
     m_reloadAction->setVisible(controls.contains(u"reload"));
     m_restartAction->setVisible(controls.contains(u"restart"));
-    m_reloadAction->setEnabled(m_app.isRunning() && m_reloadReady);
-    m_restartAction->setEnabled(m_app.isRunning() && m_reloadReady);
+    m_reloadAction->setEnabled(isRunning() && m_reloadReady);
+    m_restartAction->setEnabled(isRunning() && m_reloadReady);
     m_cancelAction->setEnabled(m_task.isRunning());
     if (m_menu) {
         const QList<QAction *> actions = m_menu->actions();
@@ -231,13 +272,23 @@ void RunController::updateActions()
 
 // ---- Running ----
 
-void RunController::run()
+bool RunController::isRunning() const
 {
-    if (m_app.isRunning() || m_emulatorTimer.isActive() || m_project.root.isEmpty())
+    return m_app.isRunning() || m_debugger->isActive();
+}
+
+void RunController::begin(bool debug)
+{
+    if (isRunning() || m_preparing || m_emulatorTimer.isActive() || m_project.root.isEmpty())
         return;
     emit aboutToRun();
+    m_debug = debug;
     if (!target()) {
-        runCurrentFile();
+        debug ? debugCurrentFile() : runCurrentFile();
+    } else if (debug && !target()->details[u"debug"].isObject()) {
+        emit consoleRequested();
+        emit consoleOutput(tr("\nFide does not know how to debug \"%1\". Choose something else next to the Run button, such as "
+                              "Current File.\n").arg(target()->name));
     } else if (m_devices.source().isEmpty()) {
         startOn({});
     } else {
@@ -264,7 +315,32 @@ void RunController::startOn(const QString &device)
         variables[QStringLiteral("device")] = {device};
     for (auto it = m_options.cbegin(); it != m_options.cend(); ++it)
         variables[it.key()] = {it.value()->currentData().toString()};
-    start(command->with(variables));
+    if (m_debug) {
+        startDebugger(command->details[u"debug"].toObject(), command->folder, variables, command->details);
+        return;
+    }
+    QList<Command> before;
+    for (const QString &line : lines(command->details[u"before"]))
+        before << Command::parse(command->name, line, command->folder).with(variables);
+    prepare(before, [this, all = command->with(variables)] { start(all); });
+}
+
+void RunController::prepare(QList<Command> commands, const std::function<void()> &done)
+{
+    if (commands.isEmpty()) {
+        m_preparing = false;
+        done();
+        updateActions();
+        return;
+    }
+    const Command first = commands.takeFirst(); // before the rest is copied
+    m_preparing = runTask(first, [this, commands, done](bool ok) {
+        m_preparing = false;
+        if (ok)
+            prepare(commands, done);
+        updateActions();
+    });
+    updateActions();
 }
 
 void RunController::start(const Command &command)
@@ -304,6 +380,141 @@ void RunController::runCurrentFile()
     start({tr("Current File"), interpreter, {QDir::toNativeSeparators(path)}, m_project.root, {}, {}});
 }
 
+// ---- Debugging ----
+
+void RunController::debug()
+{
+    if (m_debugger->state() == Debugger::Paused)
+        m_debugger->resume();
+    else
+        begin(true);
+}
+
+void RunController::debugCurrentFile()
+{
+    const QString path = currentFile ? currentFile() : QString();
+    const QString language = Languages::forFile(path)->id;
+    const ServerInfo debugger = Debugger::forLanguage(language);
+    // One for all languages, or a list with some for certain ones.
+    const QJsonValue file = debugger.data[u"file"];
+    QJsonObject configuration = file.toObject();
+    for (const QJsonValue &option : file.toArray())
+        if (configuration.isEmpty() && (!option.toObject().contains(u"languages") || option[u"languages"].toArray().contains(language)))
+            configuration = option.toObject();
+    if (path.isEmpty() || configuration.isEmpty()) {
+        emit consoleRequested();
+        emit consoleOutput(path.isEmpty() ? tr("\nOpen a file to debug it.\n")
+                                          : tr("\nFide does not know how to debug %1 by itself.\n").arg(QFileInfo(path).fileName()));
+        return;
+    }
+    configuration[u"with"] = debugger.key;
+    startDebugger(configuration, m_project.root, {});
+}
+
+void RunController::debugProgram(const QString &path)
+{
+    if (isRunning() || m_preparing || m_project.root.isEmpty())
+        return;
+    emit aboutToRun();
+    for (const ServerInfo &debugger : Languages::servers())
+        if (debugger.isDebugger && debugger.data[u"programs"].toBool())
+            return startDebugger({{QStringLiteral("with"), debugger.key}, {QStringLiteral("program"), path}}, m_project.root, {});
+}
+
+void RunController::runTest(const TestMark &test, const QString &path, bool debug)
+{
+    if (debug && (isRunning() || m_preparing))
+        return;
+    const QJsonObject entry = TestFinder::entryFor(path, m_project.root);
+    const Variables variables = TestFinder::variables(test, path, m_project.root);
+    const QString folder = QDir(m_project.root).filePath(fillIn(entry[u"folder"], variables).toString());
+    emit aboutToRun();
+    if (!debug) {
+        const Command command = Command::parse(test.id, entry[u"command"].toString(), QDir::cleanPath(folder)).with(variables);
+        runTask(command, [this, path, id = test.id](bool ok) { emit testFinished(path, id, ok); });
+    } else if (entry[u"debug"].isObject()) {
+        startDebugger(entry[u"debug"].toObject(), QDir::cleanPath(folder), variables, {{QStringLiteral("title"), test.id}});
+    } else {
+        emit consoleRequested();
+        emit consoleOutput(tr("\nFide does not know how to debug tests of this kind.\n"));
+    }
+}
+
+void RunController::startDebugger(QJsonObject configuration, const QString &folder, Variables variables, const QJsonObject &details)
+{
+    const ServerInfo debugger = Debugger::find(configuration.take(u"with").toString());
+    if (Languages::serverCommands(debugger.key).isEmpty()) {
+        emit consoleRequested();
+        emit consoleOutput(debugger.key.isEmpty() ? tr("\nThe debugger for this belongs to a plugin that is not installed.\n")
+                           : ManagedServers::available(debugger)
+                               ? tr("\n%1 is not installed yet. Preferences > Languages can install it.\n").arg(debugger.name)
+                               : tr("\n%1 was not found. %2\n").arg(debugger.name, debugger.installHint));
+        return;
+    }
+    const QString file = currentFile ? currentFile() : QString();
+    // A place for what is built only to debug it.
+    const QString place = Settings::dataDir() + QStringLiteral("/debug/")
+        + QString::fromLatin1(QCryptographicHash::hash((folder + u'\n' + file).toUtf8(), QCryptographicHash::Sha1).toHex().first(12));
+    QDir().mkpath(place);
+#ifdef Q_OS_WIN
+    const QString suffix = QStringLiteral(".exe");
+#else
+    const QString suffix;
+#endif
+    if (!variables.contains(QStringLiteral("file")))
+        variables[QStringLiteral("file")] = {QDir::toNativeSeparators(file)};
+    variables[QStringLiteral("folder")] = {QDir::toNativeSeparators(folder)};
+    variables[QStringLiteral("out")] = {QDir::toNativeSeparators(place + QStringLiteral("/program") + suffix)};
+    variables[QStringLiteral("exe")] = {suffix};
+    // ${tool:python} is the one that would run it, such as that of a virtual environment.
+    QJsonObject launch = debugger.data[u"launch"].toObject();
+    const QString text = QString::fromUtf8(QJsonDocument(QJsonArray{launch, configuration}).toJson());
+    static const QRegularExpression tool(QStringLiteral("\\$\\{(tool:([^}]+))\\}"));
+    for (auto it = tool.globalMatch(text); it.hasNext();) {
+        const auto match = it.next();
+        const QString found = Tools::find(match.captured(2), folder);
+        variables[match.captured(1)] = {QDir::toNativeSeparators(found.isEmpty() ? match.captured(2) : found)};
+    }
+    const QStringList before = lines(configuration.take(u"before"));
+    const QJsonObject controls = configuration.take(u"controls").toObject();
+    const QStringList arguments = lines(configuration.take(u"arguments"));
+    configuration.remove(u"languages");
+    // The name of a run command still has its placeholders in the details.
+    const QString name = details[u"title"].toString(details.contains(u"name") && target() ? target()->name : QString());
+    for (auto it = configuration.begin(); it != configuration.end(); ++it)
+        launch[it.key()] = it.value();
+    launch = fillIn(launch, variables).toObject();
+    QList<Command> commands;
+    for (const QString &line : before)
+        commands << Command::parse(tr("Build"), line, folder).with(variables);
+    prepare(commands, [this, debugger, arguments, launch, folder, controls, details, name] {
+        m_reloadReady = false;
+        m_controls = controls;
+        emit consoleRequested();
+        emit consoleOutput(tr("\nDebugging %1\n").arg(name.isEmpty() ? QFileInfo(launch.value(u"program").toString()).fileName() : name));
+        m_debugger->start(debugger, launch, folder, arguments);
+        if (m_debugger->isActive())
+            emit started(details);
+    });
+}
+
+void RunController::sendInput(const QString &line)
+{
+    if (!m_debugger->isActive()) {
+        m_app.write(line.toUtf8() + '\n');
+        return;
+    }
+    if (m_debugger->state() != Debugger::Paused) {
+        emit consoleOutput(tr("Expressions can be entered here while the program is paused.\n"));
+        return;
+    }
+    emit consoleOutput(QStringLiteral("> %1\n").arg(line));
+    m_debugger->evaluate(line, QStringLiteral("repl"), [this](bool, const DebugVariable &value) {
+        if (!value.value.isEmpty())
+            emit consoleOutput(value.value.endsWith(u'\n') ? value.value : value.value + u'\n');
+    });
+}
+
 void RunController::launchEmulator(const Device &emulator)
 {
     m_devicesBefore.clear();
@@ -338,6 +549,9 @@ void RunController::stop()
         m_emulatorTimer.stop();
         updateActions();
     }
+    if (m_preparing)
+        m_task.stop();
+    m_debugger->stop();
     m_app.stop();
 }
 
@@ -345,13 +559,17 @@ void RunController::stopAll()
 {
     m_emulatorTimer.stop();
     m_taskDone = {};
+    m_preparing = false;
+    m_debugger->kill();
     m_app.stop();
     m_task.stop();
 }
 
 void RunController::sendControl(const QString &name)
 {
-    if (m_app.isRunning() && m_reloadReady)
+    if (m_debugger->isActive() && m_reloadReady)
+        m_debugger->custom(m_controls[name].toString());
+    else if (m_app.isRunning() && m_reloadReady)
         m_app.write(m_controls[name].toString().toUtf8());
 }
 

@@ -13,15 +13,28 @@ Fide is a simple code editor for Linux and Windows that plugins turn into an IDE
 
 ## Features
 
-- **Editor:** syntax highlighting, find and replace, automatic saving, and a light and a dark theme.
-- **Files and search:** a file tree, go to file, and search and replace in the whole project. Images open in a viewer.
+- **Editor:** syntax highlighting, several cursors, folding, find and replace, two files side by side, and a light and a dark theme. It follows [`.editorconfig`](https://editorconfig.org) files.
+- **Files and search:** a file tree, an outline of the current file, go to file or symbol, and search and replace in the whole project. Images open in a viewer.
+- **Nothing gets lost:** Fide keeps a copy of unsaved text and offers it after a crash.
 - **Markdown:** a live preview next to the text, and buttons and shortcuts for formatting.
-- **Git:** see changes, commit, pull, push, and create or switch branches.
+- **Git:** see changes next to the code, commit, pull, push, stash, discard, merge branches and solve conflicts, and look at the history and who changed a line.
 - **Terminal:** your own shell in the project folder.
 - **Code help:** completion, errors, formatting, renaming, and finding definitions and references, through language servers. Fide can install some of them for you.
 - **Run:** start your project or its tasks with a button. *Project > Edit Project Commands* adds your own to a `.fide.json` file.
+- **Debugger:** breakpoints with conditions or messages, stepping, the call stack, variables and watches, for Python, JavaScript and TypeScript in Node.js, Dart and Flutter, Go, Rust, C and C++.
+- **Tests:** run or debug a single test with the mark next to it.
 
-There is no debugger yet.
+### Debugging
+
+Click left of a line number to set a breakpoint, or right-click there for a condition. Then choose what to run next to the Run button and press the bug button.
+
+| Language | Debugger |
+| --- | --- |
+| Python, Node.js, Go | *Edit > Preferences… > Languages* installs it. |
+| Dart, Flutter | Part of the SDK. |
+| C, C++, Rust | Install gdb 14 or newer, or `lldb-dap` from LLVM. |
+
+A program does not get what you type in the Console while it is debugged. Instead, you can enter expressions there while it is paused. Code that runs in a web browser cannot be debugged yet; use the browser's own tools for it.
 
 ## Plugins
 
@@ -62,7 +75,7 @@ On all of them, new versions come with the usual updates of your system. Start F
 
 ### Windows 10 (1809) or newer
 
-Download `fide-…-setup.exe` from the [releases page](https://gitlab.com/nahnah/fide/-/releases) and run it. It needs no administrator. To update, run the installer of the new version.
+Download `fide-…-setup.exe` from the [releases page](https://gitlab.com/nahnah/fide/-/releases) and run it. It needs no administrator. To update, run the installer of the new version; Fide looks for one once a day and tells you. You can turn this off in *Edit > Preferences…*.
 
 Windows may warn about an unknown publisher, because the installer is not signed. Choose *More info*, then *Run anyway*.
 
@@ -72,12 +85,26 @@ It is large, so it is optional: choose it in the Windows installer, or install t
 
 ## Keyboard shortcuts
 
+*Edit > Preferences… > Shortcuts* lists all of them and lets you change them. The most useful ones are:
+
 | Keys | Action |
 | --- | --- |
 | Ctrl+P | Go to file |
+| Ctrl+Shift+O, Ctrl+T | Go to a symbol in the file or in the project |
+| Alt+Left, Alt+Right | Go back and forward |
 | Ctrl+Shift+F | Find in files |
 | F2 | Rename symbol |
 | Ctrl+/ | Toggle comment |
+| Ctrl+D | Select the next match too |
+| Alt+Up, Alt+Down | Move lines |
+| Ctrl+Shift+D, Ctrl+Shift+K | Duplicate or delete lines |
+| Ctrl+\ | Move the file to the other side |
+| F5, Shift+F5 | Run and stop |
+| F6 | Debug, or go on after a pause |
+| F9 | Set or remove a breakpoint |
+| F10, F11, Shift+F11 | Step over, into and out |
+| Alt+F5, Alt+F6 | Run or debug the test at the cursor |
+| F7, Shift+F7 | Next and previous change |
 | Ctrl+B | Show or hide the sidebar; bold in Markdown files |
 | Ctrl+I, Ctrl+K | Italic and link in Markdown files |
 | Ctrl+Shift+M | Show or hide the Markdown preview |

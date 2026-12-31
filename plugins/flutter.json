@@ -5,6 +5,16 @@
   "description": "Run, hot reload, devices, emulators and builds for Flutter apps",
   "category": "Frameworks",
   "requires": ["dart"],
+  "debuggers": [
+    {
+      "id": "flutter-debug",
+      "name": "Flutter debugger",
+      "languages": ["dart"],
+      "commands": ["flutter debug_adapter"],
+      "install": "Install the Flutter SDK.",
+      "launch": {"cwd": "${folder}"}
+    }
+  ],
   "tools": [
     {
       "name": "flutter",
@@ -24,6 +34,17 @@
     {"name": "dart", "inside": "flutter", "folders": ["cache/dart-sdk/bin"]}
   ],
   "settings": [{"key": "chromePath", "name": "Chrome program for web apps", "environment": "CHROME_EXECUTABLE"}],
+  "tests": [
+    {
+      "languages": ["dart"],
+      "files": "_test\\.dart$",
+      "when": {"contains": {"files": ["pubspec.yaml"], "pattern": "(?m)^\\s+sdk:\\s*[\"']?flutter"}},
+      "pattern": "^[ \\t]*(?:test|testWidgets)\\(\\s*(['\"])(?<name>(?:(?!\\1).)+)\\1",
+      "group": "^[ \\t]*group\\(\\s*(['\"])(?<name>(?:(?!\\1).)+)\\1",
+      "command": "flutter test --plain-name \"${id}\" \"${file}\"",
+      "debug": {"with": "flutter-debug", "arguments": "--test", "program": "${file}", "toolArgs": ["--plain-name", "${id}"]}
+    }
+  ],
   "projects": [
     {
       "name": "Flutter",
@@ -65,6 +86,17 @@
             ]
           },
           "controls": {"ready": "Flutter run key commands", "reload": "r", "restart": "R", "reloadOnSave": ["dart"]},
+          "debug": {
+            "with": "flutter-debug",
+            "program": "lib/main.dart",
+            "toolArgs": ["--${mode}", "-d", "${device}"],
+            "controls": {
+              "ready": "flutter.appStarted",
+              "reload": "hotReload",
+              "restart": "hotRestart",
+              "reloadOnSave": ["dart"]
+            }
+          },
           "preview": "is being served at\\s+(\\S+)"
         }
       ],

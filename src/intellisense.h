@@ -1,5 +1,7 @@
 #pragma once
 
+#include "outline.h"
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
@@ -47,6 +49,8 @@ public:
     void goToDefinition() { goToDefinition(-1); }
     void triggerCodeActions();
     void findReferences();
+    // Calls done with what is in the file, and not at all if the server cannot tell.
+    void requestSymbols(std::function<void(const QList<Symbol> &)> done);
     // Asks for the new name.
     void renameSymbol();
 
@@ -56,6 +60,8 @@ public:
     void format(std::function<void()> done);
 
 signals:
+    // The server is ready for this file.
+    void opened();
     // Nothing came of what the user asked for.
     void message(const QString &text);
     void referencesFound(const QString &name, const QJsonArray &locations);

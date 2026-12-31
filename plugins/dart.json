@@ -23,6 +23,17 @@
       "install": "Comes with the Flutter or Dart SDK"
     }
   ],
+  "debuggers": [
+    {
+      "id": "dart-debug",
+      "name": "Dart debugger",
+      "languages": ["dart"],
+      "commands": ["dart debug_adapter"],
+      "install": "Install the Dart or Flutter SDK.",
+      "launch": {"cwd": "${folder}"},
+      "file": {"program": "${file}"}
+    }
+  ],
   "tools": [
     {
       "name": "dart",
@@ -36,6 +47,17 @@
       ]
     }
   ],
+  "tests": [
+    {
+      "languages": ["dart"],
+      "files": "_test\\.dart$",
+      "when": {"files": ["pubspec.yaml"], "not": {"contains": {"files": ["pubspec.yaml"], "pattern": "(?m)^\\s+sdk:\\s*[\"']?flutter"}}},
+      "pattern": "^[ \\t]*test\\(\\s*(['\"])(?<name>(?:(?!\\1).)+)\\1",
+      "group": "^[ \\t]*group\\(\\s*(['\"])(?<name>(?:(?!\\1).)+)\\1",
+      "command": "dart test --plain-name \"${id}\" \"${file}\"",
+      "debug": {"with": "dart-debug", "arguments": "--test", "program": "${file}", "toolArgs": ["--plain-name", "${id}"]}
+    }
+  ],
   "projects": [
     {
       "name": "Dart",
@@ -44,7 +66,17 @@
         "not": {"contains": {"files": ["pubspec.yaml"], "pattern": "(?m)^\\s+sdk:\\s*[\"']?flutter"}}
       },
       "startServer": "dart",
-      "run": [{"name": "dart run", "command": "dart run", "when": {"files": ["bin/*.dart"]}}],
+      "variables": {
+        "package": [{"from": {"file": "pubspec.yaml", "lines": "^name:\\s*[\"']?([A-Za-z0-9_]+)"}}]
+      },
+      "run": [
+        {
+          "name": "dart run",
+          "command": "dart run",
+          "when": {"files": ["bin/*.dart"]},
+          "debug": {"with": "dart-debug", "program": "${folder}/bin/${package}.dart"}
+        }
+      ],
       "tasks": [
         {"name": "Pub Get", "command": "dart pub get"},
         {"name": "Pub Upgrade", "command": "dart pub upgrade"},

@@ -33,6 +33,30 @@
       }
     }
   ],
+  "debuggers": [
+    {
+      "id": "debugpy",
+      "name": "Python debugger",
+      "languages": ["python"],
+      "commands": ["debugpy-adapter"],
+      "install": "pip install debugpy",
+      "managed": {
+        "needs": ["python"],
+        "commands": [
+          "python -m venv \"${dir}\"",
+          "python -m pip install --disable-pip-version-check debugpy"
+        ]
+      },
+      "launch": {
+        "type": "python",
+        "python": "${tool:python}",
+        "cwd": "${folder}",
+        "console": "internalConsole",
+        "subProcess": false
+      },
+      "file": {"program": "${file}"}
+    }
+  ],
   "tools": [
     {
       "name": "python",
@@ -43,11 +67,30 @@
   ],
   "paths": ["~/.local/bin"],
   "environment": {"PYTHONUNBUFFERED": "1"},
+  "tests": [
+    {
+      "languages": ["python"],
+      "files": "(^|/)(test_[^/]*|[^/]*_test)\\.py$",
+      "when": {"not": {"files": ["manage.py"]}},
+      "pattern": "^[ \\t]*(?:async[ \\t]+)?def[ \\t]+(?<name>test\\w*)",
+      "group": "^[ \\t]*class[ \\t]+(?<name>\\w+)",
+      "separator": "::",
+      "command": "python -m pytest \"${file}::${id}\"",
+      "debug": {"with": "debugpy", "module": "pytest", "args": ["${file}::${id}"]}
+    }
+  ],
   "projects": [
     {
       "name": "Python",
       "when": {"files": ["requirements.txt", "pyproject.toml", "setup.py", "manage.py"]},
-      "run": [{"name": "${item}", "command": "python ${item}", "each": {"files": ["main.py", "app.py"]}}],
+      "run": [
+        {
+          "name": "${item}",
+          "command": "python ${item}",
+          "each": {"files": ["main.py", "app.py"]},
+          "debug": {"with": "debugpy", "program": "${folder}/${item}"}
+        }
+      ],
       "tasks": [
         {"name": "Create Virtual Environment", "command": "python -m venv .venv"},
         {

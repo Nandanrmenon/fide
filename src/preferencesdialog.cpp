@@ -5,7 +5,9 @@
 #include "plugins.h"
 #include "processrunner.h"
 #include "settings.h"
+#include "shortcuts.h"
 #include "tools.h"
+#include "updates.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -16,6 +18,7 @@
 #include <QFontInfo>
 #include <QFormLayout>
 #include <QHeaderView>
+#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -36,6 +39,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) : QDialog(parent)
     auto *tabs = new QTabWidget;
     tabs->addTab(editorPage(), tr("Editor"));
     tabs->addTab(appearancePage(), tr("Appearance"));
+    tabs->addTab(shortcutsPage(), tr("Shortcuts"));
     tabs->addTab(languagesPage(), tr("Languages"));
     tabs->addTab(programsPage(), tr("Programs"));
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
@@ -74,11 +78,27 @@ QWidget *PreferencesDialog::editorPage()
     check(tr("Insert spaces instead of tabs"), QStringLiteral("insertSpaces"), current.insertSpaces);
     check(tr("Save modified files every 5 seconds"), QStringLiteral("autoSave"), Settings::autoSave());
 
+    auto *pairs = new QCheckBox(tr("Close brackets and quotes as you type"));
+    pairs->setObjectName(QStringLiteral("autoClose"));
+    pairs->setChecked(current.autoClose);
+    connect(pairs, &QCheckBox::toggled, this, [this](bool on) {
+        Settings::setAutoClose(on);
+        emit changed();
+    });
+    form->addRow(pairs);
+
     auto *format = new QCheckBox(tr("Format a file when you save it, if its language server can"));
     format->setObjectName(QStringLiteral("formatOnSave"));
     format->setChecked(Settings::formatOnSave());
     connect(format, &QCheckBox::toggled, this, [](bool on) { Settings::setFormatOnSave(on); });
     form->addRow(format);
+
+    auto *updates = new QCheckBox(tr("Look for a new version of Fide once a day"));
+    updates->setObjectName(QStringLiteral("updates"));
+    updates->setChecked(Updates::isEnabled());
+    updates->setToolTip(tr("Asks gitlab.com, where Fide is published. Nothing about you or your projects is sent."));
+    connect(updates, &QCheckBox::toggled, this, [](bool on) { Updates::setEnabled(on); });
+    form->addRow(updates);
 
     auto *width = new QComboBox;
     for (const int n : {2, 4, 8})
@@ -121,7 +141,7 @@ QWidget *PreferencesDialog::appearancePage()
     }
 #endif
 
-    const QFont font = Settings::editor().font;
+    const QFont font = Settings::editorFont();
     auto *family = new QFontComboBox;
     family->setFontFilters(QFontComboBox::MonospacedFonts);
     family->setCurrentFont(QFont(QFontInfo(font).family()));
@@ -138,12 +158,158 @@ QWidget *PreferencesDialog::appearancePage()
     return page;
 }
 
+QWidget *PreferencesDialog::shortcutsPage()
+{
+    auto *page = new QWidget;
+    auto *layout = new QVBoxLayout(page);
+    auto *filter = new QLineEdit;
+    filter->setPlaceholderText(tr("Search for a command or keys"));
+    filter->setClearButtonEnabled(true);
+    auto *list = new QTreeWidget;
+    list->setObjectName(QStringLiteral("shortcuts"));
+    list->setHeaderLabels({tr("Command"), tr("Keys")});
+    list->setUniformRowHeights(true);
+    list->header()->setStretchLastSection(false);
+    list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    list->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    auto *keys = new QKeySequenceEdit;
+    keys->setObjectName(QStringLiteral("shortcutKeys"));
+    keys->setMaximumSequenceLength(1);
+    auto *remove = new QPushButton(tr("Remove"));
+    remove->setObjectName(QStringLiteral("shortcutRemove"));
+    auto *reset = new QPushButton(tr("Reset"));
+    reset->setObjectName(QStringLiteral("shortcutReset"));
+    auto *resetAll = new QPushButton(tr("Reset All"));
+    resetAll->setObjectName(QStringLiteral("shortcutResetAll"));
+    auto *note = new QLabel;
+    note->setObjectName(QStringLiteral("shortcutNote"));
+    note->setWordWrap(true);
+    auto *take = new QPushButton(tr("Use Them Here"));
+    take->setObjectName(QStringLiteral("shortcutTake"));
+
+    QString group;
+    QTreeWidgetItem *parent = nullptr;
+    for (const Shortcuts::Command &command : Shortcuts::commands()) {
+        if (command.group != group) {
+            group = command.group;
+            parent = new QTreeWidgetItem(list, {group});
+            parent->setFlags(Qt::ItemIsEnabled);
+            parent->setFirstColumnSpanned(true);
+            parent->setExpanded(true);
+        }
+        auto *item = new QTreeWidgetItem(parent, {command.name});
+        item->setData(0, Qt::UserRole, command.id);
+    }
+    const auto chosen = [list] {
+        return list->currentItem() ? list->currentItem()->data(0, Qt::UserRole).toString() : QString();
+    };
+    const auto update = [=] {
+        for (QTreeWidgetItemIterator it(list); *it; ++it) {
+            const QString id = (*it)->data(0, Qt::UserRole).toString();
+            if (id.isEmpty())
+                continue;
+            (*it)->setText(1, Shortcuts::keys(id).toString(QKeySequence::NativeText));
+            QFont font = list->font();
+            font.setBold(Shortcuts::isChanged(id)); // those the user changed stand out
+            (*it)->setFont(1, font);
+        }
+        const QString id = chosen();
+        const QSignalBlocker blocker(keys);
+        keys->setKeySequence(id.isEmpty() ? QKeySequence() : Shortcuts::keys(id));
+        keys->setEnabled(!id.isEmpty());
+        remove->setEnabled(!id.isEmpty() && !Shortcuts::keys(id).isEmpty());
+        reset->setEnabled(!id.isEmpty() && Shortcuts::isChanged(id));
+        take->hide();
+        note->setText(id.isEmpty() ? tr("Choose a command to change its keys.") : tr("Click the field and press the new keys."));
+    };
+    connect(list, &QTreeWidget::currentItemChanged, page, update);
+    connect(list, &QTreeWidget::itemActivated, keys, [keys] { keys->setFocus(); });
+    connect(filter, &QLineEdit::textChanged, list, [list](const QString &text) {
+        for (int i = 0; i < list->topLevelItemCount(); ++i) {
+            QTreeWidgetItem *parent = list->topLevelItem(i);
+            bool any = false;
+            for (int j = 0; j < parent->childCount(); ++j) {
+                QTreeWidgetItem *item = parent->child(j);
+                const bool found = item->text(0).contains(text, Qt::CaseInsensitive) || item->text(1).contains(text, Qt::CaseInsensitive);
+                item->setHidden(!found);
+                any = any || found;
+            }
+            parent->setHidden(!any);
+        }
+    });
+    connect(keys, &QKeySequenceEdit::keySequenceChanged, page, [=, this](const QKeySequence &pressed) {
+        const QString id = chosen();
+        take->hide();
+        if (id.isEmpty() || pressed.isEmpty())
+            return;
+        const QString text = pressed.toString(QKeySequence::NativeText);
+        if (!Shortcuts::isUsable(pressed)) {
+            note->setText(tr("%1 is needed for typing. Add Ctrl or Alt, or use a function key.").arg(text));
+        } else if (const QString other = Shortcuts::conflict(id, pressed); !other.isEmpty()) {
+            note->setText(tr("%1 already belongs to \"%2\".").arg(text, Shortcuts::command(other).name));
+            take->show();
+        } else {
+            Shortcuts::setKeys(id, pressed);
+            update();
+            note->setText(tr("%1 now has the keys %2.").arg(Shortcuts::command(id).name, text));
+            emit changed();
+        }
+    });
+    connect(take, &QPushButton::clicked, page, [=, this] {
+        const QKeySequence pressed = keys->keySequence();
+        if (const QString other = Shortcuts::conflict(chosen(), pressed); !other.isEmpty())
+            Shortcuts::setKeys(other, {});
+        Shortcuts::setKeys(chosen(), pressed);
+        update();
+        emit changed();
+    });
+    connect(remove, &QPushButton::clicked, page, [=, this] {
+        Shortcuts::setKeys(chosen(), {});
+        update();
+        emit changed();
+    });
+    connect(reset, &QPushButton::clicked, page, [=, this] {
+        const QString id = chosen();
+        const QString other = Shortcuts::conflict(id, Shortcuts::command(id).standard);
+        if (other.isEmpty()) {
+            Shortcuts::reset(id);
+            update();
+            emit changed();
+        } else {
+            keys->setKeySequence(Shortcuts::command(id).standard); // says who has them now
+        }
+    });
+    connect(resetAll, &QPushButton::clicked, page, [=, this] {
+        Shortcuts::resetAll();
+        update();
+        emit changed();
+    });
+    update();
+
+    // Return belongs to the field with the keys.
+    for (QPushButton *button : {remove, reset, resetAll, take})
+        button->setAutoDefault(false);
+    auto *row = new QHBoxLayout;
+    row->addWidget(keys, 1);
+    row->addWidget(remove);
+    row->addWidget(reset);
+    row->addWidget(resetAll);
+    auto *noteRow = new QHBoxLayout;
+    noteRow->addWidget(note, 1);
+    noteRow->addWidget(take);
+    layout->addWidget(filter);
+    layout->addWidget(list, 1);
+    layout->addLayout(row);
+    layout->addLayout(noteRow);
+    return page;
+}
+
 QWidget *PreferencesDialog::languagesPage()
 {
     auto *page = new QWidget;
     auto *layout = new QVBoxLayout(page);
     auto *label = new QLabel(tr("The languages of your plugins use language servers for completion, errors and "
-                                "navigation. Fide can install most of them for you, or uses the ones you have. "
+                                "navigation, and debuggers. Fide can install most of them for you, or uses the ones you have. "
                                 "Double-click a command to change it."));
     label->setWordWrap(true);
     auto *list = new QTreeWidget;
@@ -182,7 +348,7 @@ QWidget *PreferencesDialog::languagesPage()
             if (installing)
                 item->setText(2, managed->progress(server));
             else if (!found.isEmpty())
-                item->setText(2, installed && found.first().first().startsWith(ManagedServers::folder(server) + u'/')
+                item->setText(2, installed && found.first().join(u' ').contains(ManagedServers::folder(server) + u'/')
                                      ? tr("Installed by Fide") : tr("Installed"));
             else if (!own.isEmpty())
                 item->setText(2, tr("The command was not found"));
@@ -218,12 +384,12 @@ QWidget *PreferencesDialog::languagesPage()
                 for (const ServerInfo &other : Languages::servers())
                     if (ManagedServers::folder(other) == ManagedServers::folder(server))
                         names << other.name;
-                if (QMessageBox::question(this, tr("Remove Language Server"),
-                                          tr("Remove the language server Fide installed for %1?").arg(names.join(QStringLiteral(", "))))
+                if (QMessageBox::question(this, tr("Remove"),
+                                          tr("Remove what Fide installed for %1?").arg(names.join(QStringLiteral(", "))))
                     != QMessageBox::Yes)
                     return;
                 if (const QString error = managed->remove(server); !error.isEmpty())
-                    QMessageBox::warning(this, tr("Remove Language Server"), error);
+                    QMessageBox::warning(this, tr("Remove"), error);
             }
             update();
         });
@@ -259,8 +425,8 @@ QWidget *PreferencesDialog::languagesPage()
     connect(managed, &ManagedServers::finished, this, [this, update](const ServerInfo &server, const QString &error) {
         update();
         if (!error.isEmpty())
-            QMessageBox::warning(this, tr("Install Language Server"),
-                                 tr("The language server for %1 could not be installed.").arg(server.name) + QStringLiteral("\n\n") + error);
+            QMessageBox::warning(this, tr("Install"),
+                                 tr("%1 could not be installed.").arg(server.name) + QStringLiteral("\n\n") + error);
     });
 
     list->header()->setStretchLastSection(false);

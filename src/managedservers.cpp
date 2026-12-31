@@ -64,6 +64,22 @@ QString findIn(const QString &folder, const QString &program)
     return QStandardPaths::findExecutable(program, places);
 }
 
+QStringList commandIn(const QString &folder, QStringList command)
+{
+    const QString dir = QStringLiteral("${dir}");
+    if (command.isEmpty())
+        return {};
+    if (!command.join(u' ').contains(dir)) {
+        command[0] = findIn(folder, command[0]);
+        return command[0].isEmpty() ? QStringList() : command;
+    }
+    for (QString &word : command)
+        if (word.contains(dir) && !QFileInfo::exists(word.replace(dir, folder)))
+            return {};
+    command[0] = Tools::find(command[0]);
+    return command[0].isEmpty() ? QStringList() : command;
+}
+
 QMap<QString, QString> environmentOf(const ServerInfo &server)
 {
     QMap<QString, QString> out;
@@ -195,7 +211,7 @@ private:
         if (m_file.exists())
             m_file.remove(); // the archive
         for (const QStringList &command : m_server.commands) {
-            if (findIn(m_folder, command.value(0)).isEmpty())
+            if (commandIn(m_folder, command).isEmpty())
                 continue;
             QFile marker(m_folder + kMarker);
             m_installed = marker.open(QIODevice::WriteOnly) && marker.write(ManagedServers::source(m_server).toUtf8()) > 0;
@@ -351,9 +367,9 @@ bool ManagedServers::isInstalled(const ServerInfo &server)
     return !folder(server).isEmpty() && QFileInfo::exists(folder(server) + kMarker);
 }
 
-QString ManagedServers::find(const ServerInfo &server, const QString &program)
+QStringList ManagedServers::find(const ServerInfo &server, const QStringList &command)
 {
-    return isInstalled(server) ? findIn(folder(server), program) : QString();
+    return isInstalled(server) ? commandIn(folder(server), command) : QStringList();
 }
 
 QMap<QString, QString> ManagedServers::environment(const QString &program)

@@ -9,13 +9,16 @@
 // Values for the ${name} placeholders in a plugin's commands.
 using Variables = QHash<QString, QStringList>;
 
+// The same with all strings in it filled in, see Command::with().
+QJsonValue fillIn(const QJsonValue &json, const Variables &variables);
+
 struct Command {
     QString name;
     QString program;
     QStringList arguments;
     QString folder; // where to run it
     QString group;
-    QJsonObject details; // the rest of the plugin's entry: options, devices, controls, ask
+    QJsonObject details; // the rest of the plugin's entry: options, devices, controls, ask, before, debug
 
     static Command parse(const QString &name, const QString &line, const QString &folder);
     // Fills in placeholders. The line was split before, so a value always stays one argument, except

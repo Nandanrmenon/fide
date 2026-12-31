@@ -1,0 +1,1346 @@
+#include "backups.h"
+#include "codeeditor.h"
+#include "debugger.h"
+#include "debugpanel.h"
+#include "diffview.h"
+#include "editing.h"
+#include "editorconfig.h"
+#include "gitpanel.h"
+#include "historyview.h"
+#include "linediff.h"
+#include "mainwindow.h"
+#include "outline.h"
+#include "outputview.h"
+#include "plugins.h"
+#include "popuplist.h"
+#include "preferencesdialog.h"
+#include "project.h"
+#include "tools.h"
+#include "quickopen.h"
+#include "runcontroller.h"
+#include "settings.h"
+#include "shortcuts.h"
+#include "testfinder.h"
+#include "updates.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QClipboard>
+#include <QComboBox>
+#include <QDateTime>
+#include <QDir>
+#include <QDirIterator>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QKeySequenceEdit>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QProcess>
+#include <QPushButton>
+#include <QRandomGenerator>
+#include <QSignalSpy>
+#include <QScrollBar>
+#include <QStandardPaths>
+#include <QTabWidget>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTextBlock>
+#include <QTreeWidget>
+
+// Tests of what makes the editor an IDE: editing, navigation, Git and debugging.
+class Features : public QObject
+{
+    Q_OBJECT
+
+    std::unique_ptr<QTemporaryDir> m_dir;
+
+    QString path(const QString &name) const { return m_dir->filePath(name); }
+
+    void write(const QString &name, const QByteArray &bytes = {})
+    {
+        QDir().mkpath(QFileInfo(path(name)).path());
+        QFile file(path(name));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(bytes);
+    }
+
+    QByteArray read(const QString &name) const
+    {
+        QFile file(path(name));
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray("<unreadable>");
+    }
+
+    std::unique_ptr<CodeEditor> editor(const QString &name, const QByteArray &text)
+    {
+        write(name, text);
+        auto out = std::make_unique<CodeEditor>(path(name));
+        QString error;
+        if (!out->load(&error))
+            qFatal("%s", qPrintable(error));
+        out->resize(600, 400);
+        out->show();
+        return out;
+    }
+
+    static void select(CodeEditor *editor, int from, int to)
+    {
+        QTextCursor cursor(editor->document());
+        cursor.setPosition(from);
+        cursor.setPosition(to, QTextCursor::KeepAnchor);
+        editor->setTextCursor(cursor);
+    }
+
+    // Chooses an entry of the menus. Unlike a shortcut this works in a window that is not active.
+    static QAction *entry(const MainWindow &window, const QString &command)
+    {
+        for (QAction *action : window.findChildren<QAction *>())
+            if (action->text() == Shortcuts::command(command).name && action->shortcut() == Shortcuts::keys(command))
+                return action;
+        qFatal("no such entry");
+    }
+
+    std::unique_ptr<MainWindow> window()
+    {
+        auto out = std::make_unique<MainWindow>();
+        out->setAttribute(Qt::WA_DeleteOnClose, false);
+        out->show();
+        out->activateWindow();
+        out->openProject(path(QStringLiteral("p")));
+        return out;
+    }
+
+private slots:
+    void init()
+    {
+        m_dir = std::make_unique<QTemporaryDir>();
+        Settings::setDirForTesting(path(QStringLiteral("config")));
+        QDir().mkpath(path(QStringLiteral("p")));
+        QStringList ids;
+        for (const Plugin &plugin : Plugins::all())
+            ids << plugin.id;
+        Plugins::install(ids);
+        MainWindow::languageServersEnabled = false;
+    }
+
+    // ---- Shortcuts ----
+
+    void shortcutDefaults()
+    {
+        // No two commands may have the same keys, and names lead to one command.
+        QSet<QString> ids;
+        for (const Shortcuts::Command &command : Shortcuts::commands()) {
+            QVERIFY2(!ids.contains(command.id), qPrintable(command.id));
+            ids << command.id;
+            QVERIFY2(Shortcuts::conflict(command.id, command.standard).isEmpty(), qPrintable(command.id));
+            QVERIFY2(Shortcuts::conflict(command.id, command.also).isEmpty(), qPrintable(command.id));
+            QVERIFY2(command.standard.isEmpty() || Shortcuts::isUsable(command.standard), qPrintable(command.id));
+        }
+    }
+
+    void shortcutChangesReachAllWindows()
+    {
+        const auto one = window(), two = window();
+        const QString id = QStringLiteral("file.save");
+        QAction *first = entry(*one, id), *second = entry(*two, id);
+        Shortcuts::setKeys(id, QKeySequence(Qt::ALT | Qt::Key_S));
+        QCOMPARE(first->shortcut(), QKeySequence(Qt::ALT | Qt::Key_S));
+        QCOMPARE(second->shortcut(), QKeySequence(Qt::ALT | Qt::Key_S));
+        QCOMPARE(Settings::pluginState()[u"shortcuts"][id].toString(), QStringLiteral("Alt+S"));
+        Shortcuts::setKeys(id, {});
+        QVERIFY(first->shortcut().isEmpty());
+        QVERIFY(Shortcuts::isChanged(id));
+        Shortcuts::reset(id);
+        QCOMPARE(first->shortcut(), QKeySequence(Qt::CTRL | Qt::Key_S));
+        QVERIFY(!Shortcuts::isChanged(id));
+        // The keys used until then still work with two sets.
+        QCOMPARE(entry(*one, QStringLiteral("view.zoomIn"))->shortcuts().size(), 2);
+    }
+
+    void shortcutPreferences()
+    {
+        PreferencesDialog dialog;
+        auto *list = dialog.findChild<QTreeWidget *>(QStringLiteral("shortcuts"));
+        auto *keys = dialog.findChild<QKeySequenceEdit *>(QStringLiteral("shortcutKeys"));
+        auto *take = dialog.findChild<QPushButton *>(QStringLiteral("shortcutTake"));
+        const auto choose = [list](const QString &id) {
+            for (QTreeWidgetItemIterator it(list); *it; ++it)
+                if ((*it)->data(0, Qt::UserRole).toString() == id)
+                    list->setCurrentItem(*it);
+        };
+        const QString id = QStringLiteral("edit.duplicateLine"), comment = QStringLiteral("code.comment");
+        QVERIFY(!keys->isEnabled());
+        choose(id);
+        QCOMPARE(keys->keySequence(), Shortcuts::keys(id));
+        keys->setKeySequence(QKeySequence(Qt::ALT | Qt::Key_D));
+        QCOMPARE(Shortcuts::keys(id), QKeySequence(Qt::ALT | Qt::Key_D));
+        QCOMPARE(list->currentItem()->text(1), QKeySequence(Qt::ALT | Qt::Key_D).toString(QKeySequence::NativeText));
+        // A letter alone would make it impossible to type it.
+        keys->setKeySequence(QKeySequence(Qt::Key_D));
+        QCOMPARE(Shortcuts::keys(id), QKeySequence(Qt::ALT | Qt::Key_D));
+        // Keys of another command are only taken if the user says so.
+        keys->setKeySequence(Shortcuts::keys(comment));
+        QVERIFY(!take->isHidden());
+        QCOMPARE(Shortcuts::keys(id), QKeySequence(Qt::ALT | Qt::Key_D));
+        take->click();
+        QCOMPARE(Shortcuts::keys(id), QKeySequence(Qt::CTRL | Qt::Key_Slash));
+        QVERIFY(Shortcuts::keys(comment).isEmpty());
+        // Resetting the comment command would clash now.
+        choose(comment);
+        dialog.findChild<QPushButton *>(QStringLiteral("shortcutReset"))->click();
+        QVERIFY(Shortcuts::keys(comment).isEmpty());
+        QVERIFY(!take->isHidden());
+        dialog.findChild<QPushButton *>(QStringLiteral("shortcutResetAll"))->click();
+        QVERIFY(!Shortcuts::isChanged(id) && !Shortcuts::isChanged(comment));
+    }
+
+    void editorObeysShortcuts()
+    {
+        const auto e = editor(QStringLiteral("a.cpp"), "one\n");
+        e->selectAll();
+        QApplication::clipboard()->setText(QStringLiteral("x"));
+        Shortcuts::setKeys(QStringLiteral("edit.copy"), QKeySequence(Qt::ALT | Qt::Key_C));
+        QTest::keyClick(e.get(), Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("x"));
+        QTest::keyClick(e.get(), Qt::Key_C, Qt::AltModifier);
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("one\n"));
+        // Keys that Qt uses for editing go to the menus if a command has them.
+        Shortcuts::setKeys(QStringLiteral("view.panel"), QKeySequence(Qt::CTRL | Qt::Key_Right));
+        QKeyEvent press(QEvent::ShortcutOverride, Qt::Key_Right, Qt::ControlModifier);
+        press.ignore();
+        QApplication::sendEvent(e.get(), &press);
+        QVERIFY(!press.isAccepted());
+    }
+
+    // ---- Editing ----
+
+    void pairs_data()
+    {
+        QTest::addColumn<QString>("file");
+        QTest::addColumn<QString>("before"); // | is the cursor
+        QTest::addColumn<QString>("typed");
+        QTest::addColumn<QString>("after");
+        const QString cpp = QStringLiteral("a.cpp"), py = QStringLiteral("a.py"), rs = QStringLiteral("a.rs"),
+                      txt = QStringLiteral("a.txt");
+        const auto row = [](const char *name, const QString &file, const char *before, const char *typed, const char *after) {
+            QTest::newRow(name) << file << QString::fromUtf8(before) << QString::fromUtf8(typed) << QString::fromUtf8(after);
+        };
+        row("bracket", cpp, "f|", "(", "f(|)");
+        row("over", cpp, "f|", "(a)", "f(a)|");
+        row("nested", cpp, "|", "([1]);", "([1]);|");
+        row("own closer stays", cpp, "f(|)", ")", "f()|)");
+        row("before a word", cpp, "|word", "(", "(|word");
+        row("quote", cpp, "x = |;", "\"hi\"", "x = \"hi\"|;");
+        row("apostrophe in a word", cpp, "don|", "'", "don'|");
+        row("in a comment", cpp, "// it|", " '", "// it '|");
+        row("end of a string", cpp, "\"abc|", "\"", "\"abc\"|");
+        row("prefix", py, "f|", "\"", "f\"|\"");
+        row("three quotes", py, "|", "\"\"\"", "\"\"\"|");
+        row("lifetime", rs, "&|", "'", "&'|");
+        row("prose", txt, "|", "'", "'|");
+        row("backspace", cpp, "f(|)", "\b", "f|");
+        row("backspace elsewhere", cpp, "f(|x)", "\b", "f|x)");
+    }
+
+    void pairs()
+    {
+        QFETCH(const QString, file);
+        QFETCH(QString, before);
+        QFETCH(const QString, typed);
+        QFETCH(const QString, after);
+        const int at = int(before.indexOf(u'|'));
+        const auto e = editor(file, before.remove(at, 1).toUtf8());
+        select(e.get(), at, at);
+        for (const QChar c : typed)
+            c == u'\b' ? QTest::keyClick(e.get(), Qt::Key_Backspace) : QTest::keyClicks(e.get(), QString(c));
+        QCOMPARE(e->text().insert(e->textCursor().position(), u'|'), after);
+    }
+
+    void surround()
+    {
+        const auto e = editor(QStringLiteral("a.cpp"), "one two");
+        select(e.get(), 0, 3);
+        QTest::keyClicks(e.get(), QStringLiteral("("));
+        QCOMPARE(e->text(), QStringLiteral("(one) two"));
+        QCOMPARE(e->textCursor().selectedText(), QStringLiteral("one"));
+        e->undo();
+        QCOMPARE(e->text(), QStringLiteral("one two"));
+        Settings::setAutoClose(false);
+        e->applySettings(Settings::editor());
+        select(e.get(), 0, 3);
+        QTest::keyClicks(e.get(), QStringLiteral("("));
+        QCOMPARE(e->text(), QStringLiteral("( two"));
+    }
+
+    void matchingBracket()
+    {
+        const auto e = editor(QStringLiteral("a.cpp"), "f(a, \")\", [b]) // )\n{\n  x\n}\n");
+        QTextDocument *d = e->document();
+        QCOMPARE(Editing::matchingBracket(d, 1), 13);
+        QCOMPARE(Editing::matchingBracket(d, 13), 1);
+        QCOMPARE(Editing::matchingBracket(d, 10), 12);
+        const int brace = int(e->text().indexOf(u'{'));
+        QCOMPARE(Editing::matchingBracket(d, brace), int(e->text().indexOf(u'}')));
+        QCOMPARE(Editing::matchingBracket(d, 0), -1);
+        QCOMPARE(Editing::matchingBracket(d, d->characterCount()), -1);
+    }
+
+    void lines()
+    {
+        const auto e = editor(QStringLiteral("a.txt"), "one\ntwo\nthree");
+        e->setCursorPosition({1, 0});
+        e->duplicateLines();
+        QCOMPARE(e->text(), QStringLiteral("one\none\ntwo\nthree"));
+        QCOMPARE(e->cursorPosition(), QPoint(1, 1));
+        e->moveLines(true);
+        e->moveLines(true);
+        QCOMPARE(e->text(), QStringLiteral("one\ntwo\nthree\none"));
+        QCOMPARE(e->cursorPosition(), QPoint(1, 3));
+        e->moveLines(true); // there is nothing below
+        QCOMPARE(e->cursorPosition(), QPoint(1, 3));
+        select(e.get(), 5, 10); // from "two" to "three"
+        e->moveLines(false);
+        QCOMPARE(e->text(), QStringLiteral("two\nthree\none\none"));
+        QCOMPARE(e->textCursor().selectedText().size(), 5);
+        e->deleteLines();
+        QCOMPARE(e->text(), QStringLiteral("one\none"));
+        e->setCursorPosition({2, 1});
+        e->deleteLines();
+        QCOMPARE(e->text(), QStringLiteral("one"));
+        e->deleteLines();
+        QCOMPARE(e->text(), QString());
+        for (int i = 0; i < 8; ++i)
+            e->undo();
+        QCOMPARE(e->text(), QStringLiteral("one\ntwo\nthree"));
+    }
+
+    void severalCursors()
+    {
+        const auto e = editor(QStringLiteral("a.cpp"), "foo bar\nfoo foo\nfood\n");
+        e->setCursorPosition({1, 0});
+        e->selectNextMatch(); // the word first
+        QCOMPARE(e->textCursor().selectedText(), QStringLiteral("foo"));
+        QVERIFY(!e->hasSeveralCursors());
+        e->selectNextMatch();
+        e->selectNextMatch();
+        QTest::keyClicks(e.get(), QStringLiteral("ab"));
+        QCOMPARE(e->text(), QStringLiteral("ab bar\nab ab\nfood\n"));
+        QTest::keyClicks(e.get(), QStringLiteral("("));
+        QCOMPARE(e->text(), QStringLiteral("ab() bar\nab() ab()\nfood\n"));
+        QTest::keyClicks(e.get(), QStringLiteral("1)"));
+        QCOMPARE(e->text(), QStringLiteral("ab(1) bar\nab(1) ab(1)\nfood\n"));
+        for (int i = 0; i < 3; ++i)
+            QTest::keyClick(e.get(), Qt::Key_Backspace);
+        QCOMPARE(e->text(), QStringLiteral("ab bar\nab ab\nfood\n"));
+        QTest::keyClick(e.get(), Qt::Key_Left, Qt::ShiftModifier);
+        QTest::keyClick(e.get(), Qt::Key_X, Qt::ControlModifier);
+        QCOMPARE(e->text(), QStringLiteral("a bar\na a\nfood\n"));
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("b\nb\nb"));
+        QApplication::clipboard()->setText(QStringLiteral("1\n2\n3"));
+        QTest::keyClick(e.get(), Qt::Key_V, Qt::ControlModifier);
+        QCOMPARE(e->text(), QStringLiteral("a1 bar\na2 a3\nfood\n"));
+        QTest::keyClick(e.get(), Qt::Key_Return);
+        QCOMPARE(e->text(), QStringLiteral("a1\n bar\na2\n a3\n \nfood\n"));
+        QTest::keyClick(e.get(), Qt::Key_Z, Qt::ControlModifier); // one step for all of them
+        QCOMPARE(e->text(), QStringLiteral("a1 bar\na2 a3\nfood\n"));
+        QVERIFY(!e->hasSeveralCursors());
+    }
+
+    void cursorsMeet()
+    {
+        const auto e = editor(QStringLiteral("a.txt"), "abc\nabc\nabc");
+        e->setCursorPosition({3, 0});
+        e->addCursor(true);
+        e->addCursor(true);
+        e->addCursor(true); // the last line has one already
+        QTest::keyClicks(e.get(), QStringLiteral("!"));
+        QCOMPARE(e->text(), QStringLiteral("abc!\nabc!\nabc!"));
+        QTest::keyClick(e.get(), Qt::Key_Home, Qt::ControlModifier);
+        QVERIFY(!e->hasSeveralCursors());
+        // Two in one line that end up at its start.
+        e->setCursorPosition({1, 0});
+        const QPoint there = e->cursorRect([&] { QTextCursor c(e->document()); c.setPosition(3); return c; }()).center();
+        QTest::mouseClick(e->viewport(), Qt::LeftButton, Qt::AltModifier, there);
+        QVERIFY(e->hasSeveralCursors());
+        QTest::keyClick(e.get(), Qt::Key_Home);
+        QVERIFY(!e->hasSeveralCursors());
+        QTest::keyClicks(e.get(), QStringLiteral("-"));
+        QCOMPARE(e->text(), QStringLiteral("-abc!\nabc!\nabc!"));
+        e->setCursorPosition({1, 0});
+        e->selectAllMatches();
+        QTest::keyClicks(e.get(), QStringLiteral("z"));
+        QCOMPARE(e->text(), QStringLiteral("-z!\nz!\nz!"));
+        QTest::keyClick(e.get(), Qt::Key_Escape);
+        QVERIFY(!e->hasSeveralCursors());
+    }
+
+    void zoom()
+    {
+        write(QStringLiteral("p/a.txt"), "x");
+        const auto w = window();
+        CodeEditor *e = w->openFile(path(QStringLiteral("p/a.txt")));
+        const int size = e->font().pointSize();
+        entry(*w, QStringLiteral("view.zoomIn"))->trigger();
+        entry(*w, QStringLiteral("view.zoomIn"))->trigger();
+        QCOMPARE(e->font().pointSize(), size + 2);
+        QCOMPARE(Settings::editorFont().pointSize(), size); // the preferences keep the normal size
+        entry(*w, QStringLiteral("view.zoomOut"))->trigger();
+        QCOMPARE(e->font().pointSize(), size + 1);
+        entry(*w, QStringLiteral("view.zoomReset"))->trigger();
+        QCOMPARE(e->font().pointSize(), size);
+        for (int i = 0; i < 60; ++i)
+            entry(*w, QStringLiteral("view.zoomOut"))->trigger();
+        QCOMPARE(e->font().pointSize(), 6);
+        entry(*w, QStringLiteral("view.zoomIn"))->trigger();
+        QCOMPARE(e->font().pointSize(), 7);
+    }
+
+    void reopenTab()
+    {
+        write(QStringLiteral("p/a.txt"), "1\n2\n3");
+        write(QStringLiteral("p/b.txt"), "b");
+        const auto w = window();
+        w->openFile(path(QStringLiteral("p/a.txt")))->setCursorPosition({1, 2});
+        w->openFile(path(QStringLiteral("p/b.txt")));
+        entry(*w, QStringLiteral("file.closeTab"))->trigger();
+        entry(*w, QStringLiteral("file.closeTab"))->trigger();
+        QVERIFY(!w->currentEditor());
+        entry(*w, QStringLiteral("file.reopenTab"))->trigger();
+        QCOMPARE(w->currentEditor()->path(), path(QStringLiteral("p/a.txt")));
+        QCOMPARE(w->currentEditor()->cursorPosition(), QPoint(1, 2));
+        QFile::remove(path(QStringLiteral("p/b.txt")));
+        entry(*w, QStringLiteral("file.reopenTab"))->trigger(); // it is gone
+        QCOMPARE(w->currentEditor()->path(), path(QStringLiteral("p/a.txt")));
+    }
+
+    // ---- Finding the way ----
+
+    void foldRanges()
+    {
+        const auto e = editor(QStringLiteral("a.cpp"),
+                              "namespace x {\nint a;\n\nvoid f()\n{\n    if (a) {\n        b(\")\");\n    }\n#if X\n    c();\n#endif\n}\n}\nend\n");
+        const auto last = [&](int line) {
+            const QTextBlock end = Editing::foldEnd(e->document()->findBlockByNumber(line), 4);
+            return end.isValid() ? end.blockNumber() : -1;
+        };
+        QCOMPARE(last(0), 11); // to its bracket, though nothing is indented
+        QCOMPARE(last(1), -1);
+        QCOMPARE(last(4), 10); // past the #if in the first column
+        QCOMPARE(last(5), 6);
+        const auto py = editor(QStringLiteral("a.py"), "def f():\n    a\n\n    b\n\nc\n");
+        QCOMPARE(Editing::foldEnd(py->document()->begin(), 4).blockNumber(), 3);
+    }
+
+    void folding()
+    {
+        const auto e = editor(QStringLiteral("a.py"), "def f():\n    if a:\n        b\n    c\nd\ne\n");
+        const auto visible = [&] {
+            QString out;
+            for (QTextBlock b = e->document()->begin(); b.isValid(); b = b.next())
+                out += b.isVisible() ? u'+' : u'-';
+            return out;
+        };
+        e->setCursorPosition({3, 2});
+        e->foldHere(); // the innermost one around the cursor
+        QCOMPARE(visible(), QStringLiteral("++-++++"));
+        QCOMPARE(e->cursorPosition(), QPoint(9, 1));
+        QTest::keyClick(e.get(), Qt::Key_Down); // passes over what is hidden
+        QCOMPARE(e->cursorPosition().y(), 3);
+        QCOMPARE(visible(), QStringLiteral("++-++++"));
+        QTest::keyClick(e.get(), Qt::Key_Up);
+        QCOMPARE(e->cursorPosition().y(), 1);
+        e->toggleFold(e->document()->begin());
+        QCOMPARE(visible(), QStringLiteral("+---+++"));
+        QCOMPARE(e->cursorPosition().y(), 0);
+        e->toggleFold(e->document()->begin()); // the inner one is still folded
+        QCOMPARE(visible(), QStringLiteral("++-++++"));
+        e->foldAll();
+        QCOMPARE(visible(), QStringLiteral("+---+++"));
+        QCOMPARE(e->verticalScrollBar()->maximum(), 0);
+        e->grab();
+        e->setCursorPosition({0, 2}); // as going to a definition does
+        QCOMPARE(visible(), QStringLiteral("+++++++"));
+        e->foldAll();
+        e->setCursorPosition({0, 4});
+        QTest::keyClicks(e.get(), QStringLiteral("x"));
+        QCOMPARE(visible(), QStringLiteral("+---+++"));
+        QCOMPARE(e->text(), QStringLiteral("def f():\n    if a:\n        b\n    c\nxd\ne\n"));
+        // A line that has nothing to fold any longer shows everything.
+        QTextCursor edit(e->document());
+        edit.insertText(QStringLiteral("                "));
+        QCOMPARE(visible(), QStringLiteral("++-++++"));
+        // With the mouse, right of the numbers.
+        e->undo();
+        QTest::mouseClick(e->findChild<QWidget *>(QStringLiteral("gutter")), Qt::LeftButton, {}, {e->gutterWidth() - 6, 8});
+        QVERIFY(visible().startsWith(QStringLiteral("+-")));
+    }
+
+    void markdownOutline()
+    {
+        const QList<Symbol> symbols = markdownSymbols(QStringLiteral("# A\ntext\n### B #\n```\n# no\n```\n## C\n"));
+        QCOMPARE(symbols.size(), 3);
+        QCOMPARE(symbols[1].name, QStringLiteral("B"));
+        QCOMPARE(symbols[1].lastLine, 5);
+        QCOMPARE(symbols[0].lastLine, 7);
+        Outline outline;
+        outline.setSymbols(symbols);
+        QCOMPARE(outline.topLevelItemCount(), 1);
+        QCOMPARE(outline.topLevelItem(0)->childCount(), 2); // though B skips a level
+        outline.follow(4);
+        QCOMPARE(outline.currentItem()->text(0), QStringLiteral("B"));
+    }
+
+    void dartSymbols()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("dart")).isEmpty())
+            QSKIP("dart is not installed");
+        write(QStringLiteral("p/pubspec.yaml"), "name: p\nenvironment:\n  sdk: ^3.0.0\n");
+        write(QStringLiteral("p/lib/a.dart"), "class Animal {\n  int legs = 4;\n  void walk() {}\n}\n\nvoid main() {}\n");
+        write(QStringLiteral("p/lib/b.dart"), "class Building {}\n");
+        MainWindow::languageServersEnabled = true;
+        const auto w = window();
+        w->openFile(path(QStringLiteral("p/lib/a.dart")));
+        auto *outline = w->findChild<Outline *>();
+        auto *sidebar = qobject_cast<QTabWidget *>(outline->parentWidget()->parentWidget());
+        sidebar->setCurrentWidget(outline);
+        QTRY_COMPARE_WITH_TIMEOUT(outline->topLevelItemCount(), 2, 30000);
+        QCOMPARE(outline->topLevelItem(0)->childCount(), 2);
+        emit outline->itemClicked(outline->topLevelItem(1), 0);
+        QCOMPARE(w->currentEditor()->cursorPosition(), QPoint(5, 5));
+
+        auto *quick = w->findChild<QuickOpen *>();
+        auto *query = quick->findChild<QLineEdit *>();
+        const auto texts = [&] { return quick->findChild<PopupList *>()->texts(); };
+        entry(*w, QStringLiteral("code.symbol"))->trigger();
+        QTRY_VERIFY(texts().contains(QStringLiteral("  walk")));
+        query->setText(QStringLiteral("@wal"));
+        QCOMPARE(texts(), QStringList{QStringLiteral("walk")});
+        QTest::keyClick(query, Qt::Key_Return);
+        QCOMPARE(w->currentEditor()->cursorPosition(), QPoint(7, 2));
+
+        entry(*w, QStringLiteral("code.projectSymbol"))->trigger();
+        query->setText(QStringLiteral("#Buildi"));
+        QTRY_COMPARE_WITH_TIMEOUT(texts().value(0), QStringLiteral("Building"), 10000); // the SDK has more
+        QTest::keyClick(query, Qt::Key_Return);
+        QCOMPARE(w->currentEditor()->path(), path(QStringLiteral("p/lib/b.dart")));
+        // And back again.
+        entry(*w, QStringLiteral("code.back"))->trigger();
+        QCOMPARE(w->currentEditor()->path(), path(QStringLiteral("p/lib/a.dart")));
+        QCOMPARE(w->currentEditor()->cursorPosition(), QPoint(7, 2));
+        entry(*w, QStringLiteral("code.back"))->trigger();
+        QCOMPARE(w->currentEditor()->cursorPosition(), QPoint(5, 5));
+        entry(*w, QStringLiteral("code.forward"))->trigger();
+        entry(*w, QStringLiteral("code.forward"))->trigger();
+        QCOMPARE(w->currentEditor()->path(), path(QStringLiteral("p/lib/b.dart")));
+        QVERIFY(w->close());
+    }
+
+    void twoSides()
+    {
+        for (const char *name : {"p/a.txt", "p/b.txt", "p/c.txt"})
+            write(QString::fromLatin1(name), "x\n");
+        const auto file = [this](const char *name) { return path(QString::fromLatin1(name)); };
+        {
+            const auto w = window();
+            auto *first = w->findChild<QTabWidget *>(QStringLiteral("editors"));
+            auto *second = w->findChild<QTabWidget *>(QStringLiteral("otherEditors"));
+            QAction *move = entry(*w, QStringLiteral("view.split"));
+            CodeEditor *a = w->openFile(file("p/a.txt"));
+            move->trigger(); // there is nothing to put next to it
+            QVERIFY(second->isHidden());
+            w->openFile(file("p/b.txt"));
+            move->trigger();
+            QVERIFY(second->isVisible());
+            QCOMPARE(w->currentEditor()->path(), file("p/b.txt"));
+            QCOMPARE(first->count(), 1);
+            w->openFile(file("p/c.txt")); // goes where the user is
+            QCOMPARE(second->count(), 2);
+            QCOMPARE(w->openFile(file("p/a.txt")), a); // stays on its side
+            QCOMPARE(first->count(), 1);
+            QCOMPARE(w->currentEditor(), a);
+            entry(*w, QStringLiteral("view.otherSide"))->trigger();
+            QCOMPARE(w->currentEditor()->path(), file("p/c.txt"));
+            QTest::keyClicks(w->currentEditor(), QStringLiteral("y"));
+            entry(*w, QStringLiteral("file.saveAll"))->trigger();
+            QCOMPARE(read(QStringLiteral("p/c.txt")), QByteArray("yx\n"));
+            QVERIFY(w->close());
+        }
+        const auto w = window(); // comes back like that
+        auto *first = w->findChild<QTabWidget *>(QStringLiteral("editors"));
+        auto *second = w->findChild<QTabWidget *>(QStringLiteral("otherEditors"));
+        QCOMPARE(first->count(), 1);
+        QCOMPARE(second->count(), 2);
+        QCOMPARE(w->currentEditor()->path(), file("p/c.txt"));
+        // When the first side is empty the second takes its place.
+        w->openFile(file("p/a.txt"));
+        entry(*w, QStringLiteral("file.closeTab"))->trigger();
+        QCOMPARE(first->count(), 2);
+        QVERIFY(second->isHidden());
+        QVERIFY(w->currentEditor());
+        entry(*w, QStringLiteral("view.split"))->trigger();
+        QCOMPARE(second->count(), 1);
+        entry(*w, QStringLiteral("file.closeTab"))->trigger();
+        QVERIFY(second->isHidden());
+        QVERIFY(w->currentEditor());
+        entry(*w, QStringLiteral("file.closeTab"))->trigger();
+        QVERIFY(!w->currentEditor());
+    }
+
+    // ---- Git ----
+
+    void comparing_data()
+    {
+        QTest::addColumn<QString>("before");
+        QTest::addColumn<QString>("now");
+        QTest::addColumn<QList<LineChange>>("changes");
+        const auto row = [](const char *before, const char *now, const QList<LineChange> &changes) {
+            QTest::newRow(qPrintable(QStringLiteral("%1-%2").arg(QLatin1String(before), QLatin1String(now))))
+                << QString::fromLatin1(before) << QString::fromLatin1(now) << changes;
+        };
+        row("abc", "abc", {});
+        row("abc", "axc", {{1, 1, 1, 1}});
+        row("abc", "ac", {{1, 1, 1, 0}});
+        row("ac", "abc", {{1, 0, 1, 1}});
+        row("abcdef", "xbcef", {{0, 1, 0, 1}, {3, 1, 3, 0}});
+        row("", "ab", {{0, 0, 0, 2}});
+        row("ab", "", {{0, 2, 0, 0}});
+        row("aab", "ab", {{1, 1, 1, 0}});
+    }
+
+    void comparing()
+    {
+        QFETCH(const QString, before);
+        QFETCH(const QString, now);
+        QFETCH(const QList<LineChange>, changes);
+        const auto split = [](const QString &s) { return s.isEmpty() ? QStringList() : s.split(QString(), Qt::SkipEmptyParts); };
+        QCOMPARE(compareLines(split(before), split(now)).size(), changes.size());
+        QVERIFY(compareLines(split(before), split(now)) == changes);
+    }
+
+    // Whatever is found has to turn one text into the other, and find what is equal.
+    void comparingRandom()
+    {
+        QRandomGenerator random(1);
+        for (int round = 0; round < 3000; ++round) {
+            const auto text = [&] {
+                QStringList out;
+                for (int i = random.bounded(12); i > 0; --i)
+                    out << QString(QChar(u'a' + random.bounded(4)));
+                return out;
+            };
+            const QStringList before = text(), now = text();
+            const QList<LineChange> changes = compareLines(before, now);
+            QStringList made = before;
+            for (auto it = changes.rbegin(); it != changes.rend(); ++it) {
+                made.remove(it->oldStart, it->oldCount);
+                for (int i = 0; i < it->count; ++i)
+                    made.insert(it->oldStart + i, now[it->start + i]);
+            }
+            QCOMPARE(made, now);
+            for (int line = 0; line < now.size(); ++line)
+                if (const int old = oldLine(changes, line); old >= 0)
+                    QCOMPARE(before[old], now[line]);
+        }
+        QStringList large, other;
+        for (int i = 0; i < 50000; ++i) {
+            large << QString::number(i);
+            other << QString::number(i * 2);
+        }
+        QElapsedTimer timer;
+        timer.start();
+        compareLines(large, other);
+        QVERIFY2(timer.elapsed() < 3000, qPrintable(QString::number(timer.elapsed())));
+    }
+
+    void changesInEditor()
+    {
+        const auto e = editor(QStringLiteral("a.txt"), "one\ntwo\nthree\nfour\n");
+        e->setCommitted(true, QStringLiteral("one\n2\nthree\ngone\nfour\n"));
+        QCOMPARE(e->changes().size(), 2);
+        e->stepChange(1);
+        QCOMPARE(e->cursorPosition().y(), 1);
+        e->stepChange(1);
+        QCOMPARE(e->cursorPosition().y(), 3);
+        e->undoChange();
+        QCOMPARE(e->text(), QStringLiteral("one\ntwo\nthree\ngone\nfour\n"));
+        e->stepChange(1);
+        QCOMPARE(e->cursorPosition().y(), 1); // around
+        e->undoChange();
+        QVERIFY(e->changes().isEmpty());
+        e->undo();
+        QTRY_COMPARE(e->changes().size(), 1);
+        e->setBlame({{QStringLiteral("abc"), QStringLiteral("A"), QDate(2026, 1, 2), QStringLiteral("s")}});
+        e->grab();
+        e->setCommitted(false);
+        QVERIFY(e->changes().isEmpty() && !e->showsBlame());
+    }
+
+    void conflicts()
+    {
+        const auto e = editor(QStringLiteral("a.txt"),
+                              "a\n<<<<<<< HEAD\nmine\n||||||| base\nold\n=======\ntheirs\n>>>>>>> x\nb\n<<<<<<< HEAD\n=======\nnew\n>>>>>>> x\n=======\n");
+        QTRY_COMPARE(e->conflicts().size(), 2);
+        e->grab();
+        e->setCursorPosition({0, 0});
+        e->stepConflict(1);
+        QCOMPARE(e->cursorPosition().y(), 1);
+        e->resolveConflict(Conflict::Both);
+        QCOMPARE(e->text(), QStringLiteral("a\nmine\ntheirs\nb\n<<<<<<< HEAD\n=======\nnew\n>>>>>>> x\n=======\n"));
+        e->resolveConflict(Conflict::Ours);
+        QCOMPARE(e->text(), QStringLiteral("a\nmine\ntheirs\nb\n=======\n"));
+        QVERIFY(e->conflicts().isEmpty());
+    }
+
+    void git()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("git")).isEmpty())
+            QSKIP("git is not installed");
+        const auto run = [this](const QString &command) {
+            QProcess process;
+            process.setWorkingDirectory(path(QStringLiteral("p")));
+            process.startCommand(QStringLiteral("git -c user.name=Ada -c user.email=a@example.com ") + command);
+            process.waitForFinished();
+            return QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+        };
+        run(QStringLiteral("init -b main"));
+        run(QStringLiteral("config user.name Ada"));
+        run(QStringLiteral("config user.email a@example.com"));
+        write(QStringLiteral("p/a.txt"), "one\ntwo\nthree\n");
+        write(QStringLiteral("p/sub/b.txt"), "b\n");
+        run(QStringLiteral("add ."));
+        run(QStringLiteral("commit -m First"));
+
+        const auto w = window();
+        auto *panel = w->findChild<GitPanel *>();
+        auto *list = panel->findChild<QTreeWidget *>();
+        CodeEditor *a = w->openFile(path(QStringLiteral("p/a.txt")));
+        QTRY_VERIFY(panel->isRepository());
+        a->setCursorPosition({0, 1});
+        QTest::keyClicks(a, QStringLiteral("x"));
+        QTRY_COMPARE(a->changes().size(), 1); // before it is saved
+        entry(*w, QStringLiteral("git.blame"))->trigger();
+        QTRY_VERIFY(a->showsBlame());
+        a->grab();
+        QVERIFY(a->gutterToolTip({3, a->cursorRect().bottom() + 5}).contains(QStringLiteral("First")));
+        QVERIFY(a->gutterToolTip({3, a->cursorRect().center().y()}).contains(QStringLiteral("Not committed")));
+        entry(*w, QStringLiteral("file.save"))->trigger();
+
+        // Discarding: the changed file comes back, and a new one goes to the trash.
+        QTRY_COMPARE(list->topLevelItemCount(), 1);
+        const auto confirm = [](QMessageBox::StandardButton button) {
+            QTimer::singleShot(50, [button] {
+                if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+                    box->button(button)->click();
+            });
+        };
+        confirm(QMessageBox::Cancel);
+        panel->discard({path(QStringLiteral("p/a.txt"))});
+        QCOMPARE(read(QStringLiteral("p/a.txt")), QByteArray("one\nxtwo\nthree\n"));
+        confirm(QMessageBox::Discard);
+        panel->discard({path(QStringLiteral("p/a.txt"))});
+        QTRY_COMPARE(read(QStringLiteral("p/a.txt")), QByteArray("one\ntwo\nthree\n"));
+        QTRY_COMPARE(a->text(), QStringLiteral("one\ntwo\nthree\n"));
+        QTRY_COMPARE(list->topLevelItemCount(), 0);
+
+        // Stashing takes along what is not saved yet.
+        a->setCursorPosition({0, 0});
+        QTest::keyClicks(a, QStringLiteral("stash "));
+        panel->stash(QStringLiteral("later"));
+        QTRY_VERIFY(run(QStringLiteral("stash list")).contains(QStringLiteral("later")));
+        QTRY_COMPARE(a->text(), QStringLiteral("one\ntwo\nthree\n"));
+        run(QStringLiteral("stash pop"));
+        panel->refresh();
+        QTRY_COMPARE(list->topLevelItemCount(), 1);
+        QTRY_COMPARE(a->text(), QStringLiteral("stash one\ntwo\nthree\n"));
+        run(QStringLiteral("commit -am Second"));
+
+        // History of the project and of a file.
+        entry(*w, QStringLiteral("git.history"))->trigger();
+        auto *history = w->findChild<HistoryView *>();
+        auto *commits = history->findChild<QTreeWidget *>();
+        auto *diff = history->findChild<DiffView *>();
+        QTRY_COMPARE(commits->topLevelItemCount(), 2);
+        QCOMPARE(commits->topLevelItem(0)->text(0), QStringLiteral("[HEAD -> main] Second"));
+        QCOMPARE(commits->topLevelItem(0)->text(1), QStringLiteral("Ada"));
+        QTRY_VERIFY(diff->toPlainText().contains(QStringLiteral("+stash one")));
+        commits->setCurrentItem(commits->topLevelItem(1));
+        QTRY_VERIFY(diff->toPlainText().contains(QStringLiteral("\nsub/b.txt\n")));
+        QSignalSpy lines(diff, &DiffView::lineActivated);
+        diff->find(QStringLiteral("+b"), QTextDocument::FindBackward);
+        diff->setTextCursor(QTextCursor(diff->document()->find(QStringLiteral("+b"))));
+        QTest::keyClick(diff, Qt::Key_Return);
+        QCOMPARE(lines.value(0).value(0).toString(), path(QStringLiteral("p/sub/b.txt")));
+        QCOMPARE(w->currentEditor()->path(), path(QStringLiteral("p/sub/b.txt")));
+        entry(*w, QStringLiteral("git.fileHistory"))->trigger();
+        QTRY_COMPARE(commits->topLevelItemCount(), 1);
+
+        // A merge with a conflict.
+        run(QStringLiteral("switch -c other HEAD~1"));
+        write(QStringLiteral("p/a.txt"), "theirs\ntwo\nthree\n");
+        run(QStringLiteral("commit -am Theirs"));
+        run(QStringLiteral("switch main"));
+        run(QStringLiteral("merge other"));
+        w->openFile(path(QStringLiteral("p/a.txt")));
+        panel->refresh();
+        QTRY_VERIFY(panel->isConflicted(a->path()));
+        w->activateWindow();
+        QTRY_COMPARE_WITH_TIMEOUT(a->conflicts().size(), 1, 8000);
+        auto *bar = w->findChild<QFrame *>(QStringLiteral("conflicts"));
+        QVERIFY(bar->isVisible());
+        const auto button = [](QWidget *parent, const QString &text) {
+            for (QPushButton *b : parent->findChildren<QPushButton *>())
+                if (b->text() == text)
+                    return b;
+            qFatal("no button %s", qPrintable(text));
+        };
+        QVERIFY(!button(panel, QStringLiteral("Finish Merge"))->isEnabled());
+        button(bar, QStringLiteral("Keep Theirs"))->click();
+        QCOMPARE(a->text(), QStringLiteral("theirs\ntwo\nthree\n"));
+        button(bar, QStringLiteral("Mark as Resolved"))->click(); // saves too
+        QTRY_VERIFY(!panel->isConflicted(a->path()));
+        QVERIFY(bar->isHidden());
+        QTRY_VERIFY(button(panel, QStringLiteral("Finish Merge"))->isEnabled());
+        QPushButton *cancel = button(panel, QStringLiteral("Cancel Merge"));
+        button(panel, QStringLiteral("Finish Merge"))->click();
+        QTRY_COMPARE(run(QStringLiteral("log --format=%s -1")), QStringLiteral("Merge branch 'other'"));
+        QTRY_VERIFY(cancel->isHidden());
+        QVERIFY(w->close());
+    }
+
+    // ---- Backups ----
+
+    void backups()
+    {
+        write(QStringLiteral("p/a.txt"), "one\n");
+        write(QStringLiteral("p/b.txt"), "b\n");
+        write(QStringLiteral("p/c.txt"), "c\n");
+        const auto backups = [this] {
+            int n = 0;
+            for (QDirIterator it(path(QStringLiteral("config/data/backups")), {QStringLiteral("*.json")}, QDir::Files,
+                                 QDirIterator::Subdirectories); it.hasNext(); it.next())
+                ++n;
+            return n;
+        };
+        const auto type = [this](MainWindow &w, const QString &name, const QString &text) {
+            CodeEditor *e = w.openFile(path(name));
+            e->setCursorPosition({0, 0});
+            QTest::keyClicks(e, text);
+            return e;
+        };
+        auto crashed = window();
+        CodeEditor *a = type(*crashed, QStringLiteral("p/a.txt"), QStringLiteral("x"));
+        QTRY_COMPARE(backups(), 1);
+        entry(*crashed, QStringLiteral("file.save"))->trigger();
+        QCOMPARE(backups(), 0); // saved, so there is nothing to lose
+        QTest::keyClicks(a, QStringLiteral("unsaved "));
+        type(*crashed, QStringLiteral("p/b.txt"), QStringLiteral("more "));
+        type(*crashed, QStringLiteral("p/c.txt"), QStringLiteral("new "));
+        QTRY_COMPARE(backups(), 3);
+
+        // While it runs, a second window or program does not offer them.
+        {
+            const auto other = window();
+            QVERIFY(other->findChild<QFrame *>(QStringLiteral("recovery"))->isHidden());
+        }
+        Backups::crashForTesting();
+        write(QStringLiteral("p/b.txt"), "changed\n"); // by another program
+        QFile::remove(path(QStringLiteral("p/c.txt")));
+        const auto next = window();
+        auto *recovery = next->findChild<QFrame *>(QStringLiteral("recovery"));
+        QVERIFY(!recovery->isHidden());
+        recovery->findChildren<QPushButton *>().constFirst()->click();
+        QVERIFY(recovery->isHidden());
+        CodeEditor *restored = next->openFile(path(QStringLiteral("p/a.txt")));
+        QCOMPARE(restored->text(), QStringLiteral("xunsaved one\n"));
+        QVERIFY(restored->document()->isModified());
+        QCOMPARE(read(QStringLiteral("p/a.txt")), QByteArray("xone\n"));
+        restored = next->openFile(path(QStringLiteral("p/b.txt")));
+        QCOMPARE(restored->text(), QStringLiteral("more b\n"));
+        restored->undo();
+        QCOMPARE(restored->text(), QStringLiteral("changed\n"));
+        QCOMPARE(next->openFile(path(QStringLiteral("p/c.txt")))->text(), QStringLiteral("new c\n"));
+        QCOMPARE(backups(), 2); // until they are saved; b has nothing to lose now
+        entry(*next, QStringLiteral("file.saveAll"))->trigger();
+        QCOMPARE(backups(), 0);
+        QVERIFY(next->close());
+        // The first window still has its text, but the test must not be asked about it.
+        for (CodeEditor *e : crashed->findChildren<CodeEditor *>())
+            e->document()->setModified(false);
+    }
+
+    // ---- Debugging ----
+
+    void breakpointsInTheEditor()
+    {
+        const auto e = editor(QStringLiteral("a.py"), "a = 1\nb = 2\nc = 3\n");
+        const int narrow = e->gutterWidth();
+        e->toggleBreakpoint(1);
+        QVERIFY(e->breakpoints().isEmpty()); // not a language with a debugger yet
+        e->setDebuggable(true);
+        QVERIFY(e->gutterWidth() > narrow);
+        QSignalSpy edited(e.get(), &CodeEditor::breakpointsEdited);
+        auto *gutter = e->findChild<QWidget *>(QStringLiteral("gutter"));
+        const int height = e->fontMetrics().height();
+        QTest::mouseClick(gutter, Qt::LeftButton, {}, {6, 4 + height + height / 2});
+        QCOMPARE(edited.size(), 1);
+        QCOMPARE(e->breakpoints(), QList<Breakpoint>({{1, true, {}, {}}}));
+        // It goes along with its line.
+        e->setCursorPosition({0, 0});
+        e->textCursor().insertText(QStringLiteral("x = 0\n"));
+        QCOMPARE(e->breakpoints().first().line, 2);
+        QTRY_COMPARE(edited.size(), 2);
+        e->setBreakpoints({{0, false, QStringLiteral("a > 1"), {}}, {99, true, {}, {}}});
+        QCOMPARE(e->breakpoints().size(), 1);
+        QCOMPARE(e->breakpoints().first().condition, QStringLiteral("a > 1"));
+        e->toggleBreakpoint(0);
+        QVERIFY(e->breakpoints().isEmpty());
+        e->setPausedLine(1);
+        QCOMPARE(e->pausedLine(), 1);
+        e->setPausedLine(-1);
+        QCOMPARE(e->pausedLine(), -1);
+    }
+
+    void expressionsUnderTheMouse()
+    {
+        const QString line = QStringLiteral("x = foo.bar->baz[1] + a::b.c(2.5) + 7");
+        const auto at = [&](const QString &what) { return Editing::expressionAt(line, int(line.indexOf(what))); };
+        QCOMPARE(at(QStringLiteral("x")), QStringLiteral("x"));
+        QCOMPARE(at(QStringLiteral("foo")), QStringLiteral("foo"));
+        QCOMPARE(at(QStringLiteral("bar")), QStringLiteral("foo.bar"));
+        QCOMPARE(at(QStringLiteral("baz")), QStringLiteral("foo.bar->baz"));
+        QCOMPARE(at(QStringLiteral("c(")), QStringLiteral("a::b.c"));
+        QCOMPARE(at(QStringLiteral("7")), QString());
+        QCOMPARE(at(QStringLiteral("+")), QString());
+        QCOMPARE(Editing::expressionAt(line, 500), QString());
+    }
+
+    void breakpointsStayWithTheProject()
+    {
+        write(QStringLiteral("p/main.py"), "a = 1\nb = 2\n");
+        const QString file = path(QStringLiteral("p/main.py"));
+        {
+            const auto w = window();
+            CodeEditor *e = w->openFile(file);
+            QVERIFY(e->isDebuggable());
+            e->setCursorPosition({0, 1});
+            entry(*w, QStringLiteral("debug.breakpoint"))->trigger();
+            w->findChild<DebugPanel *>()->addWatch(QStringLiteral("a + 1"));
+            w->close();
+        }
+        const auto w = window();
+        QCOMPARE(w->currentEditor()->breakpoints(), QList<Breakpoint>({{1, true, {}, {}}}));
+        QCOMPARE(w->findChild<DebugPanel *>()->watches(), QStringList{QStringLiteral("a + 1")});
+        const auto *list = w->findChild<QTreeWidget *>(QStringLiteral("breakpoints"));
+        QCOMPARE(list->topLevelItemCount(), 1);
+        QCOMPARE(list->topLevelItem(0)->text(0), QStringLiteral("main.py:2"));
+        list->topLevelItem(0)->setCheckState(0, Qt::Unchecked);
+        QTRY_VERIFY(!w->currentEditor()->breakpoints().first().enabled);
+    }
+
+    void debuggerIds()
+    {
+        QSet<QString> ids;
+        for (const ServerInfo &server : Languages::servers()) {
+            QVERIFY2(!ids.contains(server.key), qPrintable(server.key));
+            ids << server.key;
+            QVERIFY2(!server.commands.isEmpty() && !server.name.isEmpty(), qPrintable(server.key));
+        }
+        // Whatever is run in the debugger names one that there is.
+        for (const Plugin &plugin : Plugins::all())
+            for (const QJsonValue &project : plugin.data[u"projects"].toArray())
+                for (const QJsonValue &run : project[u"run"].toArray())
+                    if (run.toObject().contains(u"debug"))
+                        QVERIFY2(!Debugger::find(run[u"debug"][u"with"].toString()).key.isEmpty(), qPrintable(plugin.id));
+    }
+
+    void commandsForDebugging()
+    {
+        write(QStringLiteral("p/Cargo.toml"), "[package]\nversion = \"1\"\nname = \"my-app\"\n\n[dependencies]\nname = \"x\"\n");
+        write(QStringLiteral("p/CMakeLists.txt"), "project(x)\nadd_executable(tool main.cpp)\nadd_executable(other IMPORTED)\n"
+                                                  "add_executable(${name} b.cpp)\nqt_add_executable( gui WIN32 b.cpp)\nadd_library(lib a.cpp)\n");
+        const Project project = Project::detect(path(QStringLiteral("p")));
+        QStringList names;
+        QString crate;
+        for (const Command &command : project.runs) {
+            names << command.name;
+            if (command.name == u"cargo run")
+                crate = command.details[u"debug"][u"program"].toString();
+        }
+        QCOMPARE(crate, QStringLiteral("${folder}/target/debug/my-app${exe}"));
+#ifndef Q_OS_WIN
+        QVERIFY(names.contains(QStringLiteral("tool")) && names.contains(QStringLiteral("gui")));
+#endif
+        QVERIFY(!names.contains(QStringLiteral("other")) && !names.contains(QStringLiteral("lib")));
+    }
+
+    void debugs_data()
+    {
+        QTest::addColumn<QString>("debugger");
+        QTest::addColumn<QString>("needs");
+        QTest::addColumn<QString>("target"); // empty: the current file
+        QTest::addColumn<QString>("file");
+        QTest::addColumn<QByteArray>("code");
+     // what "total" is set to
+        const QByteArray cpp = "#include <cstdio>\nint add(int a, int b)\n{\n    int sum = a + b;\n    return sum;\n}\n"
+                               "int main()\n{\n    int total = 2;\n    total = add(total, 3);\n    std::printf(\"total %d\\n\", total);\n    return 0;\n}\n";
+        QTest::newRow("cpp") << "native" << "c++" << "" << "main.cpp" << cpp;
+        QTest::newRow("cmake") << "native" << "cmake" << "tool" << "main.cpp" << cpp;
+        QTest::newRow("rust") << "rust-native" << "cargo" << "cargo run" << "src/main.rs" << QByteArray(
+            "\nfn add(a: i32, b: i32) -> i32\n{\n    let sum = a + b;\n    return std::hint::black_box(sum);\n}\nfn main()\n{\n    let mut total = 2;\n    total = add(total, 3);\n    println!(\"total {}\", total);\n}\n");
+        const QByteArray python = "def add(a, b):\n\n\n    sum = a + b\n    return sum\n\n\n\ntotal = 2\ntotal = add(total, 3)\nprint(\"total\", total)\n";
+        QTest::newRow("python") << "debugpy" << "python3" << "main.py" << "main.py" << python;
+        QTest::newRow("python file") << "debugpy" << "python3" << "" << "other.py" << python;
+        const QByteArray js = "function add(a, b)\n{\n\n    const sum = a + b;\n    return sum;\n}\n\n\nlet total = 2;\ntotal = add(total, 3);\nconsole.log('total', total);\n";
+        QTest::newRow("node") << "js-debug" << "node" << "start" << "main.js" << js;
+        QTest::newRow("node file") << "js-debug" << "node" << "" << "main.js" << js;
+        QTest::newRow("dart") << "dart-debug" << "dart" << "dart run" << "bin/tool.dart" << QByteArray(
+            "int add(int a, int b)\n{\n\n  final sum = a + b;\n  return sum;\n}\nvoid main()\n{\n  var total = 2;\n  total = add(total, 3);\n  print('total $total');\n}\n");
+        QTest::newRow("go") << "delve" << "go" << "go run" << "main.go" << QByteArray(
+            "package main\nimport \"fmt\"\nfunc add(a int, b int) int {\n\tsum := a + b\n\treturn sum\n}\nfunc main() {\n\n\ttotal := 2\n\ttotal = add(total, 3)\n\tfmt.Println(\"total\", total)\n}\n");
+    }
+
+    // The same program in each language: line 10 calls add() in line 4.
+    void debugs()
+    {
+        QFETCH(QString, debugger);
+        QFETCH(QString, needs);
+        QFETCH(QString, target);
+        QFETCH(QString, file);
+        QFETCH(QByteArray, code);
+        if (Tools::find(needs).isEmpty())
+            QSKIP(qPrintable(needs + QStringLiteral(" is not installed")));
+        // Such as FIDE_TEST_JS_DEBUG="node …/dapDebugServer.js ${port} 127.0.0.1"
+        const QString own = qEnvironmentVariable(qPrintable(QStringLiteral("FIDE_TEST_") + QString(debugger).replace(u'-', u'_').toUpper()));
+#ifndef Q_OS_LINUX
+        if (own.isEmpty())
+            QSKIP("only where the debuggers are known to work");
+#endif
+        Languages::setConfiguredCommand(debugger, own);
+        if (Languages::serverCommands(debugger).isEmpty())
+            QSKIP(qPrintable(debugger + QStringLiteral(" is not installed")));
+        write(QStringLiteral("p/") + file, code);
+        write(QStringLiteral("p/CMakeLists.txt"), "cmake_minimum_required(VERSION 3.16)\nproject(x CXX)\nadd_executable(tool main.cpp)\n");
+        write(QStringLiteral("p/Cargo.toml"), "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+        write(QStringLiteral("p/requirements.txt"));
+        write(QStringLiteral("p/package.json"), "{\"scripts\": {\"start\": \"node main.js\"}}");
+        write(QStringLiteral("p/pubspec.yaml"), "name: tool\nenvironment:\n  sdk: ^3.0.0\n");
+        write(QStringLiteral("p/go.mod"), "module example\n\ngo 1.22\n");
+
+        const auto w = window();
+        const QString full = path(QStringLiteral("p/") + file);
+        CodeEditor *e = w->openFile(full);
+        auto *d = w->findChild<Debugger *>();
+        auto *console = w->findChild<OutputView *>(QStringLiteral("console"));
+        const auto log = qScopeGuard([&] {
+            if (QTest::currentTestFailed()) {
+                QStringList all;
+                for (const OutputView *view : w->findChildren<OutputView *>())
+                    all << view->text();
+                qWarning().noquote() << all.join(QStringLiteral("\n----\n"));
+            }
+        });
+        for (QComboBox *box : w->findChildren<QComboBox *>())
+            if (box->toolTip() == u"What to run")
+                box->setCurrentText(target.isEmpty() ? QStringLiteral("Current File") : target);
+        e->toggleBreakpoint(9);
+        entry(*w, QStringLiteral("debug.start"))->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(d->state() == Debugger::Paused, 15000);
+        QCOMPARE(e->pausedLine(), 9);
+        QTRY_VERIFY(d->isVerified(full, 9));
+        QVERIFY(!w->findChild<QTreeWidget *>(QStringLiteral("frames"))->topLevelItem(0)->text(0).isEmpty());
+        // The variables of the function are shown without a click.
+        auto *variables = w->findChild<QTreeWidget *>(QStringLiteral("variables"));
+        const auto value = [&](const QString &name) {
+            for (QTreeWidgetItemIterator it(variables); *it; ++it)
+                if ((*it)->text(0) == name && (*it)->parent())
+                    return (*it)->text(1);
+            return QString();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(value(QStringLiteral("total")), QStringLiteral("2"), 10000);
+
+        d->stepInto();
+        QTRY_VERIFY_WITH_TIMEOUT(d->state() == Debugger::Paused, 10000);
+        for (int i = 0; i < 3 && e->pausedLine() < 3; ++i) { // some stop at the start of the function first
+            d->stepOver();
+            QTRY_VERIFY_WITH_TIMEOUT(d->state() == Debugger::Paused, 10000);
+        }
+        QCOMPARE(e->pausedLine(), 3);
+        QVERIFY(d->frames().size() >= 2);
+        for (int i = 0; i < 3 && e->pausedLine() < 4; ++i) { // Dart stops twice in the line
+            d->stepOver();
+            QTRY_VERIFY_WITH_TIMEOUT(d->state() == Debugger::Paused, 10000);
+        }
+        QCOMPARE(e->pausedLine(), 4);
+        QTRY_COMPARE_WITH_TIMEOUT(value(QStringLiteral("sum")), QStringLiteral("5"), 10000);
+        QString result;
+        d->evaluate(QStringLiteral("a + b"), QStringLiteral("watch"), [&](bool ok, const DebugVariable &v) { result = ok ? v.value : u"error: " + v.value; });
+        if (debugger != u"rust-native")
+            QTRY_COMPARE_WITH_TIMEOUT(result, QStringLiteral("5"), 10000);
+        d->selectFrame(1);
+        QCOMPARE(e->pausedLine(), 9);
+        QTRY_COMPARE_WITH_TIMEOUT(value(QStringLiteral("total")), QStringLiteral("2"), 10000);
+        d->selectFrame(0);
+        d->stepOut();
+        QTRY_VERIFY_WITH_TIMEOUT(d->state() == Debugger::Paused, 10000);
+        if (e->pausedLine() != 10) // some are in the next line already
+            d->runTo(full, 10);
+        QTRY_VERIFY_WITH_TIMEOUT(d->state() == Debugger::Paused, 10000);
+        QCOMPARE(e->pausedLine(), 10);
+        QTRY_COMPARE_WITH_TIMEOUT(value(QStringLiteral("total")), QStringLiteral("5"), 10000);
+        d->resume();
+        QTRY_VERIFY_WITH_TIMEOUT(!d->isActive(), 20000);
+        QCOMPARE(e->pausedLine(), -1);
+        QVERIFY(console->text().contains(QStringLiteral("total 5")));
+        QVERIFY(entry(*w, QStringLiteral("run.run"))->isEnabled());
+
+        // Stopping it halfway, and a condition that is never true.
+        e->setBreakpoints({{9, true, {}, {}}});
+        entry(*w, QStringLiteral("debug.start"))->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(d->state() == Debugger::Paused, 15000);
+        entry(*w, QStringLiteral("run.stop"))->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!d->isActive(), 5000);
+        console->clear();
+        d->setBreakpoints(full, {{9, true, QStringLiteral("total == 7"), {}}});
+        entry(*w, QStringLiteral("debug.start"))->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(console->text().contains(QStringLiteral("total 5")), 30000);
+        QTRY_VERIFY_WITH_TIMEOUT(!d->isActive(), 20000);
+    }
+
+    void debuggedProgramsEndWithFide()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("reads /proc");
+#endif
+        const QString own = qEnvironmentVariable("FIDE_TEST_DEBUGPY");
+        if (own.isEmpty())
+            QSKIP("FIDE_TEST_DEBUGPY is not set");
+        Languages::setConfiguredCommand(QStringLiteral("debugpy"), own);
+        write(QStringLiteral("p/main.py"), "import os, time\nopen('pid.tmp', 'w').write(str(os.getpid()))\nos.rename('pid.tmp', 'pid')\nwhile True:\n    time.sleep(0.1)\n");
+        for (const bool close : {true, false}) { // the window, or only the session
+            QFile::remove(path(QStringLiteral("p/pid")));
+            const auto w = window();
+            w->openFile(path(QStringLiteral("p/main.py")));
+            entry(*w, QStringLiteral("debug.start"))->trigger();
+            QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(path(QStringLiteral("p/pid"))), 20000);
+            const QString program = QStringLiteral("/proc/") + QString::fromLatin1(read(QStringLiteral("p/pid")));
+            QVERIFY(QFile::exists(program));
+            if (close)
+                w->close();
+            else
+                entry(*w, QStringLiteral("run.stop"))->trigger();
+            QTRY_VERIFY(!QFile::exists(program));
+        }
+    }
+
+    // ---- Single tests ----
+
+    void findsTests()
+    {
+        const auto w = window(); // the plugins need a project
+        const QString root = path(QStringLiteral("p"));
+        const auto ids = [&](const QString &name, const QByteArray &text) {
+            QStringList out;
+            for (const TestMark &test : TestFinder::find(TestFinder::entryFor(path(QStringLiteral("p/") + name), root), QString::fromUtf8(text)))
+                out << QString::number(test.line) + u' ' + test.id;
+            return out;
+        };
+        QCOMPARE(ids(QStringLiteral("test_a.py"), "def test_one():\n    pass\n\nclass TestB:\n    x = 1\n    def test_two(self): pass\n    def helper(self): pass\n\nasync def test_three(): pass\n# def test_no():\n"),
+                 QStringList({"0 test_one", "3 TestB", "5 TestB::test_two", "8 test_three"}));
+        QCOMPARE(ids(QStringLiteral("a.py"), "def test_one():\n    pass\n"), QStringList());
+        QCOMPARE(ids(QStringLiteral("src/a.test.js"), "describe('a (b)', () => {\n  it(\"adds\", () => {});\n  // it('no')\n  test.only(`c`, f);\n});\ntest('d', f);\n"),
+                 QStringList({"0 a (b)", "1 a (b) adds", "3 a (b) c", "5 d"}));
+        QCOMPARE(ids(QStringLiteral("a_test.go"), "package a\n\nfunc TestX(t *testing.T) {\n}\nfunc helper() {}\n"), QStringList{"2 TestX"});
+        write(QStringLiteral("p/pubspec.yaml"), "name: a\n");
+        QCOMPARE(ids(QStringLiteral("test/a_test.dart"), "void main() {\n  group('g', () {\n    test('one', () {});\n  });\n  test(\n      'two', () {});\n}\n"),
+                 QStringList({"1 g", "2 g one", "4 two"}));
+        write(QStringLiteral("p/Cargo.toml"), "[package]\nname = \"a\"\n");
+        QCOMPARE(ids(QStringLiteral("src/lib.rs"), "#[test]\nfn one() {}\n\n#[tokio::test]\n#[ignore]\nasync fn two() {}\nfn three() {}\n"),
+                 QStringList({"0 one", "3 two"}));
+        const Variables v = TestFinder::variables({0, {}, QStringLiteral("a (b) c-d")}, path(QStringLiteral("p/x/test_y.py")), root);
+        QCOMPARE(v[QStringLiteral("pattern")], QStringList{QStringLiteral("a \\(b\\) c-d")});
+        QCOMPARE(v[QStringLiteral("module")], QStringList{QStringLiteral("x.test_y")});
+    }
+
+    void runsTests_data()
+    {
+        QTest::addColumn<QString>("needs"); // a module of the test environment, or a program
+        QTest::addColumn<QString>("file");
+        QTest::addColumn<QByteArray>("code"); // two tests in a group if there are groups, the second one fails
+        QTest::addColumn<QString>("debugger"); // empty: it cannot debug tests
+        const QByteArray python = "import unittest\n\nclass TestSums(unittest.TestCase):\n    def test_good(self):\n        total = 5\n        self.assertEqual(total, 5)\n"
+                                  "    def test_bad(self):\n        self.assertEqual(1, 5)\n";
+        QTest::newRow("pytest") << "python" << "test_sums.py" << python << "debugpy";
+        QTest::newRow("django") << "python" << "shop/tests_sums.py" << python << "debugpy";
+        const QByteArray js = "describe('sums (all)', () => {\n\n  test('good', () => {\n    const total = 5;\n    if (total !== 5) throw new Error('no');\n  });\n\n"
+                              "  test('bad', () => { throw new Error('no'); });\n});\n";
+        QTest::newRow("node") << "node" << "sums.test.mjs" << "import { describe, test } from 'node:test';" + js << "js-debug";
+        QTest::newRow("vitest") << "vitest" << "sums.test.js" << "import { describe, test } from 'vitest';" + js << "js-debug";
+        QTest::newRow("jest") << "jest" << "sums.test.js" << js << "js-debug";
+        QTest::newRow("dart") << "dart" << "test/sums_test.dart" << QByteArray(
+            "import 'package:test/test.dart';\nvoid main() {\n  group('sums', () {\n    test('good', () {\n      final total = 5;\n      expect(total, 5);\n    });\n    test('bad', () { expect(1, 5); });\n  });\n}\n") << "dart-debug";
+        QTest::newRow("flutter") << "flutter" << "test/sums_test.dart" << QByteArray(
+            "import 'package:flutter_test/flutter_test.dart';\nvoid main() {\n  group('sums', () {\n    testWidgets('good', (tester) async {\n      final total = 5;\n      expect(total, 5);\n    });\n    test('bad', () { expect(1, 5); });\n  });\n}\n") << "flutter-debug";
+        QTest::newRow("go") << "go" << "sums_test.go" << QByteArray(
+            "package example\n\nimport \"testing\"\nfunc TestGood(t *testing.T) {\n\ttotal := 5\n\tif total != 5 { t.Fail() }\n}\nfunc TestBad(t *testing.T) { t.Fail() }\n") << "delve";
+        QTest::newRow("rust") << "cargo" << "src/lib.rs" << QByteArray(
+            "\n#[test]\nfn good() { assert_eq!(5, 5); }\n\n#[test]\nfn bad() { assert_eq!(1, 5); }\n") << "";
+    }
+
+    // Set FIDE_TEST_PROJECTS to a folder with "venv", "js" and "dart", "flutter" projects that have the test packages.
+    void runsTests()
+    {
+        QFETCH(QString, needs);
+        QFETCH(QString, file);
+        QFETCH(QByteArray, code);
+        QFETCH(QString, debugger);
+        const QString projects = qEnvironmentVariable("FIDE_TEST_PROJECTS");
+        if (projects.isEmpty())
+            QSKIP("FIDE_TEST_PROJECTS is not set");
+        const QString row = QString::fromLatin1(QTest::currentDataTag());
+        const auto link = [&](const QString &from, const QString &to) { QVERIFY(QFile::link(projects + u'/' + from, path(QStringLiteral("p/") + to))); };
+        if (needs == u"python")
+            link(QStringLiteral("venv"), QStringLiteral(".venv"));
+        if (row == u"django") {
+            write(QStringLiteral("p/manage.py"), "import os, sys\nos.environ['DJANGO_SETTINGS_MODULE'] = 'settings'\nfrom django.core.management import execute_from_command_line\nexecute_from_command_line(sys.argv)\n");
+            write(QStringLiteral("p/settings.py"), "SECRET_KEY = 'x'\n");
+            write(QStringLiteral("p/shop/__init__.py"));
+        }
+        if (row == u"vitest" || row == u"jest") {
+            link(QStringLiteral("js/node_modules"), QStringLiteral("node_modules"));
+            write(QStringLiteral("p/package.json"), "{\"devDependencies\": {\"" + needs.toUtf8() + "\": \"*\"}}");
+        }
+        if (row == u"dart" || row == u"flutter") {
+            for (const QString &name : {QStringLiteral("pubspec.yaml"), QStringLiteral("pubspec.lock"), QStringLiteral(".dart_tool")})
+                link(row + u'/' + name, name);
+        }
+        write(QStringLiteral("p/go.mod"), "module example\n\ngo 1.22\n");
+        if (row == u"rust")
+            write(QStringLiteral("p/Cargo.toml"), "[package]\nname = \"tool\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+        const QString full = path(QStringLiteral("p/") + file);
+        write(QStringLiteral("p/") + file, code);
+
+        const QString own = qEnvironmentVariable(qPrintable(QStringLiteral("FIDE_TEST_") + QString(debugger).replace(u'-', u'_').toUpper()));
+        if (!own.isEmpty())
+            Languages::setConfiguredCommand(debugger, own);
+        const auto w = window();
+        CodeEditor *e = w->openFile(full);
+        QTRY_VERIFY(e->testAtCursor() || (e->setCursorPosition({0, e->blockCount() - 1}), e->testAtCursor()));
+        auto *output = w->findChildren<OutputView *>().value(1);
+        const auto log = qScopeGuard([&] {
+            if (QTest::currentTestFailed())
+                for (const OutputView *view : w->findChildren<OutputView *>())
+                    qWarning().noquote() << view->text().right(3000);
+        });
+        const int bad = int(code.left(code.lastIndexOf(row == u"go" ? "TestBad" : "bad")).count('\n'));
+        const int good = int(code.left(code.indexOf(row == u"go" ? "TestGood" : "good")).count('\n'));
+        QSignalSpy finished(w->findChild<RunController *>(), &RunController::testFinished);
+        e->setCursorPosition({2, good});
+        entry(*w, QStringLiteral("run.test"))->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 40000);
+        QVERIFY(finished[0][2].toBool());
+        QVERIFY(finished[0][1].toString().contains(u"ood"));
+        e->setCursorPosition({2, bad});
+        entry(*w, QStringLiteral("run.test"))->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 2, 40000);
+        QVERIFY(!finished[1][2].toBool());
+        Q_UNUSED(output)
+
+        if (debugger.isEmpty())
+            return;
+        if (Languages::serverCommands(debugger).isEmpty())
+            QSKIP("the debugger is not installed");
+        auto *d = w->findChild<Debugger *>();
+        const int stop = int(code.left(code.indexOf("total")).count('\n')) + 1;
+        e->toggleBreakpoint(stop);
+        e->setCursorPosition({2, good});
+        entry(*w, QStringLiteral("debug.test"))->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(d->state() == Debugger::Paused, 40000);
+        QCOMPARE(e->pausedLine(), stop);
+        QString value;
+        d->evaluate(QStringLiteral("total"), QStringLiteral("watch"), [&](bool, const DebugVariable &v) { value = v.value; });
+        QTRY_COMPARE(value, QStringLiteral("5"));
+        d->resume();
+        QTRY_VERIFY_WITH_TIMEOUT(!d->isActive(), 20000);
+    }
+
+    // ---- .editorconfig ----
+
+    void editorConfigPatterns()
+    {
+        const auto matches = [](const char *pattern, const char *path) { return EditorConfig::matches(QString::fromLatin1(pattern), QString::fromLatin1(path)); };
+        QVERIFY(matches("*", "a.txt") && matches("*", "b/a.txt") && matches("*.py", "x/y.py") && !matches("*.py", "x.pyc"));
+        QVERIFY(matches("*.{js,ts}", "a.ts") && !matches("*.{js,ts}", "a.tsx") && matches("{package.json,*.yml}", "x/package.json"));
+        QVERIFY(matches("lib/**.js", "lib/a/b.js") && !matches("lib/*.js", "lib/a/b.js") && !matches("lib/*.js", "x/lib/b.js"));
+        QVERIFY(matches("a/**/b", "a/b") && matches("a/**/b", "a/x/y/b"));
+        QVERIFY(matches("[Mm]akefile", "makefile") && !matches("[!M]akefile", "Makefile") && matches("/top", "top") && !matches("/top", "x/top"));
+        QVERIFY(matches("f{1..3}", "f2") && !matches("f{1..3}", "f4") && matches("{one}", "{one}") && matches("a?c", "abc") && matches("a.b+c", "a.b+c"));
+        QVERIFY(matches("*.{a,b{c,d}}", "x.bd") && !matches("*.{a,b{c,d}}", "x.b"));
+    }
+
+    void editorConfigInTheEditor()
+    {
+        write(QStringLiteral(".editorconfig"), "root = true\n[*]\nindent_style = space\nindent_size = 3\ntrim_trailing_whitespace = true\n");
+        write(QStringLiteral("p/.editorconfig"), "; comment\n[*]\ninsert_final_newline = true\n[*.go]\nindent_style=tab\nIndent_Size = tab\ntab_width = 8\n"
+                                                 "[*.md]\ntrim_trailing_whitespace = unset\n[*.bat]\nend_of_line = CRLF\n");
+        const auto go = editor(QStringLiteral("p/a.go"), "");
+        QCOMPARE(go->settings().tabWidth, 8);
+        QVERIFY(!go->settings().insertSpaces);
+        const auto text = editor(QStringLiteral("p/a.txt"), "one  \n two\t");
+        QCOMPARE(text->settings().tabWidth, 3);
+        text->setCursorPosition({5, 1});
+        QString error;
+        QVERIFY(text->save(&error)); // on its own it changes nothing
+        QCOMPARE(read(QStringLiteral("p/a.txt")), QByteArray("one  \n two\t"));
+        QVERIFY(text->save(&error, true));
+        QCOMPARE(read(QStringLiteral("p/a.txt")), QByteArray("one\n two\n"));
+        QCOMPARE(text->cursorPosition(), QPoint(4, 1));
+        text->undo();
+        QCOMPARE(text->text(), QStringLiteral("one  \n two\t"));
+        const auto markdown = editor(QStringLiteral("p/a.md"), "one  \ntwo\n");
+        QVERIFY(markdown->save(&error, true));
+        QCOMPARE(read(QStringLiteral("p/a.md")), QByteArray("one  \ntwo\n"));
+        const auto batch = editor(QStringLiteral("p/a.bat"), "a\nb\n");
+        QVERIFY(batch->save(&error, true));
+        QCOMPARE(read(QStringLiteral("p/a.bat")), QByteArray("a\r\nb\r\n"));
+        // Saving the rules applies them to the open files.
+        const auto w = window();
+        CodeEditor *e = w->openFile(path(QStringLiteral("p/a.txt")));
+        CodeEditor *rules = w->openFile(path(QStringLiteral("p/.editorconfig")));
+        rules->selectAll();
+        rules->insertPlainText(QStringLiteral("root = true\n[*.txt]\nindent_size = 5\n"));
+        entry(*w, QStringLiteral("file.save"))->trigger();
+        QCOMPARE(e->settings().tabWidth, 5);
+    }
+
+    // ---- New versions ----
+
+    void newVersions()
+    {
+        QCOMPARE(Updates::versionIn("{\"tag_name\": \"v2.10.1\"}"), QStringLiteral("2.10.1"));
+        QCOMPARE(Updates::versionIn("{\"tag_name\": \"v2/../../evil\"}"), QString());
+        QCOMPARE(Updates::versionIn("<html>"), QString());
+        const auto reset = qScopeGuard([] { QCoreApplication::setApplicationVersion({}); });
+        const qint64 now = QDateTime::currentSecsSinceEpoch(); // so that nothing is asked for
+        const auto latest = [now](const QString &version) {
+            Settings::setPluginState(QStringLiteral("updates"), QJsonObject{{QStringLiteral("enabled"), true}, {QStringLiteral("checked"), now}, {QStringLiteral("latest"), version}});
+        };
+        latest(QStringLiteral("2.10.0"));
+        QCoreApplication::setApplicationVersion(QStringLiteral("2.9.1"));
+        const auto w = window();
+        auto *bar = w->findChild<QWidget *>(QStringLiteral("update"));
+        QVERIFY(!bar->isHidden());
+        QVERIFY(bar->findChild<QLabel *>()->text().contains(QStringLiteral("2.10.0")));
+        Updates::skip(QStringLiteral("2.10.0"));
+        QVERIFY(bar->isHidden());
+        latest(QStringLiteral("2.9.1"));
+        QCOMPARE(Updates::available(), QString());
+        latest(QStringLiteral("2.9.2"));
+        QCOMPARE(Updates::available(), QStringLiteral("2.9.2"));
+        Updates::setEnabled(false);
+        QCOMPARE(Updates::available(), QString());
+    }
+};
+
+QTEST_MAIN(Features)
+#include "features.moc"

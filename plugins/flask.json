@@ -9,7 +9,13 @@
     {
       "name": "Flask",
       "when": {"contains": {"files": ["requirements.txt", "pyproject.toml"], "pattern": "(?i)flask"}},
-      "run": [{"name": "flask run", "command": "python -m flask run --debug"}]
+      "run": [
+        {
+          "name": "flask run",
+          "command": "python -m flask run --debug",
+          "debug": {"with": "debugpy", "module": "flask", "args": ["run"], "jinja": true}
+        }
+      ]
     }
   ],
   "templates": [

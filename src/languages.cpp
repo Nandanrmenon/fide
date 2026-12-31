@@ -119,12 +119,14 @@ void reload()
 QList<ServerInfo> servers()
 {
     QList<ServerInfo> out;
-    for (const QJsonObject &json : Plugins::entries(QStringLiteral("servers"))) {
-        ServerInfo server{json[u"id"].toString(), json[u"name"].toString(), {}, json[u"install"].toString(),
-                          json[u"managed"].toObject(), json[u"checks"].toObject()};
-        for (const QString &command : strings(json[u"commands"]))
-            server.commands << QProcess::splitCommand(command);
-        out << server;
+    for (const bool debugger : {false, true}) {
+        for (const QJsonObject &json : Plugins::entries(debugger ? QStringLiteral("debuggers") : QStringLiteral("servers"))) {
+            ServerInfo server{json[u"id"].toString(), json[u"name"].toString(), {}, json[u"install"].toString(),
+                              json[u"managed"].toObject(), json[u"checks"].toObject(), debugger, json};
+            for (const QString &command : strings(json[u"commands"]))
+                server.commands << QProcess::splitCommand(command);
+            out << server;
+        }
     }
     std::sort(out.begin(), out.end(), [](const ServerInfo &a, const ServerInfo &b) { return a.name < b.name; });
     return out;
@@ -159,7 +161,7 @@ QList<QStringList> serverCommands(const QString &key)
     }
     QList<QStringList> out;
     for (QStringList &command : candidates) {
-        if (command.isEmpty())
+        if (command.isEmpty() || command.join(u' ').contains(QStringLiteral("${dir}")))
             continue;
         command[0] = Tools::find(command[0]);
         if (!command[0].isEmpty())
@@ -167,11 +169,9 @@ QList<QStringList> serverCommands(const QString &key)
     }
     if (configuredCommand(key).isEmpty())
         for (const ServerInfo &server : servers())
-            for (QStringList command : server.key == key ? server.commands : QList<QStringList>())
-                if (const QString program = ManagedServers::find(server, command.value(0)); !program.isEmpty()) {
-                    command[0] = program;
-                    out << command;
-                }
+            for (const QStringList &command : server.key == key ? server.commands : QList<QStringList>())
+                if (const QStringList own = ManagedServers::find(server, command); !own.isEmpty())
+                    out << own;
     return out;
 }
 

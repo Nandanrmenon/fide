@@ -38,6 +38,8 @@ Install your own with **Edit > Plugins… > Add from File…**. Fide copies the 
 | `name`, `description`, `category`, `version` | Shown to the user. `name` is required; `version` is only informative. |
 | `requires` | Ids of plugins this one builds on. They are installed along with it. |
 | `languages`, `servers` | File types and their language servers. |
+| `debuggers` | Debuggers for languages. |
+| `tests` | How to find single tests in a file and run them. |
 | `projects` | How to recognise a project, and what can be run in it. |
 | `templates` | Entries for **New Project…**. |
 | `panels` | Tabs next to the editor. |
@@ -75,6 +77,57 @@ With `managed`, **Preferences > Languages** has an **Install** button for the se
 - Fide looks for the program in the folder itself, `bin`, `Scripts`, `node_modules/.bin`, and in the folders in it and their `bin`.
 - `environment` is set for the commands and for the server. Servers with the same `folder` share one installation; without it, the name is the server's `id`.
 
+## Debuggers
+
+Fide works with every debugger that speaks the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/implementors/adapters/).
+
+```json
+"debuggers": [{
+  "id": "debugpy", "name": "Python debugger", "languages": ["python"],
+  "commands": ["debugpy-adapter"], "install": "pip install debugpy",
+  "launch": {"type": "python", "python": "${tool:python}", "cwd": "${folder}", "console": "internalConsole"},
+  "file": {"program": "${file}"}
+}]
+```
+
+- `commands`, `install` and `managed` are the same as for a server. No server and debugger may have the same `id`.
+- A command that contains `${port}` is a debugger that listens on that port of 127.0.0.1. Others use their input and output.
+- A command may name a file that Fide installed, as in `node "${dir}/server.js"`.
+- `languages` are those that can have breakpoints.
+- `launch` is sent to the debugger when it starts something. What belongs in it is up to the debugger. Add `"request": "attach"` to attach instead.
+- `file` is added to that for the current file. It may be a list of entries, each with its own `languages`.
+- `"programs": true` makes *Debug > Debug a Program…* use it.
+
+A `run` command of a project can be debugged if it has `debug`, which is added to `launch` too:
+
+```json
+{"name": "cargo run", "command": "cargo run",
+ "debug": {"with": "rust-native", "before": "cargo build", "program": "${folder}/target/debug/${crate}${exe}"}}
+```
+
+- `with` is the id of the debugger, which may be in another plugin. `arguments` are added to the debugger's own command.
+- `before` is a command, or a list of them, to run first.
+- `controls` has the `reload` and `restart` requests to send, the `ready` event after which the debugger accepts them, and `reloadOnSave`.
+- Placeholders are those of the command, and `${folder}`, `${file}` (the current one), `${exe}` (`.exe` on Windows), `${out}` (a place for a program that is built only for this) and `${tool:name}` (the full path of a program).
+
+To see what Fide and a debugger say to each other, start Fide with `QT_LOGGING_RULES=fide.debugger=true`.
+
+## Tests
+
+```json
+"tests": [{
+  "languages": ["python"], "files": "(^|/)test_[^/]*\\.py$",
+  "pattern": "^\\s*def (?<name>test\\w*)", "group": "^class (?<name>\\w+)", "separator": "::",
+  "command": "python -m pytest \"${file}::${id}\"",
+  "debug": {"with": "debugpy", "module": "pytest", "args": ["${file}::${id}"]}
+}]
+```
+
+- The first entry that fits is used: `files` is a regular expression for the path in the project, and `when` a condition as below.
+- `pattern` finds the tests and `group` what they can be grouped in, both with the name in the group `name`. A match has to start at the start of its line. The indentation tells which tests are in a group.
+- `command` runs a test or a group in `folder`, or else in the project. A test passed if the exit code is 0. `debug` is the same as for a `run` command.
+- Placeholders: `${name}`, `${id}` (the names of the groups and the test, joined with `separator`, or else a space), `${pattern}` (the id as a regular expression), `${file}`, `${dir}` (its folder) and `${module}` (its path in the project with dots, without the suffix).
+
 ## Projects
 
 Every entry whose `when` holds in the project folder adds its commands. `startServer` names a language server to start with the project instead of with the first file.
@@ -84,6 +137,8 @@ A command has a `name` and a `command`, and optionally:
 - `folder`: where to run it, relative to the project.
 - `when`: a condition, as below.
 - `each`: repeats the command, with `${item}` standing for each `{"files": ["main.py"]}` that exists, each folder in `{"folders": "cmd"}`, each key in `{"file": "package.json", "keys": "scripts"}`, or the first group of each match in `{"file": "Makefile", "lines": "^(\\w+):"}`. `matching` and `excluding` filter the items.
+- `before` (run): a command, or a list of them, to run first, such as a build.
+- `debug` (run): how to debug it, see [Debuggers](#debuggers).
 - `ask` (tasks): questions whose answers replace `${id}`. Add `choices` for a list, and `split` if the answer is several arguments.
 - `options` (run): lists next to the Run button, such as a build mode. The choice replaces `${id}`.
 - `devices` (run): a `list` command that prints a JSON array, and the names of its `id`, `name`, `supported` and `emulator` fields. Instead of JSON, `pattern` can be a regular expression that matches each device, with the groups `id`, `name` and `emulator` (not empty for an emulator). The device replaces `${device}`. `emulators`, `emulatorPattern` (a regular expression with groups `id` and `name`) and `startEmulator` add emulators that can be started. `extra` lists more devices, each with an `id`, a `name` and an optional `when`. `hint` is shown if there is no device.
@@ -95,6 +150,8 @@ A command has a `name` and a `command`, and optionally:
 ```json
 "variables": {"manager": [{"value": "yarn", "when": {"files": ["yarn.lock"]}}, {"value": "npm"}]}
 ```
+
+Instead of a `value`, an entry can have `from`, which takes the first item of an `each`, such as `{"from": {"file": "pubspec.yaml", "lines": "^name:\\s*(\\w+)"}}`. `${cores}` is always there: how many compilers this computer has the cores and the memory for.
 
 Commands do not go through a shell, so pipes, `&&` and `$HOME` do not work in them. A value always stays one argument, whatever characters it contains.
 

@@ -20,6 +20,7 @@ private:
     QWidget *appearancePage();
     QWidget *editorPage();
     QWidget *programsPage();
+    QWidget *shortcutsPage();
     QWidget *languagesPage();
 
     QList<std::function<void()>> m_programs; // update the rows of the programs

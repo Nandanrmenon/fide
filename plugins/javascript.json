@@ -56,6 +56,28 @@
       "keywords": "abstract any as asserts async await bigint boolean break case catch class const continue debugger declare default delete do else enum export extends false finally for from function get if implements import in infer instanceof interface is keyof let namespace never new null number object of private protected public readonly return satisfies set static string super switch symbol this throw true try type typeof undefined unique unknown var void while with yield"
     }
   ],
+  "debuggers": [
+    {
+      "id": "js-debug",
+      "name": "JavaScript debugger (Node.js)",
+      "languages": ["javascript", "javascriptreact", "typescript", "typescriptreact"],
+      "commands": ["node \"${dir}/js-debug/src/dapDebugServer.js\" ${port} 127.0.0.1"],
+      "install": "Fide can install it if Node.js is there.",
+      "managed": {
+        "needs": ["node"],
+        "github": "microsoft/vscode-js-debug",
+        "files": {"any": "js-debug-dap-v*.tar.gz"}
+      },
+      "launch": {
+        "type": "pwa-node",
+        "cwd": "${folder}",
+        "console": "internalConsole",
+        "outputCapture": "std",
+        "skipFiles": ["<node_internals>/**"]
+      },
+      "file": {"program": "${file}"}
+    }
+  ],
   "servers": [
     {
       "commands": ["tsc --lsp --stdio", "typescript-language-server --stdio", "vtsls --stdio"],
@@ -70,6 +92,34 @@
     }
   ],
   "paths": ["~/.nvm/versions/node/*/bin", "~/.bun/bin", "~/.deno/bin"],
+  "tests": [
+    {
+      "languages": ["javascript", "javascriptreact", "typescript", "typescriptreact"],
+      "files": "(\\.|/|^)(test|spec)[^/]*\\.\\w+$|(^|/)(__tests__|tests?)/",
+      "when": {"jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "vitest"}},
+      "pattern": "^[ \\t]*(?:test|it)(?:\\.\\w+)?\\(\\s*(['\"`])(?<name>(?:(?!\\1).)+)\\1",
+      "group": "^[ \\t]*(?:describe|suite)(?:\\.\\w+)?\\(\\s*(['\"`])(?<name>(?:(?!\\1).)+)\\1",
+      "command": "npx vitest run \"${file}\" -t \"${pattern}\"",
+      "debug": {"with": "js-debug", "runtimeExecutable": "npx", "runtimeArgs": ["vitest", "run", "${file}", "-t", "${pattern}"]}
+    },
+    {
+      "languages": ["javascript", "javascriptreact", "typescript", "typescriptreact"],
+      "files": "(\\.|/|^)(test|spec)[^/]*\\.\\w+$|(^|/)(__tests__|tests?)/",
+      "when": {"jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "jest"}},
+      "pattern": "^[ \\t]*(?:test|it)(?:\\.\\w+)?\\(\\s*(['\"`])(?<name>(?:(?!\\1).)+)\\1",
+      "group": "^[ \\t]*(?:describe|suite)(?:\\.\\w+)?\\(\\s*(['\"`])(?<name>(?:(?!\\1).)+)\\1",
+      "command": "npx jest --runTestsByPath \"${file}\" -t \"${pattern}\"",
+      "debug": {"with": "js-debug", "runtimeExecutable": "npx", "runtimeArgs": ["jest", "--runInBand", "--runTestsByPath", "${file}", "-t", "${pattern}"]}
+    },
+    {
+      "languages": ["javascript", "javascriptreact", "typescript", "typescriptreact"],
+      "files": "(\\.|/|^)(test|spec)[^/]*\\.\\w+$|(^|/)(__tests__|tests?)/",
+      "pattern": "^[ \\t]*(?:test|it)(?:\\.\\w+)?\\(\\s*(['\"`])(?<name>(?:(?!\\1).)+)\\1",
+      "group": "^[ \\t]*(?:describe|suite)(?:\\.\\w+)?\\(\\s*(['\"`])(?<name>(?:(?!\\1).)+)\\1",
+      "command": "node --test --test-name-pattern \"${pattern}\" \"${file}\"",
+      "debug": {"with": "js-debug", "runtimeArgs": ["--test-name-pattern", "${pattern}"], "program": "${file}"}
+    }
+  ],
   "projects": [
     {
       "name": "Node.js",
@@ -86,7 +136,8 @@
         {
           "name": "${item}",
           "command": "${manager} run ${item}",
-          "each": {"file": "package.json", "keys": "scripts", "matching": "^(dev|start|serve|preview)$"}
+          "each": {"file": "package.json", "keys": "scripts", "matching": "^(dev|start|serve|preview)$"},
+          "debug": {"with": "js-debug", "runtimeExecutable": "${manager}", "runtimeArgs": ["run", "${item}"]}
         }
       ],
       "tasks": [

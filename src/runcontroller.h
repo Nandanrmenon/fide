@@ -3,6 +3,7 @@
 #include "devices.h"
 #include "processrunner.h"
 #include "project.h"
+#include "testfinder.h"
 
 #include <QElapsedTimer>
 #include <QObject>
@@ -13,6 +14,7 @@
 
 class QAction;
 class QComboBox;
+class Debugger;
 class QMenu;
 class QToolBar;
 
@@ -22,19 +24,27 @@ class RunController : public QObject
     Q_OBJECT
 
 public:
-    explicit RunController(QWidget *window);
+    RunController(Debugger *debugger, QWidget *window);
 
     QToolBar *toolBar() const { return m_toolBar; }
     void fillMenu(QMenu *menu);
 
     void setProject(const Project &project);
-    void run();
+    void run() { begin(false); }
+    // Runs the same in the debugger, or goes on if it is paused.
+    void debug();
+    void debugProgram(const QString &path);
+    // A test or a group of them in a file of the project.
+    void runTest(const TestMark &test, const QString &path, bool debug);
+    QAction *debugAction() const { return m_debugAction; }
     void refreshDevices() { m_devices.refresh(); }
     void stop();
     // Stops everything without waiting.
     void stopAll();
-    bool isRunning() const { return m_app.isRunning(); }
-    void sendInput(const QString &line) { m_app.write(line.toUtf8() + '\n'); }
+    // Also in the debugger.
+    bool isRunning() const;
+    // While it is debugged, this is an expression for the debugger.
+    void sendInput(const QString &line);
 
     using Done = std::function<void(bool ok)>;
     bool runTask(const Command &command, Done done = {});
@@ -55,6 +65,8 @@ signals:
     void taskOutputRequested();
     void runningChanged(bool running);
     void taskFinished();
+    void testRequested(); // the one at the cursor
+    void testFinished(const QString &path, const QString &id, bool passed);
     void editCommandsRequested();
 
 private:
@@ -64,7 +76,13 @@ private:
     const Command *target() const;
     void targetChanged();
     void fillProjectMenu();
+    void begin(bool debug);
     void start(const Command &command);
+    // Runs the commands one after the other, and goes on if all of them worked.
+    void prepare(QList<Command> commands, const std::function<void()> &done);
+    void debugCurrentFile();
+    // The configuration is what a plugin has for the program; it names the debugger.
+    void startDebugger(QJsonObject configuration, const QString &folder, Variables variables, const QJsonObject &details = {});
     void startOn(const QString &device);
     void runCurrentFile();
     void launchEmulator(const Device &emulator);
@@ -77,6 +95,9 @@ private:
     void promptCommand();
 
     QWidget *m_window;
+    Debugger *m_debugger;
+    bool m_debug = false; // how to start once the device is there
+    bool m_preparing = false;
     Project m_project;
     ProcessRunner m_app;
     ProcessRunner m_task;
@@ -91,6 +112,8 @@ private:
     QHash<QString, QComboBox *> m_options; // of the chosen command, such as the build mode
     QList<QAction *> m_optionItems;
     QAction *m_runAction;
+    QAction *m_debugAction;
+    QAction *m_testAction;
     QAction *m_stopAction;
     QAction *m_reloadAction;
     QAction *m_restartAction;

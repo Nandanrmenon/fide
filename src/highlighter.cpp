@@ -91,8 +91,10 @@ void Highlighter::setDark(bool dark)
                                                0xff77767b, 0xff005f87, 0xff8a6100, 0xff1a5fb4};
     static constexpr QRgb darkColors[TokenCount] = {0xffdc8add, 0xff78aeed, 0xff8ff0a4, 0xffffa348,
                                                     0xff9a9996, 0xff7fd4e8, 0xfff8e45c, 0xff99c1f1};
-    for (int i = 0; i < TokenCount; ++i)
+    for (int i = 0; i < TokenCount; ++i) {
         m_formats[i].setForeground(QColor(dark ? darkColors[i] : light[i]));
+        m_formats[i].setProperty(TokenProperty, i);
+    }
     m_formats[Comment].setFontItalic(true);
     if (m_language->grammar != LanguageInfo::Grammar::Plain)
         rehighlight();

@@ -17,6 +17,22 @@
       "keywords": "any bool break byte case chan complex128 complex64 const continue default defer else error fallthrough false float32 float64 for func go goto if import int int16 int32 int64 int8 interface iota map nil package range return rune select string struct switch true type uint uint16 uint32 uint64 uint8 uintptr var"
     }
   ],
+  "debuggers": [
+    {
+      "id": "delve",
+      "name": "Go debugger",
+      "languages": ["go"],
+      "commands": ["dlv dap --listen=127.0.0.1:${port}"],
+      "install": "go install github.com/go-delve/delve/cmd/dlv@latest",
+      "managed": {
+        "needs": ["go"],
+        "environment": {"GOBIN": "${dir}/bin"},
+        "commands": ["go install github.com/go-delve/delve/cmd/dlv@latest"]
+      },
+      "launch": {"mode": "debug", "cwd": "${folder}", "output": "${out}", "outputMode": "remote"},
+      "file": {"program": "${file}"}
+    }
+  ],
   "servers": [
     {
       "commands": ["gopls"],
@@ -31,13 +47,33 @@
     }
   ],
   "paths": ["~/go/bin", "/usr/local/go/bin"],
+  "tests": [
+    {
+      "languages": ["go"],
+      "files": "_test\\.go$",
+      "pattern": "^func (?<name>(?:Test|Example|Fuzz)\\w*)\\(",
+      "folder": "${dir}",
+      "command": "go test -v -run \"^${name}$\" .",
+      "debug": {"with": "delve", "mode": "test", "program": "${dir}", "args": ["-test.v", "-test.run", "^${name}$"]}
+    }
+  ],
   "projects": [
     {
       "name": "Go",
       "when": {"files": ["go.mod"]},
       "run": [
-        {"name": "go run", "command": "go run .", "when": {"files": ["main.go"]}},
-        {"name": "cmd/${item}", "command": "go run ./cmd/${item}", "each": {"folders": "cmd"}}
+        {
+          "name": "go run",
+          "command": "go run .",
+          "when": {"files": ["main.go"]},
+          "debug": {"with": "delve", "program": "${folder}"}
+        },
+        {
+          "name": "cmd/${item}",
+          "command": "go run ./cmd/${item}",
+          "each": {"folders": "cmd"},
+          "debug": {"with": "delve", "program": "${folder}/cmd/${item}"}
+        }
       ],
       "tasks": [
         {"name": "Build", "command": "go build ./..."},

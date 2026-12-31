@@ -3,6 +3,7 @@
 #include "codeeditor.h"
 #include "icons.h"
 #include "settings.h"
+#include "shortcuts.h"
 
 #include <QClipboard>
 #include <QDesktopServices>
@@ -740,11 +741,8 @@ MarkdownBar::MarkdownBar(QWidget *parent) : QWidget(parent), m_preview(new QTool
     const auto lines = [](Markdown::Line kind) {
         return [kind](QPlainTextEdit *editor) { Markdown::toggleLines(editor, kind); };
     };
-    const auto shortcut = [](const QString &text, int key) {
-        return QStringLiteral("%1 (%2)").arg(text, QKeySequence(Qt::CTRL | Qt::Key(key)).toString(QKeySequence::NativeText));
-    };
-    QToolButton *bold = add(tr("B"), shortcut(tr("Bold"), Qt::Key_B), inlined("**"));
-    QToolButton *italic = add(tr("I"), shortcut(tr("Italic"), Qt::Key_I), inlined("_"));
+    QToolButton *bold = add(tr("B"), tr("Bold"), inlined("**"));
+    QToolButton *italic = add(tr("I"), tr("Italic"), inlined("_"));
     QToolButton *strike = add(tr("S"), tr("Strikethrough"), inlined("~~"));
     QFont font = bold->font();
     font.setBold(true);
@@ -756,7 +754,8 @@ MarkdownBar::MarkdownBar(QWidget *parent) : QWidget(parent), m_preview(new QTool
     font.setStrikeOut(true);
     strike->setFont(font);
     add(tr("Code"), tr("Code"), inlined("`"));
-    add(tr("Link"), shortcut(tr("Link"), Qt::Key_K), Markdown::insertLink);
+    QToolButton *link = add(tr("Link"), tr("Link"), Markdown::insertLink);
+    m_shortcuts = {{bold, QStringLiteral("markdown.bold")}, {italic, QStringLiteral("markdown.italic")}, {link, QStringLiteral("markdown.link")}};
     add(tr("Heading"), tr("Heading; again for a smaller one"), Markdown::cycleHeading);
     add(tr("List"), tr("Bulleted list"), lines(Markdown::Line::Bullet));
     add(tr("Numbers"), tr("Numbered list"), lines(Markdown::Line::Number));
@@ -776,6 +775,10 @@ void MarkdownBar::setEditor(CodeEditor *editor)
 {
     m_editor = editor;
     setVisible(editor);
+    for (const auto &[button, id] : std::as_const(m_shortcuts)) { // the user may have changed them
+        const QString name = Shortcuts::command(id).name, keys = Shortcuts::keys(id).toString(QKeySequence::NativeText);
+        button->setToolTip(keys.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, keys));
+    }
 }
 
 void MarkdownBar::setPreviewShown(bool shown)

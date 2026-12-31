@@ -12,10 +12,16 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Network Widgets Svg)
 qt_standard_project_setup()
 
 qt_add_library(fidecore STATIC
+  src/backups.cpp src/backups.h
   src/browsermodule.cpp src/browsermodule.h
   src/codeeditor.cpp src/codeeditor.h
+  src/dapclient.cpp src/dapclient.h
+  src/debugger.cpp src/debugger.h
+  src/debugpanel.cpp src/debugpanel.h
   src/devices.cpp src/devices.h
   src/diffview.cpp src/diffview.h
+  src/editing.cpp src/editing.h
+  src/editorconfig.cpp src/editorconfig.h
   src/emulatorclient.cpp src/emulatorclient.h
   src/emulatorpanel.cpp src/emulatorpanel.h
   src/filetree.cpp src/filetree.h
@@ -23,15 +29,18 @@ qt_add_library(fidecore STATIC
   src/flatstyle.cpp src/flatstyle.h
   src/gitpanel.cpp src/gitpanel.h
   src/highlighter.cpp src/highlighter.h
+  src/historyview.cpp src/historyview.h
   src/icons.cpp src/icons.h
   src/imageview.cpp src/imageview.h
   src/intellisense.cpp src/intellisense.h
   src/languages.cpp src/languages.h
+  src/linediff.cpp src/linediff.h
   src/lspclient.cpp src/lspclient.h
   src/mainwindow.cpp src/mainwindow.h
   src/managedservers.cpp src/managedservers.h
   src/markdown.cpp src/markdown.h
   src/newprojectdialog.cpp src/newprojectdialog.h
+  src/outline.cpp src/outline.h
   src/outputview.cpp src/outputview.h
   src/plugins.cpp src/plugins.h
   src/pluginsdialog.cpp src/pluginsdialog.h
@@ -44,14 +53,17 @@ qt_add_library(fidecore STATIC
   src/runcontroller.cpp src/runcontroller.h
   src/searchpanel.cpp src/searchpanel.h
   src/settings.cpp src/settings.h
+  src/shortcuts.cpp src/shortcuts.h
   src/sidepanel.cpp src/sidepanel.h
   src/pseudoterminal.h
   src/terminalpanel.cpp src/terminalpanel.h
   src/terminalscreen.cpp src/terminalscreen.h
   src/terminalview.cpp src/terminalview.h
+  src/testfinder.cpp src/testfinder.h
   src/textfile.cpp src/textfile.h
   src/textsearch.cpp src/textsearch.h
   src/tools.cpp src/tools.h
+  src/updates.cpp src/updates.h
   src/welcomewindow.cpp src/welcomewindow.h
 )
 if(WIN32)
@@ -133,10 +145,12 @@ option(FIDE_BUILD_TESTS "Build the tests" ON)
 if(FIDE_BUILD_TESTS)
   find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
   enable_testing()
-  qt_add_executable(fide_tests tests/tests.cpp)
-  target_link_libraries(fide_tests PRIVATE fidecore Qt6::Test)
-  add_test(NAME fide_tests COMMAND fide_tests)
-  set_tests_properties(fide_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  foreach(name tests features)
+    qt_add_executable(fide_${name} tests/${name}.cpp)
+    target_link_libraries(fide_${name} PRIVATE fidecore Qt6::Test)
+    add_test(NAME fide_${name} COMMAND fide_${name})
+    set_tests_properties(fide_${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endforeach()
 endif()
 
 # `cpack -G DEB` or `cpack -G RPM` in the build folder makes the Linux packages: fide and,

@@ -130,6 +130,7 @@ void LspClient::start(const QStringList &command, const QString &project)
                       QJsonObject{{QStringLiteral("activeParameterSupport"), true},
                                   {QStringLiteral("parameterInformation"),
                                    QJsonObject{{QStringLiteral("labelOffsetSupport"), true}}}}}}},
+        {QStringLiteral("documentSymbol"), QJsonObject{{QStringLiteral("hierarchicalDocumentSymbolSupport"), true}}},
         {QStringLiteral("formatting"), QJsonObject{}},
         {QStringLiteral("rangeFormatting"), QJsonObject{}},
         {QStringLiteral("references"), QJsonObject{}},
@@ -150,7 +151,7 @@ void LspClient::start(const QStringList &command, const QString &project)
          QJsonObject{{QStringLiteral("suggestFromUnimportedLibraries"), true}, // Dart
                      {QStringLiteral("provideFormatter"), true}}},
         {QStringLiteral("capabilities"),
-         QJsonObject{{QStringLiteral("workspace"), QJsonObject{{QStringLiteral("applyEdit"), true}}},
+         QJsonObject{{QStringLiteral("workspace"), QJsonObject{{QStringLiteral("applyEdit"), true}, {QStringLiteral("symbol"), QJsonObject{}}}},
                      {QStringLiteral("textDocument"), textDocument}}}};
     request(QStringLiteral("initialize"), params, this, [this](const QJsonValue &result) {
         if (m_stopping)

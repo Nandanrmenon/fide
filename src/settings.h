@@ -16,13 +16,16 @@ struct Editor {
     bool autoIndent = true;
     bool insertSpaces = true;
     int tabWidth = 2;
+    bool autoClose = true; // brackets and quotes
 };
 
 struct Workspace {
     QStringList openFiles; // absolute paths
+    QStringList otherSide; // those of them that are in the second group
     QString activeFile;
     QStringList expandedFolders;    // relative to the project
     QHash<QString, QPoint> cursors; // path -> (character, line)
+    QJsonObject debug; // see Debugger::save()
 };
 
 QString dir();
@@ -36,12 +39,17 @@ void setConfigValue(const QString &key, const QJsonValue &value);
 // because the former GTK version drops keys it does not know from config.json.
 QJsonObject pluginState();
 void setPluginState(const QString &key, const QJsonValue &value);
+// As chosen in the preferences, without the zoom.
+QFont editorFont();
 Editor editor();
 bool autoSave();
 bool formatOnSave();
 void setFormatOnSave(bool on);
+void setAutoClose(bool on);
 bool markdownPreview();
 void setMarkdownPreview(bool on);
+// Changes the font size of the editors; 0 goes back to the normal one.
+void zoom(int steps);
 
 // "system", "light" or "dark".
 QString colorScheme();

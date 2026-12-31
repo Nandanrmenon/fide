@@ -10,11 +10,17 @@
       "name": "FastAPI",
       "when": {"contains": {"files": ["requirements.txt", "pyproject.toml"], "pattern": "(?i)fastapi"}},
       "run": [
-        {"name": "uvicorn", "command": "python -m uvicorn main:app --reload", "when": {"files": ["main.py"]}},
+        {
+          "name": "uvicorn",
+          "command": "python -m uvicorn main:app --reload",
+          "when": {"files": ["main.py"]},
+          "debug": {"with": "debugpy", "module": "uvicorn", "args": ["main:app"]}
+        },
         {
           "name": "uvicorn (app)",
           "command": "python -m uvicorn app.main:app --reload",
-          "when": {"files": ["app/main.py"]}
+          "when": {"files": ["app/main.py"]},
+          "debug": {"with": "debugpy", "module": "uvicorn", "args": ["app.main:app"]}
         }
       ]
     }

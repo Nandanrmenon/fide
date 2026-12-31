@@ -4,6 +4,7 @@
 #include "newprojectdialog.h"
 #include "pluginsdialog.h"
 #include "settings.h"
+#include "shortcuts.h"
 
 #include <QApplication>
 #include <QDir>
@@ -42,8 +43,8 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
         if (!path.isEmpty())
             open(path);
     });
-    connect(new QShortcut(QKeySequence::Open, this), &QShortcut::activated, openButton, &QPushButton::click);
-    connect(new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q), this), &QShortcut::activated, qApp,
+    connect(new QShortcut(Shortcuts::keys(QStringLiteral("file.open")), this), &QShortcut::activated, openButton, &QPushButton::click);
+    connect(new QShortcut(Shortcuts::keys(QStringLiteral("file.quit")), this), &QShortcut::activated, qApp,
             &QApplication::quit);
 
     m_recent->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -103,7 +104,7 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
     auto *preferences = new QPushButton(tr("Preferences…"));
     preferences->setObjectName(QStringLiteral("preferences"));
     connect(preferences, &QPushButton::clicked, this, [this] { MainWindow::showPreferences(this); });
-    connect(new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma), this), &QShortcut::activated, preferences,
+    connect(new QShortcut(Shortcuts::keys(QStringLiteral("edit.preferences")), this), &QShortcut::activated, preferences,
             &QPushButton::click);
     auto *more = new QHBoxLayout;
     more->addWidget(plugins);

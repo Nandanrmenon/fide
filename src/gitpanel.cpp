@@ -10,6 +10,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
 #include <QSet>
@@ -72,7 +73,7 @@ QList<GitBranch> GitBranch::parse(const QByteArray &output)
 GitPanel::GitPanel(QWidget *parent)
     : QWidget(parent), m_branch(new QLabel), m_branches(new QPushButton(tr("Branches"))), m_message(new QLineEdit), m_commit(new QPushButton(tr("Commit"))),
       m_stageAll(new QPushButton(tr("Stage All"))), m_pull(new QPushButton(tr("Pull"))),
-      m_push(new QPushButton(tr("Push"))), m_init(new QPushButton(tr("Create Git Repository"))),
+      m_push(new QPushButton(tr("Push"))), m_init(new QPushButton(tr("Create Git Repository"))), m_more(new QPushButton(tr("More"))), m_continue(new QPushButton), m_abort(new QPushButton),
       m_changes(new QTreeWidget)
 {
     m_branch->setWordWrap(true);
@@ -81,8 +82,21 @@ GitPanel::GitPanel(QWidget *parent)
     m_changes->setHeaderHidden(true);
     m_changes->setRootIsDecorated(false);
     m_changes->setFrameShape(QFrame::NoFrame);
+    m_changes->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_changes->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_changes, &QTreeWidget::customContextMenuRequested, this, &GitPanel::showMenu);
+    connect(m_more, &QPushButton::clicked, this, &GitPanel::showMore);
+    connect(m_continue, &QPushButton::clicked, this, [this] {
+        // The message that git prepared is fine; an editor could not be shown here.
+        emit saveRequested();
+        command({QStringLiteral("-c"), QStringLiteral("core.editor=true"), m_operation, QStringLiteral("--continue")}, [this] { emit pulled(); });
+    });
+    connect(m_abort, &QPushButton::clicked, this, [this] {
+        if (QMessageBox::question(this, m_abort->text(), tr("Go back to how everything was before the %1? What you did to solve its conflicts is lost.").arg(m_operation),
+                                  QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
+            == QMessageBox::Yes)
+            command({m_operation, QStringLiteral("--abort")}, [this] { emit pulled(); });
+    });
     connect(m_branches, &QPushButton::clicked, this, &GitPanel::showBranches);
     m_changes->setToolTip(tr("Checked files are staged and will be committed"));
 
@@ -92,6 +106,12 @@ GitPanel::GitPanel(QWidget *parent)
     auto *second = new QHBoxLayout;
     second->addWidget(m_pull);
     second->addWidget(m_push);
+    second->addWidget(m_more);
+    auto *operation = new QHBoxLayout;
+    operation->addWidget(m_continue);
+    operation->addWidget(m_abort);
+    m_continue->hide();
+    m_abort->hide();
     auto *top = new QVBoxLayout;
     top->setContentsMargins(8, 8, 8, 4);
     auto *branchRow = new QHBoxLayout;
@@ -99,6 +119,7 @@ GitPanel::GitPanel(QWidget *parent)
     branchRow->addWidget(m_branches);
     top->addLayout(branchRow);
     top->addWidget(m_init);
+    top->addLayout(operation);
     top->addWidget(m_message);
     top->addLayout(first);
     top->addLayout(second);
@@ -115,7 +136,7 @@ GitPanel::GitPanel(QWidget *parent)
     connect(m_commit, &QPushButton::clicked, this, [this] { commit(m_message->text().trimmed()); });
     connect(m_stageAll, &QPushButton::clicked, this, [this] { setStaged({m_root}, true); });
     connect(m_pull, &QPushButton::clicked, this, [this] {
-        command({QStringLiteral("pull")}, [this] { emit pulled(); });
+        command({QStringLiteral("pull")});
     });
     connect(m_push, &QPushButton::clicked, this, [this] { command({QStringLiteral("push")}); });
     connect(m_init, &QPushButton::clicked, this, [this] { command({QStringLiteral("init")}); });
@@ -183,6 +204,7 @@ void GitPanel::command(const QStringList &arguments, std::function<void()> onSuc
         emit output(QString::fromUtf8(text) + (ok ? tr("Done.\n") : tr("Git reported an error.\n")));
         if (ok && onSuccess)
             onSuccess();
+        emit pulled(); // even a failed one may have changed files, such as a merge with conflicts
         updateButtons();
         refresh();
     }, true);
@@ -192,6 +214,11 @@ void GitPanel::commit(const QString &message)
 {
     if (!message.isEmpty())
         command({QStringLiteral("commit"), QStringLiteral("-m"), message}, [this] { m_message->clear(); });
+}
+
+void GitPanel::focusMessage()
+{
+    m_message->setFocus();
 }
 
 void GitPanel::setStaged(const QStringList &paths, bool staged)
@@ -216,15 +243,21 @@ void GitPanel::readStatus()
         if (request != m_request)
             return;
         m_init->setVisible(!ok);
-        for (QWidget *w : std::initializer_list<QWidget *>{m_branches, m_message, m_commit, m_stageAll, m_pull, m_push})
+        m_isRepository = ok;
+        for (QWidget *w : std::initializer_list<QWidget *>{m_branches, m_message, m_commit, m_stageAll, m_pull, m_push, m_more})
             w->setVisible(ok);
         if (!ok) {
             m_branch->setText(tr("This folder is not a Git repository."));
             m_changes->clear();
+            m_conflicted.clear();
+            m_continue->hide();
+            m_abort->hide();
             emit statusChanged({});
             return;
         }
         const QString prefix = QString::fromUtf8(output).chopped(output.endsWith('\n') ? 1 : 0);
+        m_topLevel = QDir::cleanPath(m_root + u'/' + QStringLiteral("../").repeated(prefix.count(u'/')));
+        readOperation();
         git({QStringLiteral("status"), QStringLiteral("--porcelain=v1"), QStringLiteral("-z"), QStringLiteral("-b"),
              QStringLiteral("--untracked-files=all"), QStringLiteral("--"), QStringLiteral(".")},
             [this, request, prefix](bool ok, const QByteArray &output) {
@@ -238,6 +271,7 @@ void GitPanel::showStatus(const GitStatus &status, const QString &prefix)
 {
     m_filling = true;
     m_changes->clear();
+    m_conflicted.clear();
     m_branch->setText(status.branch);
     QHash<QString, QChar> letters;
     const QDir root(m_root);
@@ -247,6 +281,8 @@ void GitPanel::showStatus(const GitStatus &status, const QString &prefix)
     for (const GitChange &change : status.changes) {
         const QString path = absolute(change.path);
         letters[path] = change.letter();
+        if (change.letter() == u'C' && change.staged != u'C')
+            m_conflicted << path;
         auto *item = new QTreeWidgetItem(
             {QStringLiteral("%1  %2").arg(change.letter()).arg(root.relativeFilePath(path))});
         const bool staged = change.staged != u' ' && change.staged != u'?';
@@ -277,6 +313,9 @@ void GitPanel::updateButtons()
     m_pull->setEnabled(!m_busy);
     m_push->setEnabled(!m_busy);
     m_branches->setEnabled(!m_busy);
+    m_more->setEnabled(!m_busy);
+    m_continue->setEnabled(!m_busy && m_conflicted.isEmpty());
+    m_abort->setEnabled(!m_busy);
 }
 
 // ---- Changes of a file ----
@@ -290,6 +329,11 @@ void GitPanel::showMenu(QPoint position)
     QMenu menu;
     menu.addAction(tr("Show Changes"), this, [&] { emit changesRequested(path); });
     menu.addAction(tr("Open File"), this, [&] { emit fileActivated(path); })->setEnabled(QFileInfo(path).isFile());
+    menu.addAction(tr("History"), this, [&] { emit historyRequested(path); })->setEnabled(!item->data(0, Qt::UserRole + 2).toBool());
+    menu.addSeparator();
+    if (m_conflicted.contains(path))
+        menu.addAction(tr("Mark as Resolved"), this, [&] { markResolved(path); });
+    menu.addAction(tr("Discard Changes…"), this, [this] { discard(selectedPaths()); })->setEnabled(!m_busy);
     menu.exec(m_changes->viewport()->mapToGlobal(position));
 }
 
@@ -329,6 +373,171 @@ void GitPanel::readChanges(const QString &path)
         });
 }
 
+QStringList GitPanel::selectedPaths() const
+{
+    QStringList out;
+    for (const QTreeWidgetItem *item : m_changes->selectedItems())
+        out << item->data(0, Qt::UserRole).toString();
+    return out;
+}
+
+void GitPanel::readCommitted(const QString &path, std::function<void(bool, const QString &)> done)
+{
+    const QString relative = QDir(m_root).relativeFilePath(path);
+    if (!m_isRepository || relative.startsWith(u".."))
+        return done(false, {});
+    git({QStringLiteral("show"), QStringLiteral("--no-textconv"), QStringLiteral("HEAD:./") + relative}, [done](bool ok, const QByteArray &output) {
+        constexpr qsizetype most = 4 * 1024 * 1024;
+        if (!ok || output.size() > most || output.contains('\0'))
+            return done(false, {});
+        // As the editor has it.
+        QString text = QString::fromUtf8(output);
+        if (text.startsWith(QChar(QChar::ByteOrderMark)))
+            text.remove(0, 1);
+        done(true, text.replace(QStringLiteral("\r\n"), QStringLiteral("\n")));
+    });
+}
+
+void GitPanel::readBlame(const QString &path, Callback done)
+{
+    git({QStringLiteral("blame"), QStringLiteral("--porcelain"), QStringLiteral("HEAD"), QStringLiteral("--"),
+         QDir(m_root).relativeFilePath(path)}, std::move(done));
+}
+
+void GitPanel::discard(const QStringList &paths)
+{
+    if (paths.isEmpty() || m_busy)
+        return;
+    QStringList names;
+    for (const QString &path : paths)
+        names << QDir(m_root).relativeFilePath(path);
+    if (names.size() > 12)
+        names = names.first(12) << tr("and %1 more").arg(paths.size() - 12);
+    if (QMessageBox::warning(this, tr("Discard Changes"),
+                             tr("Go back to the last commit for these files? Your changes to them are lost.\n\n%1").arg(names.join(u'\n')),
+                             QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel)
+        != QMessageBox::Discard)
+        return;
+    // Git would delete new files for good, so it only handles those of the last commit.
+    QStringList known, added;
+    for (int i = 0; i < m_changes->topLevelItemCount(); ++i) {
+        const QTreeWidgetItem *item = m_changes->topLevelItem(i);
+        const QString path = item->data(0, Qt::UserRole).toString();
+        if (!paths.contains(path))
+            continue;
+        const QStringList both = item->data(0, Qt::UserRole + 1).toStringList();
+        const bool isNew = item->data(0, Qt::UserRole + 2).toBool() || item->text(0).startsWith(u'A') || both.size() > 1;
+        (isNew ? added : known) << path;
+        if (both.size() > 1) // the old name of a renamed file comes back
+            known << both[1];
+    }
+    for (const QString &path : std::as_const(added)) {
+        QFile file(path);
+        if (file.exists() && !file.moveToTrash())
+            emit output(tr("%1 could not be moved to the trash.\n").arg(path));
+    }
+    const auto restore = [this, known] {
+        if (!known.isEmpty())
+            command(QStringList{QStringLiteral("--literal-pathspecs"), QStringLiteral("restore"), QStringLiteral("--source=HEAD"),
+                                QStringLiteral("--staged"), QStringLiteral("--worktree"), QStringLiteral("--")} + known);
+        else
+            emit pulled();
+        refresh();
+    };
+    if (added.isEmpty())
+        return restore();
+    git(QStringList{QStringLiteral("--literal-pathspecs"), QStringLiteral("rm"), QStringLiteral("--cached"), QStringLiteral("-q"),
+                    QStringLiteral("--ignore-unmatch"), QStringLiteral("--")} + added,
+        [restore](bool, const QByteArray &) { restore(); });
+}
+
+// ---- Stashes, merges and more ----
+
+void GitPanel::stash(const QString &message)
+{
+    emit saveRequested();
+    QStringList arguments = {QStringLiteral("stash"), QStringLiteral("push"), QStringLiteral("--include-untracked")};
+    if (!message.trimmed().isEmpty())
+        arguments << QStringLiteral("-m") << message.trimmed();
+    command(arguments);
+}
+
+void GitPanel::askForStash()
+{
+    auto *dialog = new QInputDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::WindowModal);
+    dialog->setWindowTitle(tr("Stash Changes"));
+    dialog->setLabelText(tr("Puts all changes aside, so that the files are as in the last commit.\nA note about them, if you like:"));
+    connect(dialog, &QInputDialog::textValueSelected, this, &GitPanel::stash);
+    dialog->open();
+}
+
+void GitPanel::revertCommit(const QString &commit)
+{
+    emit saveRequested();
+    command({QStringLiteral("revert"), QStringLiteral("--no-edit"), commit});
+}
+
+void GitPanel::markResolved(const QString &path)
+{
+    setStaged({path}, true);
+}
+
+void GitPanel::readOperation()
+{
+    static const QList<QPair<QString, QString>> files = {{QStringLiteral("rebase-merge"), QStringLiteral("rebase")},
+                                                         {QStringLiteral("rebase-apply"), QStringLiteral("rebase")},
+                                                         {QStringLiteral("MERGE_HEAD"), QStringLiteral("merge")},
+                                                         {QStringLiteral("CHERRY_PICK_HEAD"), QStringLiteral("cherry-pick")},
+                                                         {QStringLiteral("REVERT_HEAD"), QStringLiteral("revert")}};
+    git({QStringLiteral("rev-parse"), QStringLiteral("--absolute-git-dir")}, [this](bool ok, const QByteArray &output) {
+        const QString dir = QString::fromUtf8(output).trimmed();
+        m_operation.clear();
+        for (const auto &[file, name] : files)
+            if (ok && m_operation.isEmpty() && QFileInfo::exists(dir + u'/' + file))
+                m_operation = name;
+        const QString shown = m_operation == u"merge" ? tr("Merge") : m_operation == u"rebase" ? tr("Rebase") : m_operation == u"revert" ? tr("Revert") : tr("Cherry-Pick");
+        m_continue->setText(tr("Finish %1").arg(shown));
+        m_abort->setText(tr("Cancel %1").arg(shown));
+        m_continue->setToolTip(tr("Possible once all conflicts are solved"));
+        m_continue->setVisible(!m_operation.isEmpty());
+        m_abort->setVisible(!m_operation.isEmpty());
+        updateButtons();
+    });
+}
+
+void GitPanel::showMore()
+{
+    git({QStringLiteral("stash"), QStringLiteral("list"), QStringLiteral("--format=%gd%x1f%gs")}, [this](bool, const QByteArray &output) {
+        auto *menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->setObjectName(QStringLiteral("gitMore"));
+        menu->addAction(tr("History"), this, [this] { emit historyRequested({}); });
+        menu->addAction(tr("Fetch"), this, [this] { command({QStringLiteral("fetch"), QStringLiteral("--all"), QStringLiteral("--prune")}); });
+        menu->addAction(tr("Discard Selected Changes…"), this, [this] { discard(selectedPaths()); })->setEnabled(!selectedPaths().isEmpty());
+        menu->addSeparator();
+        menu->addAction(tr("Stash Changes…"), this, &GitPanel::askForStash)->setEnabled(m_changes->topLevelItemCount());
+        const QStringList stashes = QString::fromUtf8(output).split(u'\n', Qt::SkipEmptyParts);
+        for (const QString &line : stashes) {
+            const QString name = line.section(QChar(0x1f), 0, 0), text = line.section(QChar(0x1f), 1);
+            QMenu *one = menu->addMenu(QString(text).replace(u'&', QStringLiteral("&&")));
+            one->addAction(tr("Bring Back"), this, [this, name] {
+                emit saveRequested();
+                command({QStringLiteral("stash"), QStringLiteral("pop"), name});
+            });
+            one->addAction(tr("Show"), this, [this, name] { emit stashRequested(name); });
+            one->addAction(tr("Delete…"), this, [this, name, text] {
+                if (QMessageBox::question(this, tr("Delete Stash"), tr("Delete these changes for good?\n\n%1").arg(text),
+                                          QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
+                    == QMessageBox::Yes)
+                    command({QStringLiteral("stash"), QStringLiteral("drop"), name});
+            });
+        }
+        menu->popup(m_more->mapToGlobal(QPoint(0, m_more->height())));
+    });
+}
+
 // ---- Branches ----
 
 void GitPanel::showBranches()
@@ -338,9 +547,15 @@ void GitPanel::showBranches()
         menu->setAttribute(Qt::WA_DeleteOnClose);
         menu->setObjectName(QStringLiteral("branches"));
         menu->addAction(tr("New Branch…"), this, &GitPanel::askForBranch);
+        QMenu *merge = menu->addMenu(tr("Merge Into This One"));
         menu->addSeparator();
         bool remote = false;
         for (const GitBranch &branch : GitBranch::parse(output)) {
+            if (!branch.current)
+                merge->addAction(QString(branch.name).replace(u'&', QStringLiteral("&&")), this, [this, name = branch.name] {
+                    emit saveRequested();
+                    command({QStringLiteral("merge"), QStringLiteral("--no-edit"), name});
+                });
             if (branch.remote && !remote)
                 menu->addSeparator();
             remote = branch.remote;

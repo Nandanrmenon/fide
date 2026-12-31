@@ -22,8 +22,9 @@ public:
     // Whether Fide knows how to install the server on this system.
     static bool available(const ServerInfo &server);
     static bool isInstalled(const ServerInfo &server);
-    // Full path of a program Fide installed for the server, or an empty string.
-    static QString find(const ServerInfo &server, const QString &program);
+    // The command with the full path of the program Fide installed for the server, or an empty list.
+    // Words with ${dir} are files in there, for a program that comes from elsewhere, such as node.
+    static QStringList find(const ServerInfo &server, const QStringList &command);
     // What a program needs in its environment, if Fide installed it.
     static QMap<QString, QString> environment(const QString &program);
     static QString folder(const ServerInfo &server);

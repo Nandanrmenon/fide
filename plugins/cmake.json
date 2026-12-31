@@ -19,9 +19,29 @@
     {
       "name": "CMake",
       "when": {"files": ["CMakeLists.txt"]},
+      "run": [
+        {
+          "name": "${item}",
+          "command": "build/${item}",
+          "before": ["cmake -S . -B build", "cmake --build build --target ${item} --parallel ${cores}"],
+          "each": {
+            "file": "CMakeLists.txt",
+            "lines": "^\\s*(?:qt_|qt6_)?add_executable\\s*\\(\\s*([A-Za-z0-9_.-]+)(?!\\s+(?:IMPORTED|ALIAS))\\s"
+          },
+          "when": {"os": ["linux", "macos"]},
+          "debug": {
+            "with": "native",
+            "before": [
+              "cmake -S . -B build/debug -DCMAKE_BUILD_TYPE=Debug",
+              "cmake --build build/debug --target ${item} --parallel ${cores}"
+            ],
+            "program": "${folder}/build/debug/${item}"
+          }
+        }
+      ],
       "tasks": [
         {"name": "Configure", "command": "cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"},
-        {"name": "Build", "command": "cmake --build build --parallel"},
+        {"name": "Build", "command": "cmake --build build --parallel ${cores}"},
         {"name": "Test", "command": "ctest --test-dir build --output-on-failure"}
       ]
     }

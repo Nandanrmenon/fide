@@ -8,6 +8,11 @@
 #include <QJsonDocument>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QThread>
+
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -36,6 +41,18 @@ QString replaced(QString text, const Variables &variables)
     for (auto it = variables.begin(); it != variables.end(); ++it)
         text.replace(QStringLiteral("${%1}").arg(it.key()), it.value().join(u' '));
     return text;
+}
+
+// For ${cores}. A compiler can take 2 GB, and a computer that runs out of memory stops responding.
+int parallelJobs()
+{
+    int jobs = QThread::idealThreadCount();
+#ifdef Q_OS_UNIX
+    const qint64 memory = qint64(sysconf(_SC_PHYS_PAGES)) * sysconf(_SC_PAGESIZE);
+    if (memory > 0)
+        jobs = qMin(jobs, int((memory + (1 << 30)) / (qint64(2) << 30)));
+#endif
+    return qMax(1, jobs);
 }
 
 // The items an "each" entry stands for: files, folders, keys of a JSON object or matching lines.
@@ -81,6 +98,9 @@ void addCommands(const QJsonArray &entries, const QString &root, const QString &
                                   .with(all);
             command.group = group;
             command.details = entry;
+            for (const QString &key : {QStringLiteral("before"), QStringLiteral("debug")})
+                if (entry.contains(key))
+                    command.details[key] = fillIn(entry[key], all);
             if (!command.program.isEmpty())
                 out << command;
         };
@@ -97,6 +117,33 @@ void addCommands(const QJsonArray &entries, const QString &root, const QString &
 }
 
 } // namespace
+
+QJsonValue fillIn(const QJsonValue &json, const Variables &variables)
+{
+    if (json.isString())
+        return replaced(json.toString(), variables);
+    if (json.isArray()) {
+        QJsonArray out;
+        for (const QJsonValue &value : json.toArray()) {
+            const QString text = value.toString();
+            const bool alone = text.startsWith(u"${") && text.indexOf(u'}') == text.size() - 1;
+            const auto it = alone ? variables.constFind(text.sliced(2).chopped(1)) : variables.constEnd();
+            if (it == variables.constEnd())
+                out << fillIn(value, variables);
+            else
+                for (const QString &one : *it)
+                    out << one;
+        }
+        return out;
+    }
+    if (json.isObject()) {
+        QJsonObject out = json.toObject();
+        for (auto it = out.begin(); it != out.end(); ++it)
+            *it = fillIn(*it, variables);
+        return out;
+    }
+    return json;
+}
 
 Command Command::parse(const QString &name, const QString &line, const QString &folder)
 {
@@ -191,14 +238,18 @@ Project Project::detect(const QString &root)
         project.kinds << name;
         if (const QString server = rule[u"startServer"].toString(); !server.isEmpty() && !project.servers.contains(server))
             project.servers << server;
-        Variables variables;
+        Variables variables = {{QStringLiteral("cores"), {QString::number(parallelJobs())}}};
         const QJsonObject definitions = rule[u"variables"].toObject();
         for (auto it = definitions.begin(); it != definitions.end(); ++it) {
             for (const QJsonValue &option : it.value().toArray()) { // the first that fits
-                if (matches(option[u"when"], root)) {
-                    variables[it.key()] = {option[u"value"].toString()};
-                    break;
-                }
+                if (!matches(option[u"when"], root))
+                    continue;
+                const QString value = option[u"from"].isObject() ? itemsOf(option[u"from"].toObject(), QDir(root)).value(0)
+                                                                 : option[u"value"].toString();
+                if (value.isEmpty())
+                    continue;
+                variables[it.key()] = {value};
+                break;
             }
         }
         addCommands(rule[u"run"].toArray(), root, name, variables, project.runs);

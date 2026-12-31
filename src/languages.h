@@ -44,6 +44,8 @@ struct ServerInfo {
     QJsonObject managed; // how Fide can install it, see ManagedServers
     // Programs that may be there without being a language server: what --version has to print.
     QJsonObject checks;
+    bool isDebugger = false; // otherwise a language server
+    QJsonObject data; // the whole entry of the plugin
 };
 
 namespace Languages {
@@ -54,6 +56,7 @@ Language forFile(const QString &path);
 // Called when plugins were installed or removed.
 void reload();
 
+// Language servers and debuggers.
 QList<ServerInfo> servers();
 // The installed commands for a server, to be tried in order. Empty if there is none. The one
 // Fide installed comes last.

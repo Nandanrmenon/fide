@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFontDatabase>
+#include <QFontInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPalette>
@@ -127,23 +128,31 @@ void setPluginState(const QString &key, const QJsonValue &value)
     writeJson(kPlugins, QJsonDocument(all));
 }
 
+QFont editorFont()
+{
+    const QJsonObject c = config();
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    if (const QString family = c[u"fontFamily"].toString(); !family.isEmpty())
+        font.setFamilies({family});
+    if (const int size = c[u"fontSize"].toInt(); size > 0)
+        font.setPointSize(size);
+    font.setStyleHint(QFont::Monospace);
+    return font;
+}
+
 Editor editor()
 {
     const QJsonObject c = config();
     Editor e;
-    e.font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    const QString family = c[u"fontFamily"].toString();
-    if (!family.isEmpty())
-        e.font.setFamilies({family});
-    const int size = c[u"fontSize"].toInt();
-    if (size > 0)
-        e.font.setPointSize(size);
-    e.font.setStyleHint(QFont::Monospace);
+    e.font = editorFont();
+    if (const int zoomed = pluginState()[u"zoom"].toInt())
+        e.font.setPointSize(qBound(6, QFontInfo(e.font).pointSize() + zoomed, 48));
     e.lineNumbers = c[u"lineNumbers"].toBool(e.lineNumbers);
     e.highlightLine = c[u"highlightLine"].toBool(e.highlightLine);
     e.autoIndent = c[u"autoIndent"].toBool(e.autoIndent);
     e.insertSpaces = c[u"insertSpaces"].toBool(e.insertSpaces);
     e.tabWidth = qBound(1, c[u"tabWidth"].toInt(e.tabWidth), 16);
+    e.autoClose = pluginState()[u"autoClose"].toBool(e.autoClose);
     return e;
 }
 
@@ -161,6 +170,18 @@ bool formatOnSave()
 void setFormatOnSave(bool on)
 {
     setPluginState(QStringLiteral("formatOnSave"), on);
+}
+
+void setAutoClose(bool on)
+{
+    setPluginState(QStringLiteral("autoClose"), on);
+}
+
+void zoom(int steps)
+{
+    // The size in the preferences stays the normal one.
+    const int size = QFontInfo(editor().font).pointSize() + steps;
+    setPluginState(QStringLiteral("zoom"), steps ? pluginState()[u"zoom"].toInt() + qBound(6, size, 48) - (size - steps) : 0);
 }
 
 bool markdownPreview()
@@ -280,7 +301,10 @@ Workspace workspace(const QString &project)
     Workspace w;
     for (const QJsonValue &v : o[u"openFiles"].toArray())
         w.openFiles << fromUri(v.toString());
+    for (const QJsonValue &v : o[u"otherSide"].toArray())
+        w.otherSide << fromUri(v.toString());
     w.activeFile = fromUri(o[u"activeUri"].toString());
+    w.debug = o[u"debug"].toObject();
     for (const QJsonValue &v : o[u"expandedFolders"].toArray())
         w.expandedFolders << v.toString();
     const QJsonObject cursors = o[u"cursors"].toObject();
@@ -303,6 +327,11 @@ void saveWorkspace(const QString &project, const Workspace &w)
         cursors[toUri(it.key())] = QJsonObject{{QStringLiteral("line"), it->y()},
                                                {QStringLiteral("character"), it->x()}};
     o[u"openFiles"] = files;
+    QJsonArray other;
+    for (const QString &path : w.otherSide)
+        other << toUri(path);
+    o[u"otherSide"] = other;
+    o[u"debug"] = w.debug;
     if (w.activeFile.isEmpty())
         o.remove(u"activeUri");
     else

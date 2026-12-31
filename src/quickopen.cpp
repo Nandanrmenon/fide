@@ -1,6 +1,5 @@
 #include "quickopen.h"
 
-#include "popuplist.h"
 #include "projectfiles.h"
 
 #include <QDir>
@@ -8,6 +7,8 @@
 #include <QLineEdit>
 #include <QRegularExpression>
 #include <QVBoxLayout>
+
+#include <memory>
 
 namespace {
 
@@ -47,14 +48,17 @@ QuickOpen::QuickOpen(QWidget *window) : QFrame(window), m_query(new QLineEdit(th
     setObjectName(QStringLiteral("quickOpen"));
     setFrameShape(QFrame::StyledPanel);
     setAutoFillBackground(true);
-    m_query->setPlaceholderText(tr("File name, or :line"));
+    m_query->setPlaceholderText(tr("File name, :line, @symbol in this file or #symbol in the project"));
     m_query->installEventFilter(this);
     connect(m_query, &QLineEdit::textChanged, this, &QuickOpen::filter);
     connect(m_list, &PopupList::activated, this, &QuickOpen::accept);
+    m_askTimer.setSingleShot(true);
+    m_askTimer.setInterval(150);
+    connect(&m_askTimer, &QTimer::timeout, this, &QuickOpen::askProject);
     hide();
 }
 
-void QuickOpen::open(const QString &root, const QStringList &first)
+void QuickOpen::open(const QString &root, const QStringList &first, const QString &text)
 {
     m_root = root;
     m_files.clear();
@@ -68,8 +72,11 @@ void QuickOpen::open(const QString &root, const QStringList &first)
     }
     {
         const QSignalBlocker blocker(m_query);
-        m_query->clear();
+        m_query->setText(text);
     }
+    m_mode = {};
+    m_symbols.clear();
+    ++m_request;
     filter();
     show();
     raise();
@@ -81,6 +88,21 @@ void QuickOpen::filter()
     static const QRegularExpression withLine(QStringLiteral("^(.*?):(\\d*)$"));
     QString query = m_query->text().trimmed();
     m_line = -1;
+    const QChar mode = query.isEmpty() || !QStringView(u"@#").contains(query[0]) ? QChar() : query[0];
+    if (mode != m_mode) {
+        m_mode = mode;
+        m_symbols.clear();
+        const int request = ++m_request;
+        if (mode == u'@' && fileSymbols)
+            fileSymbols([this, request](const QList<Symbol> &symbols) {
+                if (request != m_request)
+                    return;
+                m_symbols = symbols;
+                filter();
+            });
+    }
+    if (!mode.isNull())
+        return filterSymbols(query.sliced(1).trimmed());
     bool lineOnly = false;
     if (const auto match = withLine.match(query); match.hasMatch()) {
         query = match.captured(1).trimmed();
@@ -104,6 +126,57 @@ void QuickOpen::filter()
     if (rows.isEmpty())
         rows << PopupList::Row{{}, {}, !lineOnly ? tr("No file fits") : m_line < 0 ? tr("Type a line number")
                                                                                  : tr("Go to line %1").arg(m_line + 1), {}, -1};
+    showRows(rows);
+}
+
+void QuickOpen::filterSymbols(const QString &query)
+{
+    if (m_mode == u'#' && !query.isEmpty())
+        m_askTimer.start(); // what is there already is shown meanwhile
+    struct Fitting { int id; int score; };
+    QList<Fitting> fitting;
+    for (int id = 0; id < m_symbols.size(); ++id)
+        if (const int score = fileScore(query, m_symbols[id].name); score >= 0) {
+            // Those of the project come before the ones of its libraries.
+            const QString &path = m_symbols[id].path;
+            fitting << Fitting{id, 2 * score + (!path.isEmpty() && !path.startsWith(m_root + u'/'))};
+        }
+    if (!query.isEmpty()) // otherwise in the order of the file
+        std::stable_sort(fitting.begin(), fitting.end(), [](const Fitting &a, const Fitting &b) { return a.score < b.score; });
+    QList<PopupList::Row> rows;
+    for (const Fitting &f : std::as_const(fitting).first(qMin<qsizetype>(fitting.size(), kMaxRows))) {
+        const Symbol &symbol = m_symbols[f.id];
+        const QString place = symbol.path.isEmpty() || m_mode == u'@' ? symbol.container : QDir(m_root).relativeFilePath(symbol.path);
+        rows << PopupList::Row{symbol.badge(), symbol.color(), (query.isEmpty() ? QString(2 * symbol.depth, u' ') : QString()) + symbol.name, place, f.id};
+    }
+    if (rows.isEmpty())
+        rows << PopupList::Row{{}, {}, m_mode == u'#' && query.isEmpty() ? tr("Type a part of the name") : tr("No symbol found"), {}, -1};
+    showRows(rows);
+}
+
+void QuickOpen::askProject()
+{
+    const QString query = m_query->text().trimmed().mid(1).trimmed();
+    if (isHidden() || m_mode != u'#' || !projectSymbols || query.isEmpty())
+        return;
+    const int request = ++m_request;
+    const auto fresh = std::make_shared<bool>(true);
+    // Every language server of the project answers for itself.
+    projectSymbols(query, [this, request, fresh](const QList<Symbol> &symbols) {
+        if (request != m_request)
+            return;
+        if (std::exchange(*fresh, false))
+            m_symbols.clear();
+        m_symbols << symbols;
+        m_askTimer.stop();
+        const QString now = m_query->text().trimmed().mid(1).trimmed();
+        filterSymbols(now);
+        m_askTimer.stop(); // it was asked for just now
+    });
+}
+
+void QuickOpen::showRows(const QList<PopupList::Row> &rows)
+{
     m_list->setFooter({});
     m_list->setRows(rows);
     m_query->setGeometry(kMargin, kMargin, m_list->width(), m_query->sizeHint().height());
@@ -115,6 +188,14 @@ void QuickOpen::filter()
 
 void QuickOpen::accept(int id)
 {
+    if (!m_mode.isNull()) {
+        if (id < 0 || id >= m_symbols.size())
+            return;
+        const Symbol symbol = m_symbols[id];
+        hide();
+        emit symbolChosen(symbol.path, symbol.position);
+        return;
+    }
     if (id < 0 && m_line < 0)
         return;
     if (id < 0 && !m_query->text().trimmed().startsWith(u':'))

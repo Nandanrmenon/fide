@@ -269,6 +269,7 @@ void Intellisense::open()
                                    {QStringLiteral("version"), m_version},
                                    {QStringLiteral("text"), m_editor->text()}}}});
     m_client->requestDiagnostics(m_editor->path());
+    emit opened();
 }
 
 void Intellisense::flush()
@@ -315,7 +316,7 @@ void Intellisense::triggerCompletion()
 
 void Intellisense::update(bool manual)
 {
-    if (!isReady() || m_editor->textCursor().hasSelection())
+    if (!isReady() || m_editor->textCursor().hasSelection() || m_editor->hasSeveralCursors())
         return;
     const QPoint cursor = m_editor->cursorPosition();
     const QString before = m_editor->textCursor().block().text().left(cursor.x());
@@ -640,6 +641,18 @@ void Intellisense::findReferences()
                       });
 }
 
+void Intellisense::requestSymbols(std::function<void(const QList<Symbol> &)> done)
+{
+    if (!isReady() || !m_client->supports(u"documentSymbolProvider"))
+        return;
+    flush();
+    m_client->request(QStringLiteral("textDocument/documentSymbol"), documentParams(), this,
+                      [done](const QJsonValue &result) {
+                          if (result.isArray())
+                              done(symbolsFromJson(result));
+                      });
+}
+
 void Intellisense::renameSymbol()
 {
     if (!isReady() || !m_client->supports(u"renameProvider")) {
@@ -723,7 +736,7 @@ void Intellisense::format(std::function<void()> done)
         return;
     }
     flush();
-    const Settings::Editor settings = Settings::editor();
+    const Settings::Editor settings = m_editor->settings(); // with what an .editorconfig says
     QJsonObject params = documentParams();
     params[u"options"] = QJsonObject{{QStringLiteral("tabSize"), settings.tabWidth},
                                      {QStringLiteral("insertSpaces"), settings.insertSpaces}};
@@ -883,6 +896,8 @@ bool Intellisense::eventFilter(QObject *watched, QEvent *event)
         if (event->type() == QEvent::FocusOut || event->type() == QEvent::Hide)
             hidePopups();
     } else if (event->type() == QEvent::ToolTip) {
+        if (m_editor->showValue)
+            return false; // the editor shows the value instead
         showHover(static_cast<QHelpEvent *>(event));
         return true;
     } else if (event->type() == QEvent::MouseMove || event->type() == QEvent::Leave) {

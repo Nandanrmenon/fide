@@ -1,16 +1,22 @@
 #pragma once
 
+#include "outline.h"
+#include "popuplist.h"
+
 #include <QFrame>
 #include <QStringList>
+#include <QTimer>
 
-class PopupList;
+#include <functional>
+
 class QLineEdit;
 
 // How well a file fits what was typed; lower is better, -1 means not at all. The path is
 // relative to the project and has forward slashes.
 int fileScore(const QString &query, const QString &path);
 
-// Opens a file of the project by a part of its name, and a line of it with ":12".
+// Opens a file of the project by a part of its name, and a line of it with ":12". With @ it
+// finds symbols of the current file, and with # those of the project.
 class QuickOpen : public QFrame
 {
     Q_OBJECT
@@ -19,17 +25,26 @@ public:
     explicit QuickOpen(QWidget *window);
 
     // The files that are offered first, such as the open ones, are absolute paths.
-    void open(const QString &root, const QStringList &first);
+    void open(const QString &root, const QStringList &first, const QString &text = {});
+
+    using Found = std::function<void(const QList<Symbol> &)>;
+    std::function<void(Found)> fileSymbols;
+    std::function<void(const QString &query, Found)> projectSymbols;
 
 signals:
     // The path is empty for a line of the current file. The line is from 0, or -1.
     void chosen(const QString &path, int line);
+    // The path is empty for the current file.
+    void symbolChosen(const QString &path, QPoint position);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void filter();
+    void filterSymbols(const QString &query);
+    void askProject();
+    void showRows(const QList<PopupList::Row> &rows);
     void accept(int id);
 
     QLineEdit *m_query;
@@ -37,4 +52,8 @@ private:
     QStringList m_files; // relative to the project
     QString m_root;
     int m_line = -1;
+    QList<Symbol> m_symbols;
+    QChar m_mode; // @ or # while it shows symbols
+    int m_request = 0;
+    QTimer m_askTimer;
 };

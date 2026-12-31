@@ -14,6 +14,9 @@ class Highlighter : public QSyntaxHighlighter
 public:
     enum Token { Keyword, Type, String, Number, Comment, Function, Annotation, Property, TokenCount };
 
+    // In the formats of a block, so that others can tell code from strings and comments.
+    static constexpr int TokenProperty = QTextFormat::UserProperty + 1;
+
     Highlighter(QTextDocument *document, const Language &language);
 
     void setDark(bool dark);

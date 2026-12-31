@@ -24,6 +24,21 @@
       "keywords": "alignas alignof asm auto bool break case catch char class concept const consteval constexpr constinit const_cast continue co_await co_return co_yield decltype default delete do double dynamic_cast else enum explicit export extern false final float for friend goto if inline int long mutable namespace new noexcept nullptr operator override private protected public register reinterpret_cast requires return short signed sizeof static static_assert static_cast struct switch template this throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while #include #define #if #ifdef #ifndef #else #elif #endif #pragma #undef #error"
     }
   ],
+  "debuggers": [
+    {
+      "id": "native",
+      "name": "C and C++ debugger",
+      "languages": ["c", "cpp"],
+      "commands": ["gdb -q -i=dap", "lldb-dap"],
+      "install": "Install gdb 14 or newer, or lldb-dap, which comes with LLVM.",
+      "launch": {"cwd": "${folder}"},
+      "programs": true,
+      "file": [
+        {"languages": ["c"], "before": "cc -g -o ${out} ${file} -lm", "program": "${out}"},
+        {"languages": ["cpp"], "before": "c++ -g -std=c++20 -o ${out} ${file}", "program": "${out}"}
+      ]
+    }
+  ],
   "servers": [
     {
       "commands": ["clangd"],

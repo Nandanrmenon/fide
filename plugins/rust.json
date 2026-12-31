@@ -17,6 +17,16 @@
       "keywords": "as async await bool break char const continue crate dyn else enum extern f32 f64 false fn for i128 i16 i32 i64 i8 if impl in isize let loop match mod move mut pub ref return self static str struct super trait true type u128 u16 u32 u64 u8 union unsafe use usize where while"
     }
   ],
+  "debuggers": [
+    {
+      "id": "rust-native",
+      "name": "Rust debugger",
+      "languages": ["rust"],
+      "commands": ["gdb -q -i=dap", "lldb-dap"],
+      "install": "Install gdb 14 or newer, or lldb-dap, which comes with LLVM.",
+      "launch": {"cwd": "${folder}"}
+    }
+  ],
   "servers": [
     {
       "commands": ["rust-analyzer"],
@@ -38,12 +48,34 @@
     }
   ],
   "paths": ["~/.cargo/bin"],
+  "tests": [
+    {
+      "languages": ["rust"],
+      "files": "\\.rs$",
+      "when": {"files": ["Cargo.toml"]},
+      "pattern": "^[ \\t]*#\\[(?:\\w+::)*test\\b[^\\]]*\\]\\s*(?:#\\[[^\\]]*\\]\\s*)*(?:pub\\s+)?(?:async\\s+)?fn\\s+(?<name>\\w+)",
+      "command": "cargo test ${name}"
+    }
+  ],
   "projects": [
     {
       "name": "Rust",
       "when": {"files": ["Cargo.toml"]},
+      "variables": {
+        "crate": [
+          {"from": {"file": "Cargo.toml", "lines": "^\\[package\\][^\\[]*?^name\\s*=\\s*\"([^\"]+)\""}}
+        ]
+      },
       "run": [
-        {"name": "cargo run", "command": "cargo run"},
+        {
+          "name": "cargo run",
+          "command": "cargo run",
+          "debug": {
+            "with": "rust-native",
+            "before": "cargo build",
+            "program": "${folder}/target/debug/${crate}${exe}"
+          }
+        },
         {"name": "cargo run (release)", "command": "cargo run --release"}
       ],
       "tasks": [

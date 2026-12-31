@@ -105,4 +105,5 @@ signals:
 private:
     QPointer<CodeEditor> m_editor;
     QToolButton *m_preview;
+    QList<QPair<QToolButton *, QString>> m_shortcuts; // buttons and their commands
 };

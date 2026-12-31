@@ -924,9 +924,9 @@ private slots:
 
     void pluginFilesAreValid()
     {
-        const QStringList keys = {"id", "name", "version", "description", "category", "requires", "suggests", "languages", "servers",
+        const QStringList keys = {"id", "name", "version", "description", "category", "requires", "suggests", "languages", "servers", "debuggers", "tests",
                                   "tools", "paths", "environment", "settings", "projects", "templates", "panels"};
-        const QStringList commandKeys = {"name", "command", "folder", "when", "each", "options", "devices", "controls", "ask", "preview"};
+        const QStringList commandKeys = {"name", "command", "folder", "when", "each", "options", "devices", "controls", "ask", "preview", "before", "debug"};
         static const QRegularExpression placeholder(QStringLiteral("\\$\\{(\\w+)\\}"));
         QVERIFY(Plugins::all().size() > 30);
         for (const Plugin &plugin : Plugins::all()) {
@@ -938,7 +938,7 @@ private slots:
             QVERIFY2(!plugin.description.isEmpty(), where(QStringLiteral("description")));
             for (const QJsonValue &project : plugin.data[u"projects"].toArray()) {
                 QVERIFY2(project[u"when"].isObject() || project[u"when"].isArray(), where(project[u"name"].toString()));
-                QStringList known = project[u"variables"].toObject().keys() + QStringList{"item", "device"};
+                QStringList known = project[u"variables"].toObject().keys() + QStringList{"item", "device", "cores"};
                 for (const QString &list : {QStringLiteral("run"), QStringLiteral("tasks")}) {
                     for (const QJsonValue &command : project[list].toArray()) {
                         const QString line = command[u"command"].toString();
@@ -1101,7 +1101,7 @@ private slots:
             addServer(managed(command));
             const ServerInfo server = Languages::servers().constFirst();
             PreferencesDialog dialog;
-            dialog.findChild<QTabWidget *>()->setCurrentIndex(2);
+            dialog.findChild<QTabWidget *>()->setCurrentIndex(3); // Languages
             dialog.show();
             const QTreeWidgetItem *item = dialog.findChild<QTreeWidget *>(QStringLiteral("languages"))->topLevelItem(0);
             auto *button = dialog.findChild<QPushButton *>(QStringLiteral("test"));

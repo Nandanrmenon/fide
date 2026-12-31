@@ -1,17 +1,23 @@
 #include "mainwindow.h"
 
+#include "backups.h"
 #include "codeeditor.h"
+#include "debugger.h"
+#include "debugpanel.h"
 #include "diffview.h"
 #include "emulatorpanel.h"
 #include "filetree.h"
 #include "findbar.h"
 #include "gitpanel.h"
+#include "historyview.h"
+#include "icons.h"
 #include "imageview.h"
 #include "intellisense.h"
 #include "languages.h"
 #include "managedservers.h"
 #include "markdown.h"
 #include "newprojectdialog.h"
+#include "outline.h"
 #include "outputview.h"
 #include "plugins.h"
 #include "pluginsdialog.h"
@@ -21,14 +27,18 @@
 #include "runcontroller.h"
 #include "searchpanel.h"
 #include "settings.h"
+#include "shortcuts.h"
 #include "sidepanel.h"
 #include "terminalpanel.h"
+#include "testfinder.h"
 #include "terminalview.h"
 #include "textfile.h"
+#include "updates.h"
 #include "welcomewindow.h"
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileSystemWatcher>
@@ -40,9 +50,11 @@
 #include <QPushButton>
 #include <QSplitter>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QToolBar>
 #include <QToolButton>
+#include <QToolTip>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -67,10 +79,10 @@ QList<MainWindow *> mainWindows()
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
-    : QMainWindow(parent), m_suggestion(new QFrame), m_suggestionText(new QLabel), m_notice(new QFrame), m_noticeText(new QLabel),
+    : QMainWindow(parent), m_suggestion(new QFrame), m_suggestionText(new QLabel), m_update(new QFrame), m_updateText(new QLabel), m_recovery(new QFrame), m_recoveryText(new QLabel), m_notice(new QFrame), m_noticeText(new QLabel),
       m_noticeReload(new QPushButton), m_noticeKeep(new QPushButton), m_watcher(new QFileSystemWatcher(this)), m_tree(new FileTree), m_tabs(new QTabWidget), m_markdownBar(new MarkdownBar),
-      m_markdownPreview(new MarkdownPreview), m_sidebar(new QTabWidget),
-      m_git(new GitPanel), m_diff(new DiffView(this)), m_search(new SearchPanel), m_findBar(new FindBar), m_run(new RunController(this)),
+      m_markdownPreview(new MarkdownPreview), m_sidebar(new QTabWidget), m_outline(new Outline),
+      m_git(new GitPanel), m_history(new HistoryView(this)), m_conflicts(new QFrame), m_conflictsText(new QLabel), m_resolved(new QPushButton(tr("Mark as Resolved"))), m_diff(new DiffView(this)), m_search(new SearchPanel), m_findBar(new FindBar), m_debugger(new Debugger(this)), m_run(new RunController(m_debugger, this)),
       m_side(new SidePanel),
       m_console(new OutputView(true)), m_output(new OutputView(false)), m_terminals(new TerminalPanel), m_position(new QLabel),
       m_serverStatus(new QLabel), m_problemsButton(new QToolButton), m_problems(new QTreeWidget),
@@ -81,23 +93,57 @@ MainWindow::MainWindow(QWidget *parent)
     setWindowTitle(QStringLiteral("Fide"));
     resize(1400, 900);
 
+    m_groups = {m_tabs, new QTabWidget};
     m_tabs->setObjectName(QStringLiteral("editors"));
-    m_tabs->setTabsClosable(true);
-    m_tabs->setMovable(true);
-    m_tabs->setDocumentMode(true);
-    connect(m_tabs, &QTabWidget::tabCloseRequested, this,
-            &MainWindow::closeTab);
+    m_groups[1]->setObjectName(QStringLiteral("otherEditors"));
+    m_groups[1]->hide();
+    for (QTabWidget *group : std::as_const(m_groups)) {
+        group->setTabsClosable(true);
+        group->setMovable(true);
+        group->setDocumentMode(true);
+        connect(group, &QTabWidget::tabCloseRequested, this, [this, group](int index) { closeTab(group->widget(index)); });
+        connect(group, &QTabWidget::currentChanged, this, [this, group] {
+            if (group != m_tabs)
+                return; // the other side goes on as it is
+            pageChanged();
+            if (QWidget *page = m_tabs->currentWidget())
+                page->setFocus();
+        });
+        group->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(group->tabBar(), &QWidget::customContextMenuRequested, this, [this, group](const QPoint &at) {
+            QWidget *page = group->widget(group->tabBar()->tabAt(at));
+            if (!page)
+                return;
+            QMenu menu;
+            menu.addAction(tr("Close"), this, [this, page] { closeTab(page); });
+            menu.addAction(tr("Close Others"), this, [this, group, page] {
+                for (int i = group->count() - 1; i >= 0; --i)
+                    if (group->widget(i) != page && !closeTab(group->widget(i)))
+                        return;
+            })->setEnabled(group->count() > 1);
+            menu.addAction(Shortcuts::command(QStringLiteral("view.split")).name, this, [this, page] { moveToOtherSide(page); })
+                ->setEnabled(m_groups[0]->count() + m_groups[1]->count() > 1);
+            menu.exec(group->tabBar()->mapToGlobal(at));
+        });
+    }
     m_diff->hide();
-    connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
-        updateActions();
-        m_findBar->setEditor(currentEditor());
-        updateMarkdown();
-        if (CodeEditor *editor = currentEditor())
+    m_history->hide();
+    connect(qApp, &QApplication::focusChanged, this, [this](const QWidget *, const QWidget *now) {
+        for (QTabWidget *group : std::as_const(m_groups))
+            if (now && group != m_tabs && group->isAncestorOf(now)) {
+                m_tabs = group;
+                pageChanged();
+            }
+    });
+    m_outlineTimer.setSingleShot(true);
+    m_outlineTimer.setInterval(500);
+    connect(&m_outlineTimer, &QTimer::timeout, this, &MainWindow::updateOutline);
+    connect(m_outline, &Outline::chosen, this, [this](QPoint position) {
+        if (CodeEditor *editor = currentEditor()) {
+            rememberPlace();
+            editor->setCursorPosition(position);
             editor->setFocus();
-        else if (auto *image = qobject_cast<ImageView *>(m_tabs->currentWidget()))
-            image->setFocus();
-        suggestPlugins();
-        updateNotice();
+        }
     });
 
     m_notice->setObjectName(QStringLiteral("notice"));
@@ -130,13 +176,45 @@ MainWindow::MainWindow(QWidget *parent)
     m_checkFiles.setInterval(200); // many programs write a file in several steps
     connect(&m_checkFiles, &QTimer::timeout, this, &MainWindow::checkFiles);
     connect(m_watcher, &QFileSystemWatcher::fileChanged, &m_checkFiles, qOverload<>(&QTimer::start));
+    m_quickOpen->fileSymbols = [this](QuickOpen::Found found) { fileSymbols(std::move(found)); };
+    m_quickOpen->projectSymbols = [this](const QString &query, const QuickOpen::Found &found) {
+        for (LspClient *client : std::as_const(m_clients))
+            if (client && client->isReady() && client->supports(u"workspaceSymbolProvider"))
+                client->request(QStringLiteral("workspace/symbol"), {{QStringLiteral("query"), query}}, m_quickOpen,
+                                [found](const QJsonValue &result) { found(symbolsFromJson(result)); });
+    };
+    connect(m_quickOpen, &QuickOpen::symbolChosen, this, [this](const QString &path, QPoint position) {
+        if (!path.isEmpty())
+            openLocation(path, position);
+        else if (currentEditor())
+            openLocation(currentEditor()->path(), position);
+    });
     connect(m_quickOpen, &QuickOpen::chosen, this, [this](const QString &path, int line) {
+        if (!path.isEmpty() || line >= 0)
+            rememberPlace();
         CodeEditor *editor = path.isEmpty() ? currentEditor() : openFile(path);
         if (editor && line >= 0)
             editor->setCursorPosition({0, line});
         if (editor)
             editor->setFocus();
     });
+
+    m_update->setObjectName(QStringLiteral("update"));
+    m_update->setAutoFillBackground(true);
+    m_update->setBackgroundRole(QPalette::AlternateBase);
+    auto *updateRow = new QHBoxLayout(m_update);
+    updateRow->setContentsMargins(12, 6, 12, 6);
+    m_updateText->setWordWrap(true);
+    auto *download = new QPushButton(tr("Open Download Page"));
+    auto *skip = new QPushButton(tr("Skip This Version"));
+    updateRow->addWidget(m_updateText, 1);
+    updateRow->addWidget(download);
+    updateRow->addWidget(skip);
+    connect(download, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(QUrl(Updates::page(Updates::available()))); });
+    connect(skip, &QPushButton::clicked, this, [] { Updates::skip(Updates::available()); });
+    connect(Updates::instance(), &Updates::changed, this, &MainWindow::updateUpdate);
+    updateUpdate();
+    Updates::instance()->check();
 
     m_suggestion->setObjectName(QStringLiteral("suggestion"));
     m_suggestion->setAutoFillBackground(true);
@@ -160,6 +238,31 @@ MainWindow::MainWindow(QWidget *parent)
         Plugins::turnDown(m_suggested);
         for (MainWindow *window : mainWindows())
             window->suggestPlugins();
+    });
+
+    m_recovery->setObjectName(QStringLiteral("recovery"));
+    m_recovery->setAutoFillBackground(true);
+    m_recovery->setBackgroundRole(QPalette::AlternateBase);
+    auto *recoveryRow = new QHBoxLayout(m_recovery);
+    recoveryRow->setContentsMargins(12, 6, 12, 6);
+    m_recoveryText->setWordWrap(true);
+    m_recoveryText->setTextFormat(Qt::PlainText);
+    auto *restore = new QPushButton(tr("Restore"));
+    restore->setToolTip(tr("Opens the files with these changes. They are not saved until you do it."));
+    auto *discard = new QPushButton(tr("Discard"));
+    recoveryRow->addWidget(m_recoveryText, 1);
+    recoveryRow->addWidget(restore);
+    recoveryRow->addWidget(discard);
+    m_recovery->hide();
+    connect(restore, &QPushButton::clicked, this, &MainWindow::restoreBackups);
+    connect(discard, &QPushButton::clicked, this, [this] {
+        if (QMessageBox::question(this, tr("Discard"), tr("Delete these unsaved changes for good?"),
+                                  QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel)
+            != QMessageBox::Discard)
+            return;
+        for (const Backups::Backup &backup : leftBackups())
+            Backups::discard(backup);
+        offerBackups();
     });
 
     connect(ManagedServers::instance(), &ManagedServers::finished, this, [this](const ServerInfo &server, const QString &error) {
@@ -221,15 +324,19 @@ MainWindow::MainWindow(QWidget *parent)
     auto *column = new QVBoxLayout(editorColumn);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(0);
+    column->addWidget(m_update);
     column->addWidget(m_suggestion);
+    column->addWidget(m_recovery);
     column->addWidget(m_notice);
+    column->addWidget(m_conflicts);
     column->addWidget(m_findBar);
     column->addWidget(m_markdownBar);
     auto *pages = new QSplitter;
-    pages->addWidget(m_tabs);
+    for (QTabWidget *group : std::as_const(m_groups))
+        pages->addWidget(group);
     pages->addWidget(m_markdownPreview);
     pages->setChildrenCollapsible(false);
-    pages->setSizes({500, 500});
+    pages->setSizes({500, 500, 500});
     m_markdownPreview->hide();
     column->addWidget(pages, 1);
     connect(m_markdownBar, &MarkdownBar::previewToggled, this, &MainWindow::toggleMarkdownPreview);
@@ -246,6 +353,8 @@ MainWindow::MainWindow(QWidget *parent)
     m_sidebar->addTab(m_tree, tr("Files"));
     m_sidebar->addTab(m_git, tr("Git"));
     m_sidebar->addTab(m_search, tr("Search"));
+    m_sidebar->addTab(m_outline, tr("Outline"));
+    connect(m_sidebar, &QTabWidget::currentChanged, this, &MainWindow::updateOutline);
     splitter->addWidget(m_sidebar);
     splitter->addWidget(editorArea);
     splitter->addWidget(m_side);
@@ -282,8 +391,49 @@ MainWindow::MainWindow(QWidget *parent)
         if (path == m_diff->path())
             m_diff->setDiff(diff);
     });
+    m_conflicts->setObjectName(QStringLiteral("conflicts"));
+    m_conflicts->setAutoFillBackground(true);
+    m_conflicts->setBackgroundRole(QPalette::AlternateBase);
+    auto *conflictRow = new QHBoxLayout(m_conflicts);
+    conflictRow->setContentsMargins(12, 6, 12, 6);
+    conflictRow->addWidget(m_conflictsText, 1);
+    const auto conflictButton = [&](const QString &text, const QString &toolTip, auto action) {
+        auto *button = new QPushButton(text);
+        button->setToolTip(toolTip);
+        conflictRow->addWidget(button);
+        m_conflictButtons << button;
+        connect(button, &QPushButton::clicked, this, [this, action] {
+            if (CodeEditor *editor = currentEditor()) {
+                action(editor);
+                editor->setFocus();
+            }
+        });
+    };
+    conflictButton(tr("Next"), tr("Go to the next conflict"), [](CodeEditor *editor) { editor->stepConflict(1); });
+    conflictButton(tr("Keep Mine"), tr("The green lines, which this branch has"), [](CodeEditor *editor) { editor->resolveConflict(Conflict::Ours); });
+    conflictButton(tr("Keep Theirs"), tr("The blue lines, which come in"), [](CodeEditor *editor) { editor->resolveConflict(Conflict::Theirs); });
+    conflictButton(tr("Keep Both"), tr("One after the other"), [](CodeEditor *editor) { editor->resolveConflict(Conflict::Both); });
+    conflictRow->addWidget(m_resolved);
+    m_conflicts->hide();
+    connect(m_resolved, &QPushButton::clicked, this, [this] {
+        if (CodeEditor *editor = currentEditor(); editor && (!editor->document()->isModified() || save(editor)))
+            m_git->markResolved(editor->path());
+    });
+    m_history->git = [this](const QStringList &arguments, HistoryView::Answer answer) { m_git->git(arguments, std::move(answer)); };
+    connect(m_history, &HistoryView::lineActivated, this, &MainWindow::openLocation);
+    connect(m_history, &HistoryView::revertRequested, m_git, &GitPanel::revertCommit);
+    connect(m_git, &GitPanel::historyRequested, this, [this](const QString &path) { showHistory(path); });
+    connect(m_git, &GitPanel::stashRequested, this, [this](const QString &name) {
+        showHistory({});
+        m_history->showPatch({QStringLiteral("stash"), QStringLiteral("show"), QStringLiteral("--include-untracked"), QStringLiteral("-p"), name});
+    });
+    connect(m_git, &GitPanel::saveRequested, this, &MainWindow::saveAll);
     connect(m_git, &GitPanel::statusChanged, this, [this] {
-        if (m_tabs->indexOf(m_diff) >= 0)
+        readCommitted();
+        updateConflicts();
+        if (groupOf(m_history))
+            m_history->refresh();
+        if (groupOf(m_diff))
             m_git->readChanges(m_diff->path());
     });
     connect(m_diff, &DiffView::lineActivated, this, &MainWindow::openLocation);
@@ -295,6 +445,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_search->editorFor = [this](const QString &path) { return editorFor(path); };
     connect(m_search, &SearchPanel::filesChanged, m_git, &GitPanel::refresh);
     connect(m_search, &SearchPanel::matchActivated, this, [this](const QString &path, QPoint position, int length) {
+        rememberPlace();
         CodeEditor *editor = openFile(path);
         if (!editor)
             return;
@@ -346,19 +497,25 @@ MainWindow::MainWindow(QWidget *parent)
                 save(editor, true);
     });
 
+    m_backupTimer.setSingleShot(true);
+    m_backupTimer.setInterval(1500);
+    connect(&m_backupTimer, &QTimer::timeout, this, &MainWindow::backUp);
+
     createMenus();
+    setUpDebugger();
     applySettings();
     updateActions();
 }
 
 void MainWindow::createMenus()
 {
-    const auto add = [this](QMenu *menu, const QString &text, const QKeySequence &shortcut, auto slot) {
-        QAction *action = menu->addAction(text, this, slot);
-        action->setShortcut(shortcut);
+    // Names and keys come from the list of commands.
+    const auto add = [this](QMenu *menu, const char *id, auto slot) {
+        QAction *action = Shortcuts::action(QString::fromLatin1(id), menu);
+        connect(action, &QAction::triggered, this, slot);
+        menu->addAction(action);
         return action;
     };
-    const auto key = [](int k) { return QKeySequence(Qt::CTRL | Qt::Key(k)); };
 
     QMenu *file = menuBar()->addMenu(tr("&File"));
     const auto newItem = [this](bool isFolder) {
@@ -366,115 +523,192 @@ void MainWindow::createMenus()
         const QFileInfo info(selected);
         createItem(selected.isEmpty() ? m_project : info.isDir() ? selected : info.path(), isFolder);
     };
-    add(file, tr("New File…"), key(Qt::Key_N), [newItem] { newItem(false); });
-    add(file, tr("New Folder…"), {}, [newItem] { newItem(true); });
+    add(file, "file.new", [newItem] { newItem(false); });
+    add(file, "file.newFolder", [newItem] { newItem(true); });
     file->addSeparator();
-    add(file, tr("New Project…"), {}, [this] { newProject(); });
-    add(file, tr("Open Folder…"), key(Qt::Key_O), [this] {
+    add(file, "file.newProject", [this] { newProject(); });
+    add(file, "file.open", [this] {
         const QString path = QFileDialog::getExistingDirectory(this, tr("Open Project"));
         if (!path.isEmpty())
             openProject(path);
     });
-    add(file, tr("Go to File…"), key(Qt::Key_P), [this] { quickOpen(); });
+    add(file, "file.goTo", [this] { quickOpen(); });
     m_recentMenu = file->addMenu(tr("Recent Projects"));
     connect(m_recentMenu, &QMenu::aboutToShow, this, &MainWindow::fillRecentMenu);
     file->addSeparator();
-    m_editorActions << add(file, tr("Save"), key(Qt::Key_S), [this] { saveCurrent(); });
-    m_editorActions << add(file, tr("Save All"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S),
+    m_editorActions << add(file, "file.save", [this] { saveCurrent(); });
+    m_editorActions << add(file, "file.saveAll",
                            [this] { saveAll(); });
-    add(file, tr("Close Tab"), key(Qt::Key_W), [this] { closeTab(m_tabs->currentIndex()); });
-    add(file, tr("Close Project"), {}, [this] { close(); });
+    add(file, "file.closeTab", [this] { closeTab(m_tabs->currentWidget()); });
+    add(file, "file.reopenTab", [this] { reopenTab(); });
+    add(file, "file.closeProject", [this] { close(); });
     file->addSeparator();
-    add(file, tr("Quit"), key(Qt::Key_Q), [this] { quit(); })->setMenuRole(QAction::QuitRole);
+    add(file, "file.quit", [this] { quit(); })->setMenuRole(QAction::QuitRole);
 
     QMenu *edit = menuBar()->addMenu(tr("&Edit"));
-    const auto edits = [&](const QString &text, QKeySequence::StandardKey shortcut, void (QPlainTextEdit::*slot)()) {
-        m_editorActions << add(edit, text, shortcut, [this, slot] {
+    const auto edits = [&](const char *id, auto change) {
+        m_editorActions << add(edit, id, [this, change] {
             // The file filter has its own text to edit.
             if (CodeEditor *editor = currentEditor(); editor && editor->hasFocus())
-                (editor->*slot)();
+                change(editor);
         });
     };
-    edits(tr("Undo"), QKeySequence::Undo, &QPlainTextEdit::undo);
-    edits(tr("Redo"), QKeySequence::Redo, &QPlainTextEdit::redo);
+    const auto standard = [&](const char *id) {
+        edits(id, [id](CodeEditor *editor) { editor->runEditCommand(QString::fromLatin1(id)); });
+    };
+    standard("edit.undo");
+    standard("edit.redo");
     edit->addSeparator();
-    edits(tr("Cut"), QKeySequence::Cut, &QPlainTextEdit::cut);
-    edits(tr("Copy"), QKeySequence::Copy, &QPlainTextEdit::copy);
-    edits(tr("Paste"), QKeySequence::Paste, &QPlainTextEdit::paste);
-    edits(tr("Select All"), QKeySequence::SelectAll, &QPlainTextEdit::selectAll);
+    standard("edit.cut");
+    standard("edit.copy");
+    standard("edit.paste");
+    standard("edit.selectAll");
     edit->addSeparator();
-#ifdef Q_OS_MACOS
-    const QKeySequence replaceKey(Qt::CTRL | Qt::ALT | Qt::Key_F); // Cmd+H hides the app
-#else
-    const QKeySequence replaceKey(Qt::CTRL | Qt::Key_H);
-#endif
-    m_editorActions << add(edit, tr("Find…"), key(Qt::Key_F), [this] { m_findBar->open(false); });
-    m_editorActions << add(edit, tr("Replace…"), replaceKey, [this] { m_findBar->open(true); });
-    m_editorActions << add(edit, tr("Find Next"), QKeySequence(Qt::Key_F3), [this] { m_findBar->step(1); });
-    m_editorActions << add(edit, tr("Find Previous"), QKeySequence(Qt::SHIFT | Qt::Key_F3),
+    edits("edit.duplicateLine", [](CodeEditor *editor) { editor->duplicateLines(); });
+    edits("edit.moveLineUp", [](CodeEditor *editor) { editor->moveLines(false); });
+    edits("edit.moveLineDown", [](CodeEditor *editor) { editor->moveLines(true); });
+    edits("edit.deleteLine", [](CodeEditor *editor) { editor->deleteLines(); });
+    edit->addSeparator();
+    edits("edit.nextMatch", [](CodeEditor *editor) { editor->selectNextMatch(); });
+    edits("edit.allMatches", [](CodeEditor *editor) { editor->selectAllMatches(); });
+    edits("edit.cursorAbove", [](CodeEditor *editor) { editor->addCursor(false); });
+    edits("edit.cursorBelow", [](CodeEditor *editor) { editor->addCursor(true); });
+    edit->addSeparator();
+    m_editorActions << add(edit, "edit.find", [this] { m_findBar->open(false); });
+    m_editorActions << add(edit, "edit.replace", [this] { m_findBar->open(true); });
+    m_editorActions << add(edit, "edit.findNext", [this] { m_findBar->step(1); });
+    m_editorActions << add(edit, "edit.findPrevious",
                            [this] { m_findBar->step(-1); });
-    add(edit, tr("Find in Files…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F), [this] {
+    add(edit, "edit.findInFiles", [this] {
         const QString selected = currentEditor() ? currentEditor()->textCursor().selectedText() : QString();
         m_sidebar->show();
         m_sidebar->setCurrentWidget(m_search);
         m_search->activate(selected.contains(QChar::ParagraphSeparator) ? QString() : selected);
     });
     edit->addSeparator();
-    add(edit, tr("Plugins…"), {}, [this] { PluginsDialog::manage(this); });
-    add(edit, tr("Preferences…"), key(Qt::Key_Comma), [this] { showPreferences(this);})->setMenuRole(QAction::PreferencesRole);
+    add(edit, "edit.plugins", [this] { PluginsDialog::manage(this); });
+    add(edit, "edit.preferences", [this] { showPreferences(this);})->setMenuRole(QAction::PreferencesRole);
 
     QMenu *code = menuBar()->addMenu(tr("&Code"));
-    const auto service = [&](const QString &text, const QKeySequence &shortcut, void (Intellisense::*slot)()) {
-        m_serverActions << add(code, text, shortcut, [this, slot] {
+    const auto service = [&](const char *id, void (Intellisense::*slot)()) {
+        m_serverActions << add(code, id, [this, slot] {
             if (Intellisense *current = intellisense(currentEditor()))
                 (current->*slot)();
         });
     };
-#ifdef Q_OS_MACOS
-    const QKeySequence completionKey(Qt::META | Qt::Key_Space); // Cmd+Space opens Spotlight
-#else
-    const QKeySequence completionKey(Qt::CTRL | Qt::Key_Space);
-#endif
-    service(tr("Trigger Completion"), completionKey, &Intellisense::triggerCompletion);
-    service(tr("Go to Definition"), QKeySequence(Qt::Key_F12), &Intellisense::goToDefinition);
-    service(tr("Find References"), QKeySequence(Qt::SHIFT | Qt::Key_F12), &Intellisense::findReferences);
-    m_serverActions << add(code, tr("Rename Symbol…"), QKeySequence(Qt::Key_F2), [this] {
+    service("code.complete", &Intellisense::triggerCompletion);
+    service("code.definition", &Intellisense::goToDefinition);
+    service("code.references", &Intellisense::findReferences);
+    add(code, "code.back", [this] { goThroughHistory(m_back, m_forward); });
+    add(code, "code.forward", [this] { goThroughHistory(m_forward, m_back); });
+    code->addSeparator();
+    m_editorActions << add(code, "code.symbol", [this] { quickOpen(QStringLiteral("@")); });
+    add(code, "code.projectSymbol", [this] { quickOpen(QStringLiteral("#")); });
+    code->addSeparator();
+    m_serverActions << add(code, "code.rename", [this] {
         // The same key renames a file in the tree.
         if (const QString path = m_tree->selectedPath(); m_tree->isAncestorOf(QApplication::focusWidget()) && !path.isEmpty())
             renameItem(path);
         else if (Intellisense *current = intellisense(currentEditor()))
             current->renameSymbol();
     });
-    service(tr("Format"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I), &Intellisense::format);
-    service(tr("Code Actions…"), key(Qt::Key_Period), &Intellisense::triggerCodeActions);
-    m_editorActions << add(code, tr("Toggle Comment"), key(Qt::Key_Slash), [this] {
+    service("code.format", &Intellisense::format);
+    service("code.actions", &Intellisense::triggerCodeActions);
+    m_editorActions << add(code, "code.comment", [this] {
         if (CodeEditor *editor = currentEditor())
             editor->toggleComment();
     });
     code->addSeparator();
-    add(code, tr("Restart Language Servers"), {}, [this] { restartServers(); });
+    const auto folding = [&](const char *id, void (CodeEditor::*slot)()) {
+        m_editorActions << add(code, id, [this, slot] {
+            if (CodeEditor *editor = currentEditor())
+                (editor->*slot)();
+        });
+    };
+    folding("code.fold", &CodeEditor::foldHere);
+    folding("code.unfold", &CodeEditor::unfoldHere);
+    folding("code.foldAll", &CodeEditor::foldAll);
+    folding("code.unfoldAll", &CodeEditor::unfoldAll);
+    code->addSeparator();
+    add(code, "code.restartServers", [this] { restartServers(); });
+
+    QMenu *gitMenu = menuBar()->addMenu(tr("&Git"));
+    add(gitMenu, "git.commit", [this] {
+        m_sidebar->show();
+        m_sidebar->setCurrentWidget(m_git);
+        m_git->focusMessage();
+    });
+    add(gitMenu, "git.stash", [this] { m_git->askForStash(); });
+    add(gitMenu, "git.history", [this] { showHistory({}); });
+    gitMenu->addSeparator();
+    const auto ofFile = [&](const char *id, auto slot) {
+        QAction *action = add(gitMenu, id, [this, slot] {
+            if (CodeEditor *editor = currentEditor())
+                slot(editor);
+        });
+        m_editorActions << action;
+        return action;
+    };
+    ofFile("git.fileHistory", [this](const CodeEditor *editor) { showHistory(editor->path()); });
+    ofFile("git.changes", [this](const CodeEditor *editor) { showChanges(editor->path()); });
+    m_blameAction = add(gitMenu, "git.blame", [this] { updateBlame(); });
+    m_blameAction->setCheckable(true);
+    ofFile("git.nextChange", [](CodeEditor *editor) { editor->stepChange(1); });
+    ofFile("git.previousChange", [](CodeEditor *editor) { editor->stepChange(-1); });
+    ofFile("git.undoChange", [](CodeEditor *editor) { editor->undoChange(); });
 
     m_run->fillMenu(menuBar()->addMenu(tr("&Project")));
 
+    QMenu *debug = menuBar()->addMenu(tr("&Debug"));
+    debug->addAction(m_run->debugAction());
+    m_editorActions << add(debug, "debug.test", [this] { runTestAtCursor(true); });
+    m_programAction = add(debug, "debug.program", [this] { debugProgram(); });
+    debug->addSeparator();
+    const auto step = [&](const char *id, Icons::Shape shape, auto slot) {
+        QAction *action = add(debug, id, slot);
+        action->setIcon(Icons::get(shape));
+        action->setIconVisibleInMenu(false);
+        return action;
+    };
+    m_pauseAction = step("debug.pause", Icons::Pause, [this] { m_debugger->pause(); });
+    m_stepActions << step("debug.over", Icons::StepOver, [this] { m_debugger->stepOver(); })
+                  << step("debug.into", Icons::StepInto, [this] { m_debugger->stepInto(); })
+                  << step("debug.out", Icons::StepOut, [this] { m_debugger->stepOut(); })
+                  << add(debug, "debug.runToCursor", [this] {
+                         if (const CodeEditor *editor = currentEditor(); editor && editor->isDebuggable())
+                             m_debugger->runTo(editor->path(), editor->cursorPosition().y());
+                     });
+    debug->addSeparator();
+    m_editorActions << add(debug, "debug.breakpoint", [this] {
+        if (CodeEditor *editor = currentEditor())
+            editor->toggleBreakpoint(editor->cursorPosition().y());
+    });
+
     QMenu *view = menuBar()->addMenu(tr("&View"));
-    add(view, tr("Toggle Sidebar"), key(Qt::Key_B), [this] { m_sidebar->setVisible(m_sidebar->isHidden()); });
-    add(view, tr("Toggle Bottom Panel"), key(Qt::Key_J), [this] { togglePanel(); });
-#ifdef Q_OS_MACOS
-    const auto terminalKey = Qt::META; // Cmd+` goes to the next window
-#else
-    const auto terminalKey = Qt::CTRL;
-#endif
-    add(view, tr("Terminal"), QKeySequence(terminalKey | Qt::Key_QuoteLeft), [this] { toggleTerminal(); });
-    add(view, tr("New Terminal"), QKeySequence(terminalKey | Qt::SHIFT | Qt::Key_QuoteLeft), [this] {
+    add(view, "view.sidebar", [this] { m_sidebar->setVisible(m_sidebar->isHidden()); });
+    add(view, "view.panel", [this] { togglePanel(); });
+    add(view, "view.terminal", [this] { toggleTerminal(); });
+    add(view, "view.newTerminal", [this] {
         const bool first = !m_terminals->current();
         showPanel(m_terminals); // this opens the first one
         if (!first)
             m_terminals->open();
         m_terminals->activate();
     });
-    m_markdownAction = add(view, tr("Markdown Preview"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M),
+    m_markdownAction = add(view, "view.markdown",
                            [this] { toggleMarkdownPreview(); });
     m_markdownAction->setEnabled(false);
+    add(view, "view.split", [this] { moveToOtherSide(m_tabs->currentWidget()); });
+    add(view, "view.otherSide", [this] {
+        QTabWidget *other = m_groups[m_tabs == m_groups[0] ? 1 : 0];
+        if (other->count())
+            showPage(other->currentWidget());
+    });
+    view->addSeparator();
+    add(view, "view.zoomIn", [this] { zoom(1); });
+    add(view, "view.zoomOut", [this] { zoom(-1); });
+    add(view, "view.zoomReset", [this] { zoom(0); });
+    view->addSeparator();
     QMenu *panels = view->addMenu(tr("Side Panel"));
     connect(panels, &QMenu::aboutToShow, this, [this, panels] {
         panels->clear();
@@ -542,11 +776,18 @@ void MainWindow::applySettingsToAll()
         window->applySettings();
 }
 
+void MainWindow::zoom(int steps)
+{
+    Settings::zoom(steps);
+    applySettingsToAll();
+}
+
 void MainWindow::applySettings()
 {
     const Settings::Editor settings = Settings::editor();
     for (CodeEditor *editor : editors())
         editor->applySettings(settings);
+    updateMarkdown(); // its buttons show their keys
     m_terminals->setTerminalFont(settings.font);
     if (!Settings::autoSave())
         m_autoSave.stop();
@@ -568,6 +809,8 @@ void MainWindow::reloadPlugins()
     for (CodeEditor *editor : editors()) {
         editor->reloadLanguage();
         setUpIntellisense(editor);
+        showBreakpoints(editor);
+        findTests(editor);
     }
     if (!m_project.isEmpty()) {
         const Project details = Project::detect(m_project);
@@ -579,6 +822,13 @@ void MainWindow::reloadPlugins()
     updateActions();
     updateMarkdown();
     suggestPlugins();
+}
+
+void MainWindow::updateUpdate()
+{
+    const QString version = Updates::available();
+    m_updateText->setText(tr("Fide %1 is available. You have %2.").arg(version, QCoreApplication::applicationVersion()));
+    m_update->setHidden(version.isEmpty());
 }
 
 void MainWindow::suggestPlugins()
@@ -614,7 +864,12 @@ bool MainWindow::openProject(const QString &path)
         }
         for (ImageView *image : images())
             removeImage(image);
-        closeTab(m_tabs->indexOf(m_diff));
+        if (groupOf(m_diff))
+            removePage(m_diff);
+        if (groupOf(m_history))
+            removePage(m_history);
+        m_back.clear();
+        m_forward.clear();
     }
 
     stopServers();
@@ -625,10 +880,15 @@ bool MainWindow::openProject(const QString &path)
         m_panel->hide();
     m_console->clear();
     m_output->clear();
+    m_closedTabs.clear();
     m_project = project;
     Settings::addRecentProject(project);
     const Settings::Workspace state = Settings::workspace(project);
     m_tree->setRoot(project, state.expandedFolders);
+    m_debugger->restore(state.debug);
+    m_debugPanel->setRoot(project);
+    m_debugPanel->setWatches(QVariant(state.debug[u"watches"].toArray().toVariantList()).toStringList());
+    m_debuggedProgram = state.debug[u"program"].toString();
     for (const QString &file : state.openFiles) {
         if (!QFileInfo(file).isFile())
             continue;
@@ -636,9 +896,12 @@ bool MainWindow::openProject(const QString &path)
         if (editor && state.cursors.contains(file))
             editor->setCursorPosition(state.cursors[file]);
     }
-    for (int i = 0; i < m_tabs->count(); ++i)
-        if (!state.activeFile.isEmpty() && tabPath(i) == state.activeFile)
-            m_tabs->setCurrentIndex(i);
+    for (QWidget *page : pages())
+        if (state.otherSide.contains(pagePath(page)))
+            moveToOtherSide(page);
+    for (QWidget *page : pages())
+        if (!state.activeFile.isEmpty() && pagePath(page) == state.activeFile)
+            showPage(page);
     updateActions();
     m_git->setRoot(project);
     m_search->setRoot(project);
@@ -648,6 +911,7 @@ bool MainWindow::openProject(const QString &path)
     m_projectServers = details.servers;
     startServers();
     suggestPlugins();
+    offerBackups();
     return true;
 }
 
@@ -714,13 +978,21 @@ void MainWindow::saveWorkspace() const
     if (m_project.isEmpty())
         return;
     Settings::Workspace state;
-    for (int i = 0; i < m_tabs->count(); ++i)
-        if (const QString path = tabPath(i); !path.isEmpty() && !state.openFiles.contains(path))
-            state.openFiles << path;
+    for (const QWidget *page : pages()) {
+        const QString path = pagePath(page);
+        if (path.isEmpty() || state.openFiles.contains(path))
+            continue;
+        state.openFiles << path;
+        if (groupOf(page) == m_groups[1])
+            state.otherSide << path;
+    }
     for (const CodeEditor *editor : editors())
         state.cursors[editor->path()] = editor->cursorPosition();
-    state.activeFile = tabPath(m_tabs->currentIndex());
+    state.activeFile = pagePath(m_tabs->currentWidget());
     state.expandedFolders = m_tree->expandedFolders();
+    state.debug = m_debugger->save();
+    state.debug[u"watches"] = QJsonArray::fromStringList(m_debugPanel->watches());
+    state.debug[u"program"] = m_debuggedProgram;
     Settings::saveWorkspace(m_project, state);
 }
 
@@ -731,6 +1003,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
         return;
     }
     saveWorkspace();
+    for (const CodeEditor *editor : editors()) // the user chose to lose the changes, if there are any
+        Backups::remove(editor->path());
+    m_backupTimer.stop();
     stopServers();
     m_run->stopAll();
     m_terminals->closeAll();
@@ -765,6 +1040,69 @@ void MainWindow::changeEvent(QEvent *event)
     }
 }
 
+// ---- Backups ----
+
+void MainWindow::backUp()
+{
+    static constexpr char kRevision[] = "backupRevision"; // of the text in the backup
+    for (CodeEditor *editor : editors()) {
+        const int revision = editor->document()->revision();
+        if (!editor->document()->isModified() || editor->property(kRevision) == revision)
+            continue;
+        Backups::save(editor->path(), editor->text(), editor->checksum());
+        editor->setProperty(kRevision, revision);
+    }
+}
+
+QList<Backups::Backup> MainWindow::leftBackups() const
+{
+    const QStringList open = Settings::workspace(m_project).openFiles; // may be outside of the project
+    return Backups::leftBehind([&](const QString &path) { return isWithin(path, m_project) || open.contains(path); });
+}
+
+void MainWindow::offerBackups()
+{
+    QStringList names;
+    for (const Backups::Backup &backup : leftBackups()) {
+        // Nothing is lost if the file has the same text by now.
+        TextFile file;
+        QString error;
+        if (TextFile::load(backup.path, &file, &error) && file.text == backup.text)
+            Backups::discard(backup);
+        else
+            names << QDir(m_project).relativeFilePath(backup.path);
+    }
+    names.removeDuplicates();
+    m_recoveryText->setText(tr("Fide ended without saving your changes to %1. It kept a copy of them.").arg(names.join(QStringLiteral(", "))));
+    m_recovery->setHidden(names.isEmpty());
+}
+
+void MainWindow::restoreBackups()
+{
+    QStringList changed;
+    for (const Backups::Backup &backup : leftBackups()) {
+        if (!QFileInfo::exists(backup.path)) { // the editor needs a file
+            QFile file(backup.path);
+            if (!QDir().mkpath(QFileInfo(backup.path).path()) || !file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+                showError(tr("Could not restore %1").arg(QFileInfo(backup.path).fileName()), file.errorString());
+                continue;
+            }
+        }
+        CodeEditor *editor = openFile(backup.path);
+        if (!editor)
+            continue; // the copy stays
+        if (editor->checksum() != backup.checksum)
+            changed << QFileInfo(backup.path).fileName();
+        editor->replaceText(backup.text);
+        if (editor->document()->isModified())
+            Backups::save(editor->path(), backup.text, editor->checksum()); // before the old one goes
+        Backups::discard(backup);
+    }
+    offerBackups();
+    if (!changed.isEmpty())
+        statusBar()->showMessage(tr("Changed on disk since then: %1. Undo shows that version.").arg(changed.join(QStringLiteral(", "))), 15000);
+}
+
 // ---- Files changed by other programs ----
 
 void MainWindow::watchFiles()
@@ -772,8 +1110,8 @@ void MainWindow::watchFiles()
     // A file that is replaced, as most programs do to save, is not watched any longer.
     QStringList wanted, extra = m_watcher->files();
     QSet<QString> open;
-    for (int i = 0; i < m_tabs->count(); ++i)
-        if (const QString path = tabPath(i); !path.isEmpty())
+    for (const QWidget *page : pages())
+        if (const QString path = pagePath(page); !path.isEmpty())
             open << path;
     for (const QString &path : std::as_const(open))
         if (!extra.removeOne(path) && QFileInfo::exists(path))
@@ -860,8 +1198,8 @@ void MainWindow::updateNotice()
 QList<CodeEditor *> MainWindow::editors() const
 {
     QList<CodeEditor *> out;
-    for (int i = 0; i < m_tabs->count(); ++i)
-        if (auto *editor = qobject_cast<CodeEditor *>(m_tabs->widget(i)))
+    for (QWidget *page : pages())
+        if (auto *editor = qobject_cast<CodeEditor *>(page))
             out << editor;
     return out;
 }
@@ -882,7 +1220,7 @@ CodeEditor *MainWindow::editorFor(const QString &path) const
 CodeEditor *MainWindow::openFile(const QString &path)
 {
     if (CodeEditor *existing = editorFor(path)) {
-        m_tabs->setCurrentWidget(existing);
+        showPage(existing);
         return existing;
     }
     auto *editor = new CodeEditor(path);
@@ -896,11 +1234,33 @@ CodeEditor *MainWindow::openFile(const QString &path)
         showError(tr("Could not open %1").arg(QFileInfo(path).fileName()), error);
         return nullptr;
     }
-    connect(editor, &QPlainTextEdit::modificationChanged, this, [this, editor] { updateTab(editor); });
-    connect(editor, &QPlainTextEdit::cursorPositionChanged, this, [this, editor] {
-        if (editor == currentEditor())
-            updateActions();
+    connect(editor, &QPlainTextEdit::modificationChanged, this, [this, editor](bool modified) {
+        updateTab(editor);
+        if (!modified)
+            Backups::remove(editor->path());
     });
+    connect(editor, &QPlainTextEdit::textChanged, this, [this] {
+        if (!m_backupTimer.isActive()) // also while the user keeps on typing
+            m_backupTimer.start();
+        m_outlineTimer.start();
+    });
+    connect(editor, &QPlainTextEdit::cursorPositionChanged, this, [this, editor] {
+        if (editor != currentEditor())
+            return;
+        updateActions();
+        if (m_outlineEditor == editor)
+            m_outline->follow(editor->cursorPosition().y());
+    });
+    connect(editor, &CodeEditor::testRequested, this, [this, editor](const TestMark &test, bool debug) { m_run->runTest(test, editor->path(), debug); });
+    connect(editor, &CodeEditor::compared, this, [this, editor] {
+        findTests(editor);
+        if (editor == currentEditor())
+            updateConflicts();
+    });
+    connect(editor, &CodeEditor::commitRequested, this, [this, editor](const QString &commit) { showHistory(editor->path(), commit); });
+    connect(editor, &CodeEditor::zoomRequested, this, &MainWindow::zoom);
+    showBreakpoints(editor);
+    connect(editor, &CodeEditor::breakpointsEdited, this, [this, editor] { m_debugger->setBreakpoints(editor->path(), editor->breakpoints()); });
     setUpIntellisense(editor);
     if (Intellisense *service = intellisense(editor)) {
         service->setClient(clientFor(editor));
@@ -910,6 +1270,7 @@ CodeEditor *MainWindow::openFile(const QString &path)
     m_tabs->setTabToolTip(index, QDir::toNativeSeparators(path));
     updateTab(editor);
     m_tabs->setCurrentIndex(index);
+    showPausedLine(false);
     watchFiles();
     return editor;
 }
@@ -917,17 +1278,17 @@ CodeEditor *MainWindow::openFile(const QString &path)
 QList<ImageView *> MainWindow::images() const
 {
     QList<ImageView *> out;
-    for (int i = 0; i < m_tabs->count(); ++i)
-        if (auto *image = qobject_cast<ImageView *>(m_tabs->widget(i)))
+    for (QWidget *page : pages())
+        if (auto *image = qobject_cast<ImageView *>(page))
             out << image;
     return out;
 }
 
-QString MainWindow::tabPath(int index) const
+QString MainWindow::pagePath(const QWidget *page)
 {
-    if (const auto *editor = qobject_cast<CodeEditor *>(m_tabs->widget(index)))
+    if (const auto *editor = qobject_cast<const CodeEditor *>(page))
         return editor->path();
-    if (const auto *image = qobject_cast<ImageView *>(m_tabs->widget(index)))
+    if (const auto *image = qobject_cast<const ImageView *>(page))
         return image->path();
     return {};
 }
@@ -936,7 +1297,7 @@ void MainWindow::showImage(const QString &path)
 {
     for (ImageView *image : images())
         if (image->path() == path)
-            return m_tabs->setCurrentWidget(image);
+            return showPage(image);
     auto *image = new ImageView(path);
     QString error;
     if (!image->load(&error)) {
@@ -957,7 +1318,7 @@ void MainWindow::showImage(const QString &path)
 
 void MainWindow::removeImage(ImageView *image)
 {
-    m_tabs->removeTab(m_tabs->indexOf(image));
+    removePage(image);
     image->deleteLater();
     watchFiles();
 }
@@ -968,6 +1329,7 @@ void MainWindow::setUpIntellisense(CodeEditor *editor)
     if (editor->language()->server.isEmpty())
         return;
     auto *service = new Intellisense(editor);
+    connect(service, &Intellisense::opened, &m_outlineTimer, qOverload<>(&QTimer::start));
     connect(service, &Intellisense::locationRequested, this, &MainWindow::openLocation);
     connect(service, &Intellisense::editRequested, this, &MainWindow::applyWorkspaceEdit);
     connect(service, &Intellisense::renameRequested, this, &MainWindow::renameEverywhere);
@@ -980,7 +1342,8 @@ void MainWindow::updateTab(CodeEditor *editor)
     QString name = QFileInfo(editor->path()).fileName().replace(u'&', QStringLiteral("&&"));
     if (editor->document()->isModified())
         name.prepend(QStringLiteral("● "));
-    m_tabs->setTabText(m_tabs->indexOf(editor), name);
+    if (QTabWidget *group = groupOf(editor))
+        group->setTabText(group->indexOf(editor), name);
     updateActions();
 }
 
@@ -1034,7 +1397,9 @@ bool MainWindow::save(CodeEditor *editor, bool automatic)
             return choice == QMessageBox::Discard && editor->disk() == CodeEditor::Disk::Same;
     }
     QString error;
-    if (editor->save(&error)) {
+    if (editor->save(&error, !automatic)) {
+        if (QFileInfo(editor->path()).fileName() == u".editorconfig")
+            applySettingsToAll();
         updateNotice();
         watchFiles();
         if (Intellisense *service = intellisense(editor))
@@ -1105,32 +1470,355 @@ bool MainWindow::closeEditor(CodeEditor *editor)
         return true;
     if (!confirmUnsaved({editor}))
         return false;
+    m_closedTabs << QPair(editor->path(), editor->cursorPosition());
     removeEditor(editor);
     return true;
 }
 
-void MainWindow::closeTab(int index)
+void MainWindow::reopenTab()
 {
-    if (auto *editor = qobject_cast<CodeEditor *>(m_tabs->widget(index)))
-        closeEditor(editor);
-    else if (auto *image = qobject_cast<ImageView *>(m_tabs->widget(index)))
+    while (!m_closedTabs.isEmpty()) {
+        const auto [path, position] = m_closedTabs.takeLast();
+        if (!QFileInfo(path).isFile() || editorFor(path))
+            continue;
+        if (CodeEditor *editor = openFile(path)) {
+            editor->setCursorPosition(position);
+            editor->setFocus();
+        }
+        return;
+    }
+    statusBar()->showMessage(tr("There is no closed tab to reopen"), 4000);
+}
+
+bool MainWindow::closeTab(QWidget *page)
+{
+    if (auto *editor = qobject_cast<CodeEditor *>(page))
+        return closeEditor(editor);
+    if (auto *image = qobject_cast<ImageView *>(page)) {
+        m_closedTabs << QPair(image->path(), QPoint());
         removeImage(image);
-    else if (index >= 0)
-        m_tabs->removeTab(index);
+    } else if (page) {
+        removePage(page);
+    }
+    return true;
+}
+
+// ---- Two sides ----
+
+QList<QWidget *> MainWindow::pages() const
+{
+    QList<QWidget *> out;
+    for (const QTabWidget *group : m_groups)
+        for (int i = 0; i < group->count(); ++i)
+            out << group->widget(i);
+    return out;
+}
+
+QTabWidget *MainWindow::groupOf(const QWidget *page) const
+{
+    for (QTabWidget *group : m_groups)
+        if (group->indexOf(page) >= 0)
+            return group;
+    return nullptr;
+}
+
+void MainWindow::pageChanged()
+{
+    updateActions();
+    m_findBar->setEditor(currentEditor());
+    updateMarkdown();
+    suggestPlugins();
+    updateNotice();
+    updateOutline();
+    updateConflicts();
+    readCommitted();
+}
+
+void MainWindow::showPage(QWidget *page)
+{
+    QTabWidget *group = groupOf(page);
+    if (!group)
+        return;
+    const bool other = group != m_tabs;
+    m_tabs = group;
+    group->setCurrentWidget(page);
+    if (other)
+        pageChanged();
+    page->setFocus();
+}
+
+void MainWindow::removePage(QWidget *page)
+{
+    if (QTabWidget *group = groupOf(page))
+        group->removeTab(group->indexOf(page));
+    tidySides();
+}
+
+void MainWindow::tidySides()
+{
+    // The first side is never the empty one.
+    QTabWidget *first = m_groups[0], *second = m_groups[1];
+    if (!first->count() && second->count()) {
+        QWidget *current = second->currentWidget();
+        m_tabs = first;
+        while (second->count())
+            movePage(second->widget(0), first);
+        first->setCurrentWidget(current);
+    }
+    second->setVisible(second->count());
+    if (!m_tabs->count() && m_tabs != first) {
+        m_tabs = first;
+        pageChanged();
+        if (first->currentWidget())
+            first->currentWidget()->setFocus();
+    }
+}
+
+void MainWindow::movePage(QWidget *page, QTabWidget *target)
+{
+    QTabWidget *from = groupOf(page);
+    const int index = from->indexOf(page);
+    const QString text = from->tabText(index), toolTip = from->tabToolTip(index);
+    from->removeTab(index);
+    target->setTabToolTip(target->addTab(page, text), toolTip);
+}
+
+void MainWindow::moveToOtherSide(QWidget *page)
+{
+    QTabWidget *from = groupOf(page);
+    if (!from)
+        return;
+    QTabWidget *target = m_groups[from == m_groups[0] ? 1 : 0];
+    if (from->count() == 1 && !target->count()) {
+        statusBar()->showMessage(tr("Open another file first, to have two side by side"), 6000);
+        return;
+    }
+    movePage(page, target);
+    target->show();
+    showPage(page);
+    tidySides();
+}
+
+// ---- Going back ----
+
+void MainWindow::rememberPlace()
+{
+    const CodeEditor *editor = currentEditor();
+    if (!editor)
+        return;
+    const Place place(editor->path(), editor->cursorPosition());
+    if (m_back.isEmpty() || m_back.last() != place)
+        m_back << place;
+    if (m_back.size() > 100)
+        m_back.removeFirst();
+    m_forward.clear();
+}
+
+void MainWindow::goThroughHistory(QList<Place> &from, QList<Place> &to)
+{
+    const Place here = currentEditor() ? Place(currentEditor()->path(), currentEditor()->cursorPosition()) : Place();
+    while (!from.isEmpty()) {
+        const Place place = from.takeLast();
+        if (place == here || !QFileInfo(place.first).isFile())
+            continue;
+        if (!here.first.isEmpty())
+            to << here;
+        if (CodeEditor *editor = openFile(place.first)) {
+            editor->setCursorPosition(place.second);
+            editor->setFocus();
+        }
+        return;
+    }
+}
+
+// ---- Outline ----
+
+void MainWindow::fileSymbols(std::function<void(const QList<Symbol> &)> done)
+{
+    CodeEditor *editor = currentEditor();
+    if (editor && editor->isMarkdown())
+        done(markdownSymbols(editor->text()));
+    else if (Intellisense *service = intellisense(editor))
+        service->requestSymbols(std::move(done));
+}
+
+void MainWindow::updateOutline()
+{
+    if (m_sidebar->isHidden() || m_sidebar->currentWidget() != m_outline)
+        return;
+    const QPointer<CodeEditor> editor = currentEditor();
+    if (editor != m_outlineEditor) {
+        m_outline->setSymbols({}); // not those of another file while waiting
+        m_outlineEditor = editor;
+    }
+    fileSymbols([this, editor](const QList<Symbol> &symbols) {
+        if (!editor || editor != currentEditor())
+            return;
+        m_outline->setSymbols(symbols);
+        m_outline->follow(editor->cursorPosition().y());
+    });
 }
 
 void MainWindow::showChanges(const QString &path)
 {
     m_diff->setPath(path);
     const QString title = tr("Changes: %1").arg(QFileInfo(path).fileName()).replace(u'&', QStringLiteral("&&"));
-    int index = m_tabs->indexOf(m_diff);
-    if (index < 0)
-        index = m_tabs->addTab(m_diff, title);
-    m_tabs->setTabText(index, title);
-    m_tabs->setTabToolTip(index, QDir::toNativeSeparators(path) + u'\n' + tr("Double-click a line to open it"));
-    m_tabs->setCurrentIndex(index);
-    m_diff->setFocus();
+    if (!groupOf(m_diff))
+        m_tabs->addTab(m_diff, title);
+    QTabWidget *group = groupOf(m_diff);
+    group->setTabText(group->indexOf(m_diff), title);
+    group->setTabToolTip(group->indexOf(m_diff), QDir::toNativeSeparators(path) + u'\n' + tr("Double-click a line to open it"));
+    showPage(m_diff);
     m_git->readChanges(path);
+}
+
+void MainWindow::showHistory(const QString &path, const QString &commit)
+{
+    const QString title = path.isEmpty() ? tr("History") : tr("History: %1").arg(QFileInfo(path).fileName()).replace(u'&', QStringLiteral("&&"));
+    if (!groupOf(m_history))
+        m_tabs->addTab(m_history, title);
+    QTabWidget *group = groupOf(m_history);
+    group->setTabText(group->indexOf(m_history), title);
+    showPage(m_history);
+    m_history->show(m_git->topLevel(), path, commit);
+}
+
+void MainWindow::readCommitted()
+{
+    for (const QTabWidget *group : std::as_const(m_groups)) {
+        const QPointer<CodeEditor> editor = qobject_cast<CodeEditor *>(group->currentWidget());
+        if (!editor)
+            continue;
+        m_git->readCommitted(editor->path(), [this, editor](bool ok, const QString &text) {
+            if (!editor)
+                return;
+            editor->setCommitted(ok, text);
+            updateBlame();
+        });
+    }
+}
+
+void MainWindow::updateBlame()
+{
+    for (const QTabWidget *group : std::as_const(m_groups)) {
+        const QPointer<CodeEditor> editor = qobject_cast<CodeEditor *>(group->currentWidget());
+        if (!editor || editor->showsBlame() == m_blameAction->isChecked())
+            continue;
+        if (!m_blameAction->isChecked())
+            editor->setBlame({});
+        else
+            m_git->readBlame(editor->path(), [this, editor](bool ok, const QByteArray &output) {
+                if (editor && ok && m_blameAction->isChecked())
+                    editor->setBlame(BlameLine::parse(output));
+            });
+    }
+}
+
+void MainWindow::updateConflicts()
+{
+    const CodeEditor *editor = currentEditor();
+    const int count = editor ? int(editor->conflicts().size()) : 0;
+    const bool unsolved = editor && m_git->isConflicted(editor->path());
+    m_conflicts->setVisible(count || unsolved);
+    m_conflictsText->setText(count ? tr("Conflicts to solve in this file: %1").arg(count) : tr("All conflicts in this file are solved."));
+    for (QWidget *button : std::as_const(m_conflictButtons))
+        button->setVisible(count);
+    m_resolved->setVisible(!count && unsolved);
+}
+
+// ---- Debugging ----
+
+void MainWindow::setUpDebugger()
+{
+    m_debugPanel = new DebugPanel(m_debugger, QList<QAction *>{m_run->debugAction(), m_pauseAction} + m_stepActions.first(3));
+    m_debugPanel->setObjectName(QStringLiteral("debug"));
+    m_panel->addTab(m_debugPanel, tr("Debug"));
+    connect(m_run, &RunController::testRequested, this, [this] { runTestAtCursor(false); });
+    connect(m_run, &RunController::testFinished, this, [this](const QString &path, const QString &id, bool passed) {
+        if (CodeEditor *editor = editorFor(path))
+            editor->setTestResult(id, passed);
+    });
+    connect(m_debugPanel, &DebugPanel::locationRequested, this, &MainWindow::openLocation);
+    const auto update = [this] {
+        m_pauseAction->setEnabled(m_debugger->state() == Debugger::Running);
+        for (QAction *action : std::as_const(m_stepActions))
+            action->setEnabled(m_debugger->state() == Debugger::Paused);
+    };
+    update();
+    connect(m_debugger, &Debugger::stateChanged, this, [this, update] {
+        update();
+        if (m_debugger->state() == Debugger::Paused) {
+            showPanel(m_debugPanel);
+            QApplication::alert(this);
+        } else {
+            showPausedLine(false);
+        }
+    });
+    connect(m_debugger, &Debugger::frameChanged, this, [this] { showPausedLine(true); });
+    connect(m_debugger, &Debugger::breakpointsChanged, this, [this](const QString &path) {
+        if (CodeEditor *editor = editorFor(path))
+            showBreakpoints(editor);
+    });
+}
+
+void MainWindow::findTests(CodeEditor *editor)
+{
+    const QJsonObject entry = m_project.isEmpty() ? QJsonObject() : TestFinder::entryFor(editor->path(), m_project);
+    editor->setTests(entry.isEmpty() ? QList<TestMark>() : TestFinder::find(entry, editor->text()));
+}
+
+void MainWindow::runTestAtCursor(bool debug)
+{
+    CodeEditor *editor = currentEditor();
+    if (!editor)
+        return;
+    findTests(editor);
+    if (const TestMark *test = editor->testAtCursor())
+        m_run->runTest(TestMark(*test), editor->path(), debug);
+    else
+        statusBar()->showMessage(tr("There is no test at the cursor that Fide knows how to run."), 6000);
+}
+
+void MainWindow::showBreakpoints(CodeEditor *editor)
+{
+    editor->setDebuggable(!Debugger::forLanguage(editor->language()->id).key.isEmpty());
+    const QList<Breakpoint> breakpoints = m_debugger->breakpoints().value(editor->path());
+    QSet<int> unverified;
+    for (const Breakpoint &breakpoint : breakpoints)
+        if (!m_debugger->isVerified(editor->path(), breakpoint.line))
+            unverified << breakpoint.line;
+    editor->setBreakpoints(breakpoints, unverified);
+}
+
+void MainWindow::showPausedLine(bool open)
+{
+    const bool paused = m_debugger->state() == Debugger::Paused;
+    const StackFrame frame = paused ? m_debugger->frames().value(m_debugger->frame()) : StackFrame();
+    if (open && !frame.path.isEmpty())
+        if (CodeEditor *editor = openFile(frame.path)) // this calls it again
+            editor->setCursorPosition(frame.position);
+    for (CodeEditor *editor : editors()) {
+        const bool here = !frame.path.isEmpty() && editor->path() == frame.path;
+        editor->setPausedLine(here ? frame.position.y() : -1, m_debugger->frame() == 0);
+        editor->showValue = nullptr;
+        if (paused && editor->isDebuggable())
+            editor->showValue = [this, editor = QPointer<CodeEditor>(editor)](const QString &expression, QPoint place) {
+                m_debugger->evaluate(expression, QStringLiteral("hover"), [editor, expression, place](bool ok, const DebugVariable &value) {
+                    if (ok && editor && editor->isVisible())
+                        QToolTip::showText(place, QStringLiteral("<p style='white-space:pre-wrap'>%1 = %2</p>")
+                                                      .arg(expression.toHtmlEscaped(), value.value.left(1000).toHtmlEscaped()), editor->viewport());
+                });
+            };
+    }
+}
+
+void MainWindow::debugProgram()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("Debug a Program"), m_debuggedProgram.isEmpty() ? m_project : m_debuggedProgram);
+    if (path.isEmpty())
+        return;
+    m_debuggedProgram = path;
+    m_run->debugProgram(path);
 }
 
 void MainWindow::removeEditor(CodeEditor *editor)
@@ -1138,7 +1826,8 @@ void MainWindow::removeEditor(CodeEditor *editor)
     // Close the document now: the same file may be opened again before the editor is deleted.
     if (Intellisense *service = intellisense(editor))
         service->setClient(nullptr);
-    m_tabs->removeTab(m_tabs->indexOf(editor));
+    Backups::remove(editor->path());
+    removePage(editor);
     editor->deleteLater();
     watchFiles();
 }
@@ -1176,6 +1865,8 @@ LspClient *MainWindow::startServer(const QString &key, int candidate)
     connect(client, &LspClient::ready, this, [this, key] { setServerStatus(key, tr("ready")); });
     connect(client, &LspClient::analyzingChanged, this, [this, key](bool analyzing) {
         setServerStatus(key, analyzing ? tr("analyzing…") : tr("ready"));
+        if (!analyzing)
+            m_outlineTimer.start(); // it may not have known the file before
     });
     const auto wasReady = std::make_shared<bool>(false);
     connect(client, &LspClient::ready, this, [wasReady] { *wasReady = true; });
@@ -1282,6 +1973,7 @@ void MainWindow::updateServerStatus()
 
 void MainWindow::openLocation(const QString &path, QPoint position)
 {
+    rememberPlace();
     if (CodeEditor *editor = openFile(path)) {
         editor->setCursorPosition(position);
         editor->setFocus();
@@ -1313,7 +2005,7 @@ bool MainWindow::applyWorkspaceEdit(const QJsonObject &edit)
     for (qsizetype i = 0; i < files.size(); ++i)
         targets[i]->applyEdits(files[i].second);
     if (current)
-        m_tabs->setCurrentWidget(current);
+        showPage(current);
     return true;
 }
 
@@ -1359,14 +2051,14 @@ void MainWindow::showReferences(const QString &name, const QJsonArray &locations
     statusBar()->showMessage(tr("%1 references to %2 in %3 files").arg(locations.size()).arg(name).arg(files.size()), 6000);
 }
 
-void MainWindow::quickOpen()
+void MainWindow::quickOpen(const QString &text)
 {
     // The other open files first, so that Return goes back and forth between two.
     QStringList first;
-    for (int i = 0; i < m_tabs->count(); ++i)
-        if (const QString path = tabPath(i); i != m_tabs->currentIndex() && !path.isEmpty())
+    for (const QWidget *page : pages())
+        if (const QString path = pagePath(page); page != m_tabs->currentWidget() && !path.isEmpty())
             first << path;
-    m_quickOpen->open(m_project, first);
+    m_quickOpen->open(m_project, first, text);
 }
 
 void MainWindow::showProblems()
@@ -1492,10 +2184,17 @@ void MainWindow::renameItem(const QString &path)
         showError(tr("Rename"), tr("%1 could not be renamed.").arg(info.fileName()));
         return;
     }
+    const auto breakpoints = m_debugger->breakpoints();
+    for (auto it = breakpoints.cbegin(); it != breakpoints.cend(); ++it) {
+        if (!isWithin(it.key(), path))
+            continue;
+        m_debugger->setBreakpoints(it.key(), {});
+        m_debugger->setBreakpoints(target + it.key().mid(path.size()), it.value());
+    }
     for (CodeEditor *editor : std::as_const(affected)) {
         const QString newPath = target + editor->path().mid(path.size());
         const QPoint cursor = editor->cursorPosition();
-        m_tabs->removeTab(m_tabs->indexOf(editor));
+        removePage(editor);
         editor->deleteLater();
         if (CodeEditor *reopened = openFile(newPath))
             reopened->setCursorPosition(cursor);
@@ -1504,9 +2203,10 @@ void MainWindow::renameItem(const QString &path)
         if (!isWithin(image->path(), path))
             continue;
         image->setPath(target + image->path().mid(path.size()));
-        const int index = m_tabs->indexOf(image);
-        m_tabs->setTabText(index, QFileInfo(image->path()).fileName().replace(u'&', QStringLiteral("&&")));
-        m_tabs->setTabToolTip(index, QDir::toNativeSeparators(image->path()));
+        QTabWidget *group = groupOf(image);
+        const int index = group->indexOf(image);
+        group->setTabText(index, QFileInfo(image->path()).fileName().replace(u'&', QStringLiteral("&&")));
+        group->setTabToolTip(index, QDir::toNativeSeparators(image->path()));
     }
     watchFiles();
     updateActions();
@@ -1533,6 +2233,10 @@ void MainWindow::deleteItem(const QString &path)
             removeEditor(editor);
         }
     }
+    const QStringList debugged = m_debugger->breakpoints().keys();
+    for (const QString &file : debugged)
+        if (isWithin(file, path))
+            m_debugger->setBreakpoints(file, {});
     for (ImageView *image : images())
         if (isWithin(image->path(), path))
             removeImage(image);

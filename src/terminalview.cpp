@@ -1,6 +1,7 @@
 #include "terminalview.h"
 
 #include "pseudoterminal.h"
+#include "shortcuts.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -33,25 +34,20 @@ constexpr Qt::KeyboardModifier kControl = Qt::ControlModifier;
 
 bool isCopy(const QKeyEvent *event)
 {
-#ifdef Q_OS_MACOS
-    return event->matches(QKeySequence::Copy);
-#else
-    return event->key() == Qt::Key_C && event->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier);
-#endif
+    return Shortcuts::matches(event, QStringLiteral("terminal.copy"));
 }
 
 bool isPaste(const QKeyEvent *event)
 {
-#ifdef Q_OS_MACOS
-    return event->matches(QKeySequence::Paste);
-#else
 #ifdef Q_OS_WIN
     if (event->key() == Qt::Key_V && event->modifiers() == Qt::ControlModifier)
         return true;
 #endif
-    return (event->key() == Qt::Key_V && event->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier))
-        || (event->key() == Qt::Key_Insert && event->modifiers() == Qt::ShiftModifier);
+#ifndef Q_OS_MACOS
+    if (event->key() == Qt::Key_Insert && event->modifiers() == Qt::ShiftModifier)
+        return true;
 #endif
+    return Shortcuts::matches(event, QStringLiteral("terminal.paste"));
 }
 
 bool before(QPoint a, QPoint b)
@@ -351,8 +347,8 @@ bool TerminalView::isWindowShortcut(const QKeyEvent *event)
 #endif
     // Everything with Ctrl alone is for the program, except for the keys to get out of here.
     const bool control = modifiers.testFlag(kControl);
-    return control
-        && (modifiers.testFlag(Qt::ShiftModifier) || event->key() == Qt::Key_QuoteLeft || event->key() == Qt::Key_J);
+    return (control && modifiers.testFlag(Qt::ShiftModifier)) || Shortcuts::matches(event, QStringLiteral("view.terminal"))
+        || Shortcuts::matches(event, QStringLiteral("view.panel"));
 }
 
 QByteArray TerminalView::encode(const QKeyEvent *event, bool applicationCursor)
@@ -701,10 +697,8 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
     copyAction->setEnabled(!selectedText().isEmpty());
     QAction *pasteAction = menu.addAction(tr("Paste"), this, [this] { paste(QApplication::clipboard()->text()); });
     pasteAction->setEnabled(!m_ended && !QApplication::clipboard()->text().isEmpty());
-#ifndef Q_OS_MACOS
-    copyAction->setShortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_C);
-    pasteAction->setShortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_V);
-#endif
+    copyAction->setShortcut(Shortcuts::keys(QStringLiteral("terminal.copy")));
+    pasteAction->setShortcut(Shortcuts::keys(QStringLiteral("terminal.paste")));
     menu.addAction(tr("Select All"), this, [this] {
         const int lost = int(m_screen.lostLines());
         select({0, lost}, {m_screen.size().width(), lost + m_screen.lineCount() - 1});

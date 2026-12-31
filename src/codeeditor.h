@@ -18,6 +18,7 @@ public:
 
     QString path() const { return m_path; }
     Language language() const { return m_language; }
+    bool isMarkdown() const { return m_language->grammar == LanguageInfo::Grammar::Markdown; }
     // After plugins were installed or removed.
     void reloadLanguage();
     bool load(QString *error);
@@ -64,6 +65,7 @@ signals:
     void typed();
 
 protected:
+    bool event(QEvent *event) override;
     void inputMethodEvent(QInputMethodEvent *event) override;
     void changeEvent(QEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
@@ -72,6 +74,7 @@ protected:
 
 private:
     bool handleEditingKey(QKeyEvent *event);
+    bool handleMarkdownKey(const QKeyEvent *event, bool apply);
     void newLine();
     void indentSelection(bool indent);
     void insertIndent();

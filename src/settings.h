@@ -40,6 +40,8 @@ Editor editor();
 bool autoSave();
 bool formatOnSave();
 void setFormatOnSave(bool on);
+bool markdownPreview();
+void setMarkdownPreview(bool on);
 
 // "system", "light" or "dark".
 QString colorScheme();

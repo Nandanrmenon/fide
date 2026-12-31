@@ -12,6 +12,7 @@
 #include "lspclient.h"
 #include "mainwindow.h"
 #include "managedservers.h"
+#include "markdown.h"
 #include "newprojectdialog.h"
 #include "outputview.h"
 #include "plugins.h"
@@ -35,6 +36,7 @@
 #include "welcomewindow.h"
 
 #include <QApplication>
+#include <QBuffer>
 #include <QClipboard>
 #include <QCryptographicHash>
 #include <QJsonDocument>
@@ -50,6 +52,8 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QTabWidget>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QScopeGuard>
 #include <QScrollBar>
 #include <QStyleOption>
@@ -57,6 +61,7 @@
 #include <QTest>
 #include <QTextBlock>
 #include <QToolBar>
+#include <QToolButton>
 #include <QToolTip>
 #include <QTreeWidget>
 
@@ -338,6 +343,224 @@ private slots:
         ImageView drawing(path(QStringLiteral("b.svg")));
         QVERIFY2(drawing.load(&error), qPrintable(error));
         QCOMPARE(drawing.imageSize(), QSize(10, 20));
+    }
+
+    void markdownEditing()
+    {
+        CodeEditor editor(path(QStringLiteral("a.md")));
+        const auto select = [&](int from, int to) {
+            QTextCursor cursor = editor.textCursor();
+            cursor.setPosition(from);
+            cursor.setPosition(to, QTextCursor::KeepAnchor);
+            editor.setTextCursor(cursor);
+        };
+        editor.setPlainText(QStringLiteral("one two"));
+        select(3, 7); // with the space
+        QTest::keyClick(&editor, Qt::Key_B, Qt::ControlModifier);
+        QCOMPARE(editor.text(), QStringLiteral("one **two**"));
+        QTest::keyClick(&editor, Qt::Key_B, Qt::ControlModifier);
+        QCOMPARE(editor.text(), QStringLiteral("one two"));
+        select(1, 1); // the word at the cursor
+        QTest::keyClick(&editor, Qt::Key_I, Qt::ControlModifier);
+        QCOMPARE(editor.text(), QStringLiteral("_one_ two"));
+        select(6, 9);
+        QTest::keyClick(&editor, Qt::Key_K, Qt::ControlModifier);
+        QCOMPARE(editor.text(), QStringLiteral("_one_ [two](url)"));
+        QCOMPARE(editor.textCursor().selectedText(), QStringLiteral("url"));
+
+        editor.setPlainText(QStringLiteral("a\n\nb"));
+        editor.selectAll();
+        Markdown::toggleLines(&editor, Markdown::Line::Number);
+        QCOMPARE(editor.text(), QStringLiteral("1. a\n\n2. b"));
+        editor.selectAll();
+        Markdown::toggleLines(&editor, Markdown::Line::Task);
+        QCOMPARE(editor.text(), QStringLiteral("- [ ] a\n\n- [ ] b"));
+        editor.selectAll();
+        Markdown::toggleLines(&editor, Markdown::Line::Task);
+        QCOMPARE(editor.text(), QStringLiteral("a\n\nb"));
+        select(0, 0);
+        for (const char *expected : {"# a", "## a", "### a", "a"}) {
+            Markdown::cycleHeading(&editor);
+            QCOMPARE(editor.text(), QLatin1String(expected) + QStringLiteral("\n\nb"));
+        }
+
+        editor.setPlainText(QStringLiteral("  9. a"));
+        editor.moveCursor(QTextCursor::End);
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QCOMPARE(editor.text(), QStringLiteral("  9. a\n  10. "));
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QCOMPARE(editor.text(), QStringLiteral("  9. a\n"));
+        editor.setPlainText(QStringLiteral("- [x] a"));
+        editor.moveCursor(QTextCursor::End);
+        QTest::keyClick(&editor, Qt::Key_Return);
+        QCOMPARE(editor.text(), QStringLiteral("- [x] a\n- [ ] "));
+        QCOMPARE(Markdown::anchor(QStringLiteral("Build from source!")), QStringLiteral("build-from-source"));
+    }
+
+    void markdownSnippets()
+    {
+        CodeEditor editor(path(QStringLiteral("a.md")));
+        editor.setPlainText(QStringLiteral("```bash\none\n\n  two\n```\n```bash\nthree\n```\n\n- a\n\n  ```\n  four\n  ```\n"));
+        MarkdownPreview preview;
+        preview.resize(400, 600);
+        preview.show();
+        preview.setEditor(&editor);
+        const QList<QToolButton *> buttons = preview.findChildren<QToolButton *>(QStringLiteral("copyCode"));
+        const QStringList expected = {QStringLiteral("one\n\n  two"), QStringLiteral("three"), QStringLiteral("four")};
+        QCOMPARE(buttons.size(), expected.size());
+        for (qsizetype i = 0; i < buttons.size(); ++i) {
+            QVERIFY(buttons[i]->isVisible());
+            QVERIFY(preview.viewport()->rect().contains(buttons[i]->geometry()));
+            buttons[i]->click();
+            QCOMPARE(QGuiApplication::clipboard()->text(), expected[i]);
+        }
+    }
+
+    void markdownHtml()
+    {
+        CodeEditor editor(path(QStringLiteral("a.md")));
+        editor.setPlainText(QStringLiteral("<p align=\"center\">\n<img\n src=\"a.png\" width=\"60\">\n</p>\n\none<BR>two `<br>`\n\n"
+                                           "<hr>\n\n```\n<img src=\"b\">\n```\n\n<h2 align=\"center\">Title</h2>\n\nlast"));
+        MarkdownPreview preview;
+        preview.setEditor(&editor);
+        const QString text = preview.toPlainText();
+        QVERIFY2(text.contains(u"one\ntwo <br>"), qPrintable(text));
+        QVERIFY2(text.contains(u"<img src=\"b\">"), qPrintable(text));
+        QVERIFY2(text.endsWith(u"Title\nlast"), qPrintable(text));
+    }
+
+    void markdownImages()
+    {
+        const auto png = [](QColor color) {
+            QImage image(40, 30, QImage::Format_RGB32);
+            image.fill(color);
+            QByteArray bytes;
+            QBuffer buffer(&bytes);
+            image.save(&buffer, "PNG");
+            return bytes;
+        };
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QStringList requests;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            QTcpSocket *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                const QString target = QString::fromLatin1(socket->readAll().split(' ').value(1));
+                requests << target;
+                const QByteArray body = target.startsWith(u"/web.png") ? png(Qt::green) : QByteArray();
+                socket->write((body.isEmpty() ? "HTTP/1.1 404 Not Found" : "HTTP/1.1 200 OK") + QByteArray("\r\nContent-Length: ")
+                              + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        const QString address = QStringLiteral("http://127.0.0.1:%1/").arg(server.serverPort());
+        write(QStringLiteral("p/top.png"), png(Qt::red));
+        QDir().mkpath(path(QStringLiteral("p/.git")));
+        QDir().mkpath(path(QStringLiteral("p/docs")));
+        CodeEditor editor(path(QStringLiteral("p/docs/a.md")));
+        MarkdownPreview preview;
+        preview.resize(400, 400);
+        preview.show();
+        const auto shows = [&](QColor color) {
+            const QImage shown = preview.viewport()->grab().toImage();
+            for (int y = 0; y < shown.height(); ++y)
+                for (int x = 0; x < shown.width(); ++x)
+                    if (shown.pixelColor(x, y) == color)
+                        return true;
+            return false;
+        };
+        editor.setPlainText(QStringLiteral("![a](/top.png)\n\n![b](%1web.png?ref=heads)\n\n![c](%1missing.png)").arg(address));
+        preview.setEditor(&editor);
+        QVERIFY(shows(Qt::red)); // from the top of the repository
+        QTRY_VERIFY(shows(Qt::green));
+        // Neither again when the text changes, not even the one that failed.
+        editor.appendPlainText(QStringLiteral("more"));
+        QTRY_VERIFY(preview.toPlainText().contains(u"more"));
+        QTest::qWait(1200);
+        requests.sort();
+        QCOMPARE(requests, (QStringList{QStringLiteral("/missing.png"), QStringLiteral("/web.png?ref=heads")}));
+        QVERIFY(shows(Qt::green));
+        // One that is still loading when the file is closed.
+        editor.setPlainText(QStringLiteral("![d](%1web.png?2)").arg(address));
+        QTRY_COMPARE(requests.size(), 3);
+        preview.setEditor(nullptr);
+        QTest::qWait(100);
+    }
+
+    // The buttons of snippets must not outlive the text they belong to.
+    void markdownChangesWhileScrolled()
+    {
+        const QString code = QStringLiteral("```\ncode\n```\n\ntext\n\n");
+        CodeEditor editor(path(QStringLiteral("a.md")));
+        editor.resize(400, 300);
+        editor.show();
+        editor.setPlainText(code.repeated(50));
+        MarkdownPreview preview;
+        preview.resize(400, 300);
+        preview.show();
+        const auto buttons = [&] { return preview.findChildren<QToolButton *>(QStringLiteral("copyCode")).size(); };
+        const auto scrollDown = [&] {
+            QTRY_VERIFY(preview.verticalScrollBar()->maximum() > 0);
+            preview.verticalScrollBar()->setValue(preview.verticalScrollBar()->maximum());
+        };
+        preview.setEditor(&editor);
+        scrollDown();
+        editor.setPlainText(code.repeated(40)); // typing
+        QTRY_COMPARE(buttons(), 40);
+        scrollDown();
+        preview.resize(300, 300); // renders again too
+        QTest::qWait(300);
+        scrollDown();
+        editor.setPlainText(QStringLiteral("nothing"));
+        QTRY_COMPARE(buttons(), 0);
+        editor.setPlainText(code.repeated(50));
+        QTRY_COMPARE(buttons(), 50);
+        scrollDown();
+        preview.setEditor(nullptr); // the tab was closed
+        QTRY_COMPARE(buttons(), 0);
+    }
+
+    void markdownPreview()
+    {
+        write(QStringLiteral("p/a.md"), "---\ntitle: hidden\n---\n# Title\n\nSome `code`\n");
+        write(QStringLiteral("p/b.txt"), "text");
+        QImage wide(3000, 100, QImage::Format_RGB32);
+        wide.fill(Qt::red);
+        QVERIFY(wide.save(path(QStringLiteral("p/wide.png"))));
+        write(QStringLiteral("p/c.md"), "![a](wide.png)\n\n| A | B |\n| - | - |\n| ![a](wide.png) | ![b](wide.png) |\n\n"
+                                            + QByteArray("line\n\n").repeated(100));
+        MainWindow::languageServersEnabled = false;
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.show();
+        window.openProject(path(QStringLiteral("p")));
+        auto *preview = window.findChild<MarkdownPreview *>();
+        QVERIFY(!preview->isVisible());
+        CodeEditor *editor = window.openFile(path(QStringLiteral("p/a.md")));
+        QVERIFY(preview->isVisible());
+        QCOMPARE(preview->toPlainText(), QStringLiteral("Title\nSome code"));
+        editor->moveCursor(QTextCursor::End);
+        editor->insertPlainText(QStringLiteral("\nMore"));
+        QTRY_COMPARE(preview->toPlainText(), QStringLiteral("Title\nSome code\nMore"));
+        // It shows the same section as the editor.
+        const QString filler = QStringLiteral("line\n\n").repeated(60);
+        editor->setPlainText(filler + QStringLiteral("## Second\n\n") + filler.repeated(3));
+        QTRY_VERIFY(preview->toPlainText().contains(u"Second"));
+        editor->setCursorPosition({0, 120});
+        editor->verticalScrollBar()->setValue(120);
+        QTRY_VERIFY(preview->cursorForPosition({30, 30}).block().text() == u"Second"
+                    || preview->cursorForPosition({30, 5}).block().text() == u"Second");
+        trigger(window, QStringLiteral("Markdown Preview"));
+        QVERIFY(!preview->isVisible());
+        trigger(window, QStringLiteral("Markdown Preview"));
+        QVERIFY(preview->isVisible());
+        window.openFile(path(QStringLiteral("p/b.txt")));
+        QVERIFY(!preview->isVisible());
+        window.openFile(path(QStringLiteral("p/c.md")));
+        QTRY_VERIFY(preview->verticalScrollBar()->maximum() > 0);
+        QTRY_COMPARE(preview->horizontalScrollBar()->maximum(), 0);
+        editor->document()->setModified(false);
+        QVERIFY(window.close());
     }
 
     void typing()

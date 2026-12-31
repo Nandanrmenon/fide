@@ -13,6 +13,8 @@ class FindBar;
 class GitPanel;
 class ImageView;
 class Intellisense;
+class MarkdownBar;
+class MarkdownPreview;
 class OutputView;
 class QFileSystemWatcher;
 class QFrame;
@@ -86,6 +88,9 @@ private:
     void unwatch(const QString &path);
     void reload(CodeEditor *editor);
     void updateNotice();
+    // Shows the buttons and the preview if the current file is Markdown.
+    void updateMarkdown();
+    void toggleMarkdownPreview();
     bool closeEditor(CodeEditor *editor);
     void removeEditor(CodeEditor *editor);
     void closeTab(int index);
@@ -139,6 +144,9 @@ private:
     QTimer m_checkFiles;
     FileTree *m_tree;
     QTabWidget *m_tabs;
+    MarkdownBar *m_markdownBar;
+    MarkdownPreview *m_markdownPreview;
+    QAction *m_markdownAction = nullptr;
     QTabWidget *m_sidebar;
     GitPanel *m_git;
     DiffView *m_diff; // in a tab while it is used

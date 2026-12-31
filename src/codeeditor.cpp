@@ -1,6 +1,7 @@
 #include "codeeditor.h"
 
 #include "highlighter.h"
+#include "markdown.h"
 
 #include <QFileInfo>
 #include <QKeyEvent>
@@ -36,7 +37,7 @@ CodeEditor::CodeEditor(const QString &path, QWidget *parent)
       m_gutter(new Gutter(this))
 {
     setFrameShape(QFrame::NoFrame);
-    setLineWrapMode(QPlainTextEdit::NoWrap);
+    setLineWrapMode(isMarkdown() ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
     connect(this, &QPlainTextEdit::blockCountChanged, this, &CodeEditor::layoutGutter);
     connect(this, &QPlainTextEdit::cursorPositionChanged, this, &CodeEditor::updateSelections);
     connect(this, &QPlainTextEdit::updateRequest, this, [this](const QRect &rect, int dy) {
@@ -189,6 +190,38 @@ void CodeEditor::applySettings(const Settings::Editor &settings)
 
 // ---- Editing ----
 
+bool CodeEditor::event(QEvent *event)
+{
+    // In Markdown these win over the menus, where Ctrl+B is the sidebar.
+    if (event->type() == QEvent::ShortcutOverride && handleMarkdownKey(static_cast<QKeyEvent *>(event), false)) {
+        event->accept();
+        return true;
+    }
+    return QPlainTextEdit::event(event);
+}
+
+bool CodeEditor::handleMarkdownKey(const QKeyEvent *event, bool apply)
+{
+    if (!isMarkdown() || event->modifiers() != Qt::ControlModifier)
+        return false;
+    switch (event->key()) {
+    case Qt::Key_B:
+        if (apply)
+            Markdown::toggleInline(this, QStringLiteral("**"));
+        return true;
+    case Qt::Key_I:
+        if (apply)
+            Markdown::toggleInline(this, QStringLiteral("_"));
+        return true;
+    case Qt::Key_K:
+        if (apply)
+            Markdown::insertLink(this);
+        return true;
+    default:
+        return false;
+    }
+}
+
 void CodeEditor::keyPressEvent(QKeyEvent *event)
 {
     const int revision = document()->revision();
@@ -207,8 +240,12 @@ void CodeEditor::inputMethodEvent(QInputMethodEvent *event)
 
 bool CodeEditor::handleEditingKey(QKeyEvent *event)
 {
+    if (handleMarkdownKey(event, true))
+        return true;
     const bool plain = !(event->modifiers() & ~(Qt::ShiftModifier | Qt::KeypadModifier));
     if (plain && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
+        if (isMarkdown() && event->modifiers() != Qt::ShiftModifier && Markdown::newLine(this))
+            return true;
         newLine(); // also for Shift+Enter, which would insert a soft line break
         return true;
     }
@@ -525,6 +562,8 @@ int CodeEditor::leadingColumns(const QString &text) const
 
 void CodeEditor::drawIndentGuides(QPaintEvent *event)
 {
+    if (isMarkdown())
+        return; // they would cross the wrapped lines
     struct Line { qreal top, height; int columns; };
     QList<Line> lines;
     qreal top = blockBoundingGeometry(firstVisibleBlock()).translated(contentOffset()).top();

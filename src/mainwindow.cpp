@@ -10,6 +10,7 @@
 #include "intellisense.h"
 #include "languages.h"
 #include "managedservers.h"
+#include "markdown.h"
 #include "newprojectdialog.h"
 #include "outputview.h"
 #include "plugins.h"
@@ -67,7 +68,8 @@ QList<MainWindow *> mainWindows()
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), m_suggestion(new QFrame), m_suggestionText(new QLabel), m_notice(new QFrame), m_noticeText(new QLabel),
-      m_noticeReload(new QPushButton), m_noticeKeep(new QPushButton), m_watcher(new QFileSystemWatcher(this)), m_tree(new FileTree), m_tabs(new QTabWidget), m_sidebar(new QTabWidget),
+      m_noticeReload(new QPushButton), m_noticeKeep(new QPushButton), m_watcher(new QFileSystemWatcher(this)), m_tree(new FileTree), m_tabs(new QTabWidget), m_markdownBar(new MarkdownBar),
+      m_markdownPreview(new MarkdownPreview), m_sidebar(new QTabWidget),
       m_git(new GitPanel), m_diff(new DiffView(this)), m_search(new SearchPanel), m_findBar(new FindBar), m_run(new RunController(this)),
       m_side(new SidePanel),
       m_console(new OutputView(true)), m_output(new OutputView(false)), m_terminals(new TerminalPanel), m_position(new QLabel),
@@ -89,6 +91,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
         updateActions();
         m_findBar->setEditor(currentEditor());
+        updateMarkdown();
         if (CodeEditor *editor = currentEditor())
             editor->setFocus();
         else if (auto *image = qobject_cast<ImageView *>(m_tabs->currentWidget()))
@@ -221,7 +224,16 @@ MainWindow::MainWindow(QWidget *parent)
     column->addWidget(m_suggestion);
     column->addWidget(m_notice);
     column->addWidget(m_findBar);
-    column->addWidget(m_tabs);
+    column->addWidget(m_markdownBar);
+    auto *pages = new QSplitter;
+    pages->addWidget(m_tabs);
+    pages->addWidget(m_markdownPreview);
+    pages->setChildrenCollapsible(false);
+    pages->setSizes({500, 500});
+    m_markdownPreview->hide();
+    column->addWidget(pages, 1);
+    connect(m_markdownBar, &MarkdownBar::previewToggled, this, &MainWindow::toggleMarkdownPreview);
+    connect(m_markdownPreview, &MarkdownPreview::fileRequested, this, &MainWindow::openFile);
     auto *editorArea = new QSplitter(Qt::Vertical);
     editorArea->addWidget(editorColumn);
     editorArea->addWidget(m_panel);
@@ -460,6 +472,9 @@ void MainWindow::createMenus()
             m_terminals->open();
         m_terminals->activate();
     });
+    m_markdownAction = add(view, tr("Markdown Preview"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M),
+                           [this] { toggleMarkdownPreview(); });
+    m_markdownAction->setEnabled(false);
     QMenu *panels = view->addMenu(tr("Side Panel"));
     connect(panels, &QMenu::aboutToShow, this, [this, panels] {
         panels->clear();
@@ -562,6 +577,7 @@ void MainWindow::reloadPlugins()
         m_side->setProject(m_project);
     }
     updateActions();
+    updateMarkdown();
     suggestPlugins();
 }
 
@@ -800,6 +816,27 @@ void MainWindow::reload(CodeEditor *editor)
     else if (Intellisense *service = intellisense(editor))
         service->saved();
     updateNotice();
+}
+
+void MainWindow::updateMarkdown()
+{
+    CodeEditor *editor = currentEditor();
+    if (editor && !editor->isMarkdown())
+        editor = nullptr;
+    const bool preview = Settings::markdownPreview();
+    m_markdownBar->setEditor(editor);
+    m_markdownBar->setPreviewShown(preview);
+    m_markdownPreview->setVisible(editor && preview);
+    m_markdownPreview->setEditor(preview ? editor : nullptr);
+    if (m_markdownAction)
+        m_markdownAction->setEnabled(editor);
+}
+
+void MainWindow::toggleMarkdownPreview()
+{
+    Settings::setMarkdownPreview(!Settings::markdownPreview());
+    for (MainWindow *window : mainWindows())
+        window->updateMarkdown();
 }
 
 void MainWindow::updateNotice()

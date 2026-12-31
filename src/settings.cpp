@@ -163,6 +163,16 @@ void setFormatOnSave(bool on)
     setPluginState(QStringLiteral("formatOnSave"), on);
 }
 
+bool markdownPreview()
+{
+    return pluginState()[u"markdownPreview"].toBool(true);
+}
+
+void setMarkdownPreview(bool on)
+{
+    setPluginState(QStringLiteral("markdownPreview"), on);
+}
+
 QString colorScheme()
 {
     return config()[u"colorScheme"].toString(QStringLiteral("system"));

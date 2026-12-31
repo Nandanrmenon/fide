@@ -30,6 +30,7 @@ qt_add_library(fidecore STATIC
   src/lspclient.cpp src/lspclient.h
   src/mainwindow.cpp src/mainwindow.h
   src/managedservers.cpp src/managedservers.h
+  src/markdown.cpp src/markdown.h
   src/newprojectdialog.cpp src/newprojectdialog.h
   src/outputview.cpp src/outputview.h
   src/plugins.cpp src/plugins.h

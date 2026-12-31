@@ -425,6 +425,9 @@ void Highlighter::markdown(const QString &text)
         paint(0, text.size(), Keyword);
         return;
     }
+    static const QRegularExpression item(QStringLiteral(R"(^\s*(?:[-*+](?:\s+\[[ xX]\])?|\d{1,9}[.)]|>)(?=\s|$))"));
+    if (const auto m = item.match(text); m.hasMatch())
+        paint(0, m.capturedEnd(), Number);
     for (auto it = inlineToken.globalMatch(text); it.hasNext();) {
         const auto m = it.next();
         paint(m.capturedStart(), m.capturedEnd(),

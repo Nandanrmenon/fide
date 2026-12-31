@@ -65,6 +65,15 @@ QIcon Icons::get(Shape shape)
         case Rotate:
             arrowArc(painter, gray);
             break;
+        case Copy:
+            painter.setPen(QPen(gray, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.drawRoundedRect(QRectF(5.5, 5.5, 8, 8), 1.5, 1.5);
+            painter.drawPolyline(QPolygonF({{3, 10.5}, {2.5, 10}, {2.5, 3}, {3, 2.5}, {10, 2.5}, {10.5, 3}}));
+            break;
+        case Check:
+            painter.setPen(QPen(QColor(0x2e, 0xa0, 0x5a), 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.drawPolyline(QPolygonF({{3, 8.5}, {6.5, 12}, {13, 4.5}}));
+            break;
         case Power:
             painter.setPen(QPen(QColor(0xd9, 0x4f, 0x4f), 1.8, Qt::SolidLine, Qt::RoundCap));
             painter.drawArc(QRectF(3, 3.5, 10, 10), 125 * 16, 290 * 16);

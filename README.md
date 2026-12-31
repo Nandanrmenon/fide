@@ -15,6 +15,7 @@ Fide is a simple code editor for Linux and Windows that plugins turn into an IDE
 
 - **Editor:** syntax highlighting, find and replace, automatic saving, and a light and a dark theme.
 - **Files and search:** a file tree, go to file, and search and replace in the whole project. Images open in a viewer.
+- **Markdown:** a live preview next to the text, and buttons and shortcuts for formatting.
 - **Git:** see changes, commit, pull, push, and create or switch branches.
 - **Terminal:** your own shell in the project folder.
 - **Code help:** completion, errors, formatting, renaming, and finding definitions and references, through language servers. Fide can install some of them for you.
@@ -77,7 +78,9 @@ It is large, so it is optional: choose it in the Windows installer, or install t
 | Ctrl+Shift+F | Find in files |
 | F2 | Rename symbol |
 | Ctrl+/ | Toggle comment |
-| Ctrl+B | Show or hide the sidebar |
+| Ctrl+B | Show or hide the sidebar; bold in Markdown files |
+| Ctrl+I, Ctrl+K | Italic and link in Markdown files |
+| Ctrl+Shift+M | Show or hide the Markdown preview |
 | Ctrl+J | Show or hide the bottom panel |
 | Ctrl+` | Show or hide the terminal |
 | Ctrl+Shift+C, Ctrl+Shift+V | Copy and paste in the terminal |

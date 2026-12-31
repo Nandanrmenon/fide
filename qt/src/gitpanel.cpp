@@ -6,10 +6,13 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QProcess>
 #include <QPushButton>
+#include <QSet>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -41,8 +44,33 @@ GitStatus GitStatus::parse(const QByteArray &output)
     return status;
 }
 
+QStringList GitBranch::arguments()
+{
+    return {QStringLiteral("for-each-ref"), QStringLiteral("--sort=-committerdate"),
+            QStringLiteral("--format=%(HEAD)%(refname)"), QStringLiteral("refs/heads"), QStringLiteral("refs/remotes")};
+}
+
+QList<GitBranch> GitBranch::parse(const QByteArray &output)
+{
+    const QString heads = QStringLiteral("refs/heads/"), remotes = QStringLiteral("refs/remotes/");
+    QList<GitBranch> local, remote;
+    QSet<QString> names;
+    const QStringList lines = QString::fromUtf8(output).split(u'\n', Qt::SkipEmptyParts);
+    for (const QString &line : lines) {
+        const QString ref = line.mid(1).trimmed(); // after a * for the current one
+        if (ref.startsWith(heads)) {
+            local << GitBranch{ref.mid(heads.size()), false, line[0] == u'*'};
+            names << local.last().name;
+        } else if (ref.startsWith(remotes) && !ref.endsWith(u"/HEAD")) {
+            remote << GitBranch{ref.mid(remotes.size()), true, false};
+        }
+    }
+    remote.removeIf([&](const GitBranch &branch) { return names.contains(branch.name.section(u'/', 1)); });
+    return local + remote;
+}
+
 GitPanel::GitPanel(QWidget *parent)
-    : QWidget(parent), m_branch(new QLabel), m_message(new QLineEdit), m_commit(new QPushButton(tr("Commit"))),
+    : QWidget(parent), m_branch(new QLabel), m_branches(new QPushButton(tr("Branches"))), m_message(new QLineEdit), m_commit(new QPushButton(tr("Commit"))),
       m_stageAll(new QPushButton(tr("Stage All"))), m_pull(new QPushButton(tr("Pull"))),
       m_push(new QPushButton(tr("Push"))), m_init(new QPushButton(tr("Create Git Repository"))),
       m_changes(new QTreeWidget)
@@ -53,6 +81,9 @@ GitPanel::GitPanel(QWidget *parent)
     m_changes->setHeaderHidden(true);
     m_changes->setRootIsDecorated(false);
     m_changes->setFrameShape(QFrame::NoFrame);
+    m_changes->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_changes, &QTreeWidget::customContextMenuRequested, this, &GitPanel::showMenu);
+    connect(m_branches, &QPushButton::clicked, this, &GitPanel::showBranches);
     m_changes->setToolTip(tr("Checked files are staged and will be committed"));
 
     auto *first = new QHBoxLayout;
@@ -63,7 +94,10 @@ GitPanel::GitPanel(QWidget *parent)
     second->addWidget(m_push);
     auto *top = new QVBoxLayout;
     top->setContentsMargins(8, 8, 8, 4);
-    top->addWidget(m_branch);
+    auto *branchRow = new QHBoxLayout;
+    branchRow->addWidget(m_branch, 1);
+    branchRow->addWidget(m_branches);
+    top->addLayout(branchRow);
     top->addWidget(m_init);
     top->addWidget(m_message);
     top->addLayout(first);
@@ -90,9 +124,7 @@ GitPanel::GitPanel(QWidget *parent)
             setStaged(item->data(0, Qt::UserRole + 1).toStringList(), item->checkState(0) == Qt::Checked);
     });
     connect(m_changes, &QTreeWidget::itemActivated, this, [this](const QTreeWidgetItem *item) {
-        const QString path = item->data(0, Qt::UserRole).toString();
-        if (QFileInfo(path).isFile())
-            emit fileActivated(path);
+        emit changesRequested(item->data(0, Qt::UserRole).toString());
     });
     updateButtons();
 }
@@ -184,7 +216,7 @@ void GitPanel::readStatus()
         if (request != m_request)
             return;
         m_init->setVisible(!ok);
-        for (QWidget *w : std::initializer_list<QWidget *>{m_message, m_commit, m_stageAll, m_pull, m_push})
+        for (QWidget *w : std::initializer_list<QWidget *>{m_branches, m_message, m_commit, m_stageAll, m_pull, m_push})
             w->setVisible(ok);
         if (!ok) {
             m_branch->setText(tr("This folder is not a Git repository."));
@@ -226,6 +258,7 @@ void GitPanel::showStatus(const GitStatus &status, const QString &prefix)
             paths << absolute(change.from);
         item->setData(0, Qt::UserRole, path);
         item->setData(0, Qt::UserRole + 1, paths);
+        item->setData(0, Qt::UserRole + 2, change.staged == u'?');
         item->setToolTip(0, change.from.isEmpty() ? change.path : change.from + QStringLiteral(" → ") + change.path);
         m_changes->addTopLevelItem(item);
     }
@@ -243,4 +276,107 @@ void GitPanel::updateButtons()
     m_stageAll->setEnabled(!m_busy && m_changes->topLevelItemCount() > 0);
     m_pull->setEnabled(!m_busy);
     m_push->setEnabled(!m_busy);
+    m_branches->setEnabled(!m_busy);
+}
+
+// ---- Changes of a file ----
+
+void GitPanel::showMenu(QPoint position)
+{
+    const QTreeWidgetItem *item = m_changes->itemAt(position);
+    if (!item)
+        return;
+    const QString path = item->data(0, Qt::UserRole).toString();
+    QMenu menu;
+    menu.addAction(tr("Show Changes"), this, [&] { emit changesRequested(path); });
+    menu.addAction(tr("Open File"), this, [&] { emit fileActivated(path); })->setEnabled(QFileInfo(path).isFile());
+    menu.exec(m_changes->viewport()->mapToGlobal(position));
+}
+
+void GitPanel::readChanges(const QString &path)
+{
+    const QTreeWidgetItem *found = nullptr;
+    for (int i = 0; i < m_changes->topLevelItemCount() && !found; ++i)
+        if (m_changes->topLevelItem(i)->data(0, Qt::UserRole).toString() == path)
+            found = m_changes->topLevelItem(i);
+    if (!found) {
+        emit changesRead(path, {});
+        return;
+    }
+    // A repository's own settings could name programs for showing changes. Names are not patterns.
+    const auto diff = [](const QStringList &more) {
+        return QStringList{QStringLiteral("--literal-pathspecs"), QStringLiteral("diff"), QStringLiteral("--no-ext-diff"),
+                           QStringLiteral("--no-textconv"), QStringLiteral("--no-color")} + more;
+    };
+    const auto show = [this, path](const QByteArray &output) { emit changesRead(path, QString::fromUtf8(output)); };
+    // For files git does not know, and before the first commit. It reports a difference as a failure.
+    const auto whole = [this, diff, path, show] {
+        git(diff({QStringLiteral("--no-index"), QStringLiteral("--"), QStringLiteral("/dev/null"), path}),
+            [show](bool, const QByteArray &output) { show(output); });
+    };
+    if (found->data(0, Qt::UserRole + 2).toBool()) {
+        whole();
+        return;
+    }
+    // Against the last commit, so staged or not makes no difference.
+    git(diff({QStringLiteral("-M"), QStringLiteral("HEAD"), QStringLiteral("--")})
+            + found->data(0, Qt::UserRole + 1).toStringList(),
+        [show, whole](bool ok, const QByteArray &output) {
+            if (ok)
+                show(output);
+            else
+                whole();
+        });
+}
+
+// ---- Branches ----
+
+void GitPanel::showBranches()
+{
+    git(GitBranch::arguments(), [this](bool, const QByteArray &output) {
+        auto *menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->setObjectName(QStringLiteral("branches"));
+        menu->addAction(tr("New Branch…"), this, &GitPanel::askForBranch);
+        menu->addSeparator();
+        bool remote = false;
+        for (const GitBranch &branch : GitBranch::parse(output)) {
+            if (branch.remote && !remote)
+                menu->addSeparator();
+            remote = branch.remote;
+            QAction *action = menu->addAction(QString(branch.name).replace(u'&', QStringLiteral("&&")), this,
+                                              [this, branch] { switchTo(branch); });
+            action->setCheckable(branch.current);
+            action->setChecked(branch.current);
+        }
+        menu->popup(m_branches->mapToGlobal(QPoint(0, m_branches->height())));
+    });
+}
+
+void GitPanel::switchTo(const GitBranch &branch)
+{
+    if (branch.current)
+        return;
+    QStringList arguments = {QStringLiteral("switch")};
+    if (branch.remote)
+        arguments << QStringLiteral("--track"); // creates a local branch of the same name
+    command(arguments << branch.name, [this] { emit pulled(); });
+}
+
+void GitPanel::createBranch(const QString &name)
+{
+    const QString branch = name.simplified().replace(u' ', u'-');
+    if (!branch.isEmpty())
+        command({QStringLiteral("switch"), QStringLiteral("-c"), branch});
+}
+
+void GitPanel::askForBranch()
+{
+    auto *dialog = new QInputDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::WindowModal);
+    dialog->setWindowTitle(tr("New Branch"));
+    dialog->setLabelText(tr("Name of the new branch, which starts from here:"));
+    connect(dialog, &QInputDialog::textValueSelected, this, &GitPanel::createBranch);
+    dialog->open();
 }

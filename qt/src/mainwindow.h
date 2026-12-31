@@ -7,6 +7,7 @@
 #include <QTimer>
 
 class CodeEditor;
+class DiffView;
 class FileTree;
 class FindBar;
 class GitPanel;
@@ -79,6 +80,8 @@ private:
     void updateNotice();
     bool closeEditor(CodeEditor *editor);
     void removeEditor(CodeEditor *editor);
+    void closeTab(int index);
+    void showChanges(const QString &path);
     static Intellisense *intellisense(const CodeEditor *editor);
     // Asks about unsaved changes; false means cancel.
     bool confirmUnsaved(const QList<CodeEditor *> &editors);
@@ -128,6 +131,7 @@ private:
     QTabWidget *m_tabs;
     QTabWidget *m_sidebar;
     GitPanel *m_git;
+    DiffView *m_diff; // in a tab while it is used
     SearchPanel *m_search;
     FindBar *m_findBar;
     RunController *m_run;

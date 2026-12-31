@@ -15,6 +15,7 @@ qt_add_library(fidecore STATIC
   src/browsermodule.cpp src/browsermodule.h
   src/codeeditor.cpp src/codeeditor.h
   src/devices.cpp src/devices.h
+  src/diffview.cpp src/diffview.h
   src/emulatorclient.cpp src/emulatorclient.h
   src/emulatorpanel.cpp src/emulatorpanel.h
   src/filetree.cpp src/filetree.h

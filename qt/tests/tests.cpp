@@ -1,4 +1,5 @@
 #include "codeeditor.h"
+#include "diffview.h"
 #include "filetree.h"
 #include "findbar.h"
 #include "devices.h"
@@ -40,6 +41,7 @@
 #include <QPushButton>
 #include <QComboBox>
 #include <QSignalSpy>
+#include <QMenu>
 #include <QMessageBox>
 #include <QTabWidget>
 #include <QScopeGuard>
@@ -1642,6 +1644,117 @@ private slots:
         QTRY_VERIFY(letters.isEmpty());
         QCOMPARE(git({QStringLiteral("log"), QStringLiteral("--format=%s")}), QStringLiteral("It's \"quoted\" $HOME"));
         QCOMPARE(git({QStringLiteral("show"), QStringLiteral("--name-only"), QStringLiteral("--format=")}), QStringLiteral("sub/a b.txt"));
+    }
+
+    void diffParsing()
+    {
+        const QList<DiffLine> lines = DiffLine::parse(QStringLiteral(
+            "diff --git a/a b/a\nindex 1..2 100644\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n x\r\n--- old\n+++ new\n y\n"
+            "\\ No newline at end of file\n@@ -20 +20,2 @@ void f()\n-1\n+1\n+2\n"));
+        QStringList kinds;
+        for (const DiffLine &line : lines)
+            kinds << QString::number(line.kind) + u' ' + line.text + u' ' + QString::number(line.line);
+        QCOMPARE(kinds, QStringList({"3 @@ 1 @@ 0", "0  x 0", "2 --- old 1", "1 +++ new 1", "0  y 2",
+                                     "4 No newline at end of file -1", "3 @@ 20 @@ void f() 19", "2 -1 19", "1 +1 19", "1 +2 20"}));
+        QCOMPARE(DiffLine::parse(QStringLiteral("diff --git a/a b/a\nBinary files a/a and b/a differ\n")).size(), 1);
+        QVERIFY(DiffLine::parse({}).isEmpty());
+    }
+
+    void gitBranchParsing()
+    {
+        const QList<GitBranch> branches = GitBranch::parse(
+            "*refs/heads/main\n refs/heads/fix/a\n refs/remotes/origin/HEAD\n refs/remotes/origin/main\n refs/remotes/origin/fix/b\n");
+        QCOMPARE(branches.size(), 3);
+        QCOMPARE(branches[0].name, QStringLiteral("main"));
+        QVERIFY(branches[0].current && !branches[1].current);
+        QCOMPARE(branches[1].name, QStringLiteral("fix/a"));
+        QCOMPARE(branches[2].name, QStringLiteral("origin/fix/b"));
+        QVERIFY(branches[2].remote);
+    }
+
+    void gitChangesAndBranches()
+    {
+        if (Tools::find(QStringLiteral("git")).isEmpty())
+            QSKIP("needs git");
+        const auto run = [this](const QString &line) { return git(line.split(u' ')); };
+        write(QStringLiteral("p/[a].txt"), "one\ntwo\n");
+        write(QStringLiteral("p/a.txt"), "other\n");
+        run(QStringLiteral("init -q -b main"));
+        run(QStringLiteral("config user.name T"));
+        run(QStringLiteral("config user.email t@example.com"));
+        run(QStringLiteral("config commit.gpgsign false"));
+        run(QStringLiteral("config core.autocrlf false"));
+        // Settings of a downloaded repository must not start programs.
+        run(QStringLiteral("config diff.external false"));
+
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.show();
+        window.openProject(path(QStringLiteral("p")));
+        auto *panel = window.findChild<GitPanel *>();
+        auto *diff = window.findChild<DiffView *>();
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("editors"));
+        const QString file = path(QStringLiteral("p/[a].txt"));
+        const auto shows = [&](const QString &text) { return diff->toPlainText() == text; };
+        QTRY_COMPARE(panel->findChild<QTreeWidget *>()->topLevelItemCount(), 2);
+
+        // Before the first commit, and staged there
+        emit panel->changesRequested(file);
+        QCOMPARE(tabs->currentWidget(), diff);
+        QTRY_VERIFY(diff->toPlainText().endsWith(QStringLiteral("@@ 1 @@\n+one\n+two")));
+        run(QStringLiteral("add -A"));
+        panel->refresh();
+        QTest::qWait(500);
+        QVERIFY(diff->toPlainText().endsWith(QStringLiteral("@@ 1 @@\n+one\n+two")));
+        run(QStringLiteral("commit -q -m first"));
+        panel->refresh();
+        QTRY_VERIFY(shows(QStringLiteral("There are no changes to show.")));
+
+        // The tab follows what is saved. The name is no pattern, which would also show a.txt.
+        write(QStringLiteral("p/a.txt"), "changed\n");
+        write(QStringLiteral("p/[a].txt"), "one\n2\n");
+        panel->refresh();
+        QTRY_VERIFY(shows(QStringLiteral("@@ 1 @@\n one\n-two\n+2")));
+        diff->moveCursor(QTextCursor::End);
+        QTest::keyClick(diff, Qt::Key_Return);
+        QVERIFY(window.currentEditor());
+        QCOMPARE(window.currentEditor()->path(), file);
+        QCOMPARE(window.currentEditor()->cursorPosition(), QPoint(0, 1));
+        emit panel->changesRequested(file);
+        QCOMPARE(tabs->count(), 2);
+        QVERIFY(!window.currentEditor());
+        trigger(window, QStringLiteral("Close Tab"));
+        QCOMPARE(tabs->count(), 1);
+
+        // Branches. Open files follow.
+        panel->createBranch(QStringLiteral("my work"));
+        QTRY_COMPARE(run(QStringLiteral("branch --show-current")), QStringLiteral("my-work"));
+        run(QStringLiteral("commit -q -a -m second"));
+        QTRY_VERIFY(panel->findChild<QPushButton *>()->isEnabled());
+        const auto choose = [&](const QString &name) {
+            for (QPushButton *button : panel->findChildren<QPushButton *>())
+                if (button->text() == u"Branches")
+                    button->click();
+            QMenu *menu = nullptr;
+            QTRY_VERIFY((menu = panel->findChild<QMenu *>(QStringLiteral("branches"))));
+            for (QAction *action : menu->actions())
+                if (action->text() == name)
+                    action->trigger();
+            menu->close();
+            QTRY_VERIFY(!panel->findChild<QMenu *>(QStringLiteral("branches")));
+        };
+        choose(QStringLiteral("main"));
+        QTRY_COMPARE(run(QStringLiteral("branch --show-current")), QStringLiteral("main"));
+        QTRY_COMPARE(window.currentEditor()->text(), QStringLiteral("one\ntwo\n"));
+
+        // One that is only on a server
+        run(QStringLiteral("update-ref refs/remotes/origin/far refs/heads/my-work"));
+        run(QStringLiteral("remote add origin nowhere"));
+        QTest::qWait(500);
+        choose(QStringLiteral("origin/far"));
+        QTRY_COMPARE(run(QStringLiteral("branch --show-current")), QStringLiteral("far"));
+        QTRY_COMPARE(window.currentEditor()->text(), QStringLiteral("one\n2\n"));
+        window.close();
     }
 
     void newProjectValidation()

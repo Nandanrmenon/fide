@@ -30,6 +30,16 @@ struct GitStatus {
     static GitStatus parse(const QByteArray &output);
 };
 
+struct GitBranch {
+    QString name; // with the name of the remote if it is only there
+    bool remote = false;
+    bool current = false;
+
+    // The format parse() reads.
+    static QStringList arguments();
+    static QList<GitBranch> parse(const QByteArray &output);
+};
+
 class GitPanel : public QWidget
 {
     Q_OBJECT
@@ -42,10 +52,16 @@ public:
     // Reads the state again shortly; calls close together are combined.
     void refresh() { m_refresh.start(); }
     void commit(const QString &message);
+    // Answers with changesRead. The diff is empty if the file has no changes.
+    void readChanges(const QString &path);
+    void switchTo(const GitBranch &branch);
+    void createBranch(const QString &name);
 
 signals:
     void statusChanged(const QHash<QString, QChar> &byPath);
     void fileActivated(const QString &path);
+    void changesRequested(const QString &path);
+    void changesRead(const QString &path, const QString &diff);
     // Output of commands the user started.
     void output(const QString &text);
     // Files may have changed on disk.
@@ -59,6 +75,9 @@ private:
     void showStatus(const GitStatus &status, const QString &prefix);
     void setStaged(const QStringList &paths, bool staged);
     void updateButtons();
+    void showBranches();
+    void showMenu(QPoint position);
+    void askForBranch();
 
     QString m_root;
     QTimer m_refresh;
@@ -66,6 +85,7 @@ private:
     bool m_busy = false;
     bool m_filling = false;
     QLabel *m_branch;
+    QPushButton *m_branches;
     QLineEdit *m_message;
     QPushButton *m_commit;
     QPushButton *m_stageAll;

@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 
 #include "codeeditor.h"
+#include "diffview.h"
 #include "emulatorpanel.h"
 #include "filetree.h"
 #include "findbar.h"
@@ -64,7 +65,7 @@ QList<MainWindow *> mainWindows()
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), m_suggestion(new QFrame), m_suggestionText(new QLabel), m_notice(new QFrame), m_noticeText(new QLabel),
       m_noticeReload(new QPushButton), m_noticeKeep(new QPushButton), m_watcher(new QFileSystemWatcher(this)), m_tree(new FileTree), m_tabs(new QTabWidget), m_sidebar(new QTabWidget),
-      m_git(new GitPanel), m_search(new SearchPanel), m_findBar(new FindBar), m_run(new RunController(this)),
+      m_git(new GitPanel), m_diff(new DiffView(this)), m_search(new SearchPanel), m_findBar(new FindBar), m_run(new RunController(this)),
       m_side(new SidePanel),
       m_console(new OutputView(true)), m_output(new OutputView(false)), m_position(new QLabel),
       m_serverStatus(new QLabel), m_problemsButton(new QToolButton), m_problems(new QTreeWidget),
@@ -80,7 +81,8 @@ MainWindow::MainWindow(QWidget *parent)
     m_tabs->setMovable(true);
     m_tabs->setDocumentMode(true);
     connect(m_tabs, &QTabWidget::tabCloseRequested, this,
-            [this](int index) { closeEditor(qobject_cast<CodeEditor *>(m_tabs->widget(index))); });
+            &MainWindow::closeTab);
+    m_diff->hide();
     connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
         updateActions();
         m_findBar->setEditor(currentEditor());
@@ -240,6 +242,16 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(m_git, &GitPanel::statusChanged, m_tree, &FileTree::setGitStatus);
     connect(m_git, &GitPanel::fileActivated, this, &MainWindow::openFile);
+    connect(m_git, &GitPanel::changesRequested, this, &MainWindow::showChanges);
+    connect(m_git, &GitPanel::changesRead, this, [this](const QString &path, const QString &diff) {
+        if (path == m_diff->path())
+            m_diff->setDiff(diff);
+    });
+    connect(m_git, &GitPanel::statusChanged, this, [this] {
+        if (m_tabs->indexOf(m_diff) >= 0)
+            m_git->readChanges(m_diff->path());
+    });
+    connect(m_diff, &DiffView::lineActivated, this, &MainWindow::openLocation);
     connect(m_git, &GitPanel::pulled, this, &MainWindow::refreshProject);
     connect(m_git, &GitPanel::output, this, [this](const QString &text) {
         showPanel(m_output);
@@ -335,7 +347,7 @@ void MainWindow::createMenus()
     m_editorActions << add(file, tr("Save"), key(Qt::Key_S), [this] { saveCurrent(); });
     m_editorActions << add(file, tr("Save All"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S),
                            [this] { saveAll(); });
-    m_editorActions << add(file, tr("Close Tab"), key(Qt::Key_W), [this] { closeEditor(currentEditor()); });
+    add(file, tr("Close Tab"), key(Qt::Key_W), [this] { closeTab(m_tabs->currentIndex()); });
     add(file, tr("Close Project"), {}, [this] { close(); });
     file->addSeparator();
     add(file, tr("Quit"), key(Qt::Key_Q), [this] { quit(); })->setMenuRole(QAction::QuitRole);
@@ -547,6 +559,7 @@ bool MainWindow::openProject(const QString &path)
         for (CodeEditor *editor : editors()) {
             removeEditor(editor);
         }
+        closeTab(m_tabs->indexOf(m_diff));
     }
 
     stopServers();
@@ -760,7 +773,8 @@ QList<CodeEditor *> MainWindow::editors() const
 {
     QList<CodeEditor *> out;
     for (int i = 0; i < m_tabs->count(); ++i)
-        out << qobject_cast<CodeEditor *>(m_tabs->widget(i));
+        if (auto *editor = qobject_cast<CodeEditor *>(m_tabs->widget(i)))
+            out << editor;
     return out;
 }
 
@@ -949,6 +963,28 @@ bool MainWindow::closeEditor(CodeEditor *editor)
         return false;
     removeEditor(editor);
     return true;
+}
+
+void MainWindow::closeTab(int index)
+{
+    if (auto *editor = qobject_cast<CodeEditor *>(m_tabs->widget(index)))
+        closeEditor(editor);
+    else if (index >= 0)
+        m_tabs->removeTab(index);
+}
+
+void MainWindow::showChanges(const QString &path)
+{
+    m_diff->setPath(path);
+    const QString title = tr("Changes: %1").arg(QFileInfo(path).fileName()).replace(u'&', QStringLiteral("&&"));
+    int index = m_tabs->indexOf(m_diff);
+    if (index < 0)
+        index = m_tabs->addTab(m_diff, title);
+    m_tabs->setTabText(index, title);
+    m_tabs->setTabToolTip(index, QDir::toNativeSeparators(path) + u'\n' + tr("Double-click a line to open it"));
+    m_tabs->setCurrentIndex(index);
+    m_diff->setFocus();
+    m_git->readChanges(path);
 }
 
 void MainWindow::removeEditor(CodeEditor *editor)

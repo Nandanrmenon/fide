@@ -2549,7 +2549,8 @@ private slots:
 
         trigger(window, QStringLiteral("New Terminal"));
         QCOMPARE(panel->count(), 2);
-        panel->current()->send("exit\r");
+        // With a code, as the start files of a login shell may leave another one behind.
+        panel->current()->send("exit 0\r");
         QTRY_VERIFY2(panel->count() == 1, qPrintable(terminalState(panel->current()->text())));
         QVERIFY(panel->isVisible());
         QTRY_VERIFY(panel->current()->hasFocus());
@@ -2558,7 +2559,7 @@ private slots:
         QCOMPARE(panel->count(), 1);
         trigger(window, QStringLiteral("Terminal"));
         QCOMPARE(panel->count(), 1);
-        panel->current()->send("exit\r");
+        panel->current()->send("exit 0\r");
         QTRY_COMPARE(panel->count(), 0);
         QVERIFY(!panel->isVisible());
 

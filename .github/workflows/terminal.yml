@@ -1,0 +1,54 @@
+# Temporary: finds out why pasted text gets lost in a terminal on macOS.
+name: Terminal
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          cat > pty_try.py <<'EOF'
+          import fcntl, itertools, os, select, struct, subprocess, sys, termios, threading, time
+          FULL = "test -t 0 && test -t 1 && echo terminal; stty size; pwd -P; cat; echo end"
+          TEXTS = {"ascii": b"abc [201~ x\rnext\r", "umlaut": "gr\u00fc\u00df\rnext\r".encode(), "emoji": "\U0001F600\rnext\r".encode(),
+                   "all": "gr\u00fc\u00df [201~ \U0001F600\rnext\r".encode()}
+          def run(name, text, utf8, delay, command, chunk):
+              m, s = os.openpty()
+              os.set_blocking(m, False)
+              mode = termios.tcgetattr(s)
+              before = [hex(x) for x in mode[:4]]
+              if utf8:
+                  mode[0] |= 0x4000
+                  termios.tcsetattr(s, termios.TCSANOW, mode)
+              fcntl.ioctl(m, termios.TIOCSWINSZ, struct.pack("HHHH", 19, 64, 0, 0))
+              p = subprocess.Popen(["/bin/sh", "-c", command], stdin=s, stdout=s, stderr=s, start_new_session=True,
+                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+              os.close(s)
+              out = b""; sent = None; wrote = None; start = time.time(); seen = None
+              while time.time() - start < 4:
+                  if select.select([m], [], [], 0.02)[0]:
+                      try: out += os.read(m, 16384)
+                      except OSError as e: out += repr(e).encode(); break
+                  if seen is None and b"READY" in out.replace(os.path.realpath(".").encode(), b"READY"): seen = time.time()
+                  if seen and sent is None and time.time() - seen >= delay:
+                      sent = len(out)
+                      try: wrote = [os.write(m, text[i:i + chunk]) for i in range(0, len(text), chunk)]
+                      except OSError as e: wrote = repr(e)
+              p.kill(); os.close(m); p.wait()
+              tail = out[sent:] if sent is not None else b"?" + out
+              good = len(tail) == 2 * len(text.replace(b"\r", b"\r\n"))
+              return (f"{'ok  ' if good else 'LOST'} {name:7} utf8={utf8} delay={delay} chunk={chunk} "
+                      f"{'full' if command == FULL else 'cat '} wrote={str(wrote)[:30]} modes={before} -> {tail!r}")
+          jobs = [(n, t, u, d, c, k) for (n, t), u, d, c, k in itertools.product(TEXTS.items(), (True, False), (0, 1), (FULL, "pwd -P; cat"), (999, 1))]
+          results = [None] * len(jobs)
+          def work(i): results[i] = run(*jobs[i])
+          for at in range(0, len(jobs), 8):
+              ts = [threading.Thread(target=work, args=(i,)) for i in range(at, min(at + 8, len(jobs)))]
+              [t.start() for t in ts]; [t.join() for t in ts]
+          print("\n".join(results))
+          EOF
+          python3 pty_try.py

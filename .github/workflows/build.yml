@@ -171,8 +171,6 @@ jobs:
           "-DCMAKE_PREFIX_PATH=$PWD/../qt/$QT_VERSION/macos"
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure --parallel 2
-        env:
-          FIDE_DEBUG_TERMINAL: 1
       - name: Package
         run: bash packaging/macos.sh build dist
       - name: Install and start it

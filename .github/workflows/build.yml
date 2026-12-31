@@ -1,0 +1,115 @@
+# Builds, tests and packages Fide on every push, because GitHub does not limit the minutes of
+# public projects. Releases come from GitLab, see .gitlab-ci.yml; keep the steps the same.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push makes the older run pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: RPM
+            image: fedora:44
+            install: >-
+              dnf install -y --setopt=install_weak_deps=False cmake ninja-build gcc-c++ git rpm-build
+              qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwebengine-devel dejavu-sans-mono-fonts
+          - package: DEB
+            image: debian:trixie
+            install: >-
+              apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends
+              cmake ninja-build g++ git ca-certificates file dpkg-dev qt6-base-dev qt6-svg-dev qt6-svg-plugins
+              qt6-webengine-dev fonts-dejavu-core
+    steps:
+      - name: Install what the build needs
+        run: ${{ matrix.install }}
+      - uses: actions/checkout@v7
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+      - name: Package
+        run: |
+          mkdir -p dist
+          (cd build && cpack -G ${{ matrix.package }} -B "$PWD/../dist")
+          rm -rf dist/_CPack_Packages
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.package }}
+          path: dist/
+          retention-days: 7
+
+  windows:
+    name: Windows
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      QT_VERSION: "6.10.3"
+      AQT_VERSION: "3.3.0"
+      INNO_VERSION: "6.7.4"
+      INNO_SHA256: "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c"
+      # Compiles several files at once.
+      CL: /MP
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Qt
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install "aqtinstall==$env:AQT_VERSION"
+          python -m aqt install-qt windows desktop $env:QT_VERSION win64_msvc2022_64 -m qtwebengine qtwebchannel qtpositioning qtimageformats --outputdir C:\Qt
+          "C:\Qt\$env:QT_VERSION\msvc2022_64\bin" >> $env:GITHUB_PATH
+      - run: cmake -S . -B build -A x64 "-DCMAKE_PREFIX_PATH=C:/Qt/$env:QT_VERSION/msvc2022_64"
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --output-on-failure
+      # The browser module and what only it needs stay apart, because they are optional.
+      - name: Package
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake --install build --config Release --component app --prefix stage\app
+          cmake --install build --config Release --component browser --prefix stage\browser
+          windeployqt --release --no-translations --no-compiler-runtime stage\app\bin\fide.exe
+          windeployqt --release --no-translations --no-compiler-runtime stage\browser\bin\fide_browser.dll
+          $app = (Resolve-Path stage\app\bin).Path
+          $browser = (Resolve-Path stage\browser\bin).Path
+          Get-ChildItem $browser -Recurse -File |
+            Where-Object { Test-Path ($app + $_.FullName.Substring($browser.Length)) } |
+            Remove-Item
+          Invoke-WebRequest -OutFile inno.exe "https://github.com/jrsoftware/issrc/releases/download/is-$($env:INNO_VERSION.Replace('.', '_'))/innosetup-$env:INNO_VERSION.exe"
+          if ((Get-FileHash inno.exe -Algorithm SHA256).Hash -ne $env:INNO_SHA256) { throw "Inno Setup is not the expected file" }
+          Start-Process -Wait .\inno.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=C:\Inno"
+          $version = [regex]::Match((Get-Content -Raw CMakeLists.txt), 'project\(fide VERSION ([\d.]+)').Groups[1].Value
+          C:\Inno\ISCC.exe /Qp "/DVersion=$version" "/DStage=$PWD\stage" "/DOutput=$PWD\dist" packaging\fide.iss
+      # Whether it starts without the Qt of this computer.
+      - name: Install and start it
+        run: |
+          $setup = Start-Process -Wait -PassThru (Get-Item dist\fide-*-setup.exe).FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/TYPE=full", "/DIR=C:\FideTest"
+          if ($setup.ExitCode) { throw "The installer failed with $($setup.ExitCode)" }
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          $fide = Start-Process -PassThru C:\FideTest\fide.exe
+          Start-Sleep 8
+          if ($fide.HasExited) { throw "The installed Fide ended with $($fide.ExitCode)" }
+          Stop-Process $fide
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Windows
+          path: dist/
+          retention-days: 7

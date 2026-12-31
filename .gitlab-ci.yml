@@ -1,14 +1,12 @@
-# Builds, tests and packages Fide on every platform it supports.
-# Pushing a tag such as v2.0.0 also publishes the packages as a GitLab release.
+# Pushing a tag such as v2.0.0 builds, tests and packages Fide on every platform it supports,
+# and publishes the packages as a GitLab release. GitLab limits the minutes, so other pushes
+# are built on GitHub, see .github/workflows/build.yml; keep the steps the same.
 stages: [check, build, release]
 
 workflow:
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
-      when: never
-    - if: $CI_COMMIT_BRANCH
     - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "web" # started by hand
 
 variables:
   # The newest that aqtinstall 3.3.0 finds for Windows.

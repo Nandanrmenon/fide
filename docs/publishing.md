@@ -10,7 +10,7 @@ The GitLab project and its Pages have to be public, or nobody else can download 
 ## Publish a version
 
 1. Set the version in `CMakeLists.txt`, in the line `project(fide VERSION …)`. Commit and push.
-2. Wait for the pipeline. Download the installer from the `windows` job and try it.
+2. Wait for the *Build* workflow of this commit on [GitHub](https://github.com/Nandanrmenon/fide/actions). Download the installer from its *Windows* artifact and try it. GitLab only builds tags, because its minutes are limited; one release takes about 35.
 3. Push a tag with the same version:
 
    ```bash

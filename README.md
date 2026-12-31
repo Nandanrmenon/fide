@@ -14,7 +14,7 @@ Fide is a simple code editor for Linux and Windows that plugins turn into an IDE
 ## Features
 
 - **Editor:** syntax highlighting, find and replace, automatic saving, and a light and a dark theme.
-- **Files and search:** a file tree, go to file, and search and replace in the whole project.
+- **Files and search:** a file tree, go to file, and search and replace in the whole project. Images open in a viewer.
 - **Git:** see changes, commit, pull, push, and create or switch branches.
 - **Terminal:** your own shell in the project folder.
 - **Code help:** completion, errors, formatting, renaming, and finding definitions and references, through language servers. Fide can install some of them for you.

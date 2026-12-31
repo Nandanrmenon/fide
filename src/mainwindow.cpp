@@ -6,6 +6,7 @@
 #include "filetree.h"
 #include "findbar.h"
 #include "gitpanel.h"
+#include "imageview.h"
 #include "intellisense.h"
 #include "languages.h"
 #include "managedservers.h"
@@ -90,6 +91,8 @@ MainWindow::MainWindow(QWidget *parent)
         m_findBar->setEditor(currentEditor());
         if (CodeEditor *editor = currentEditor())
             editor->setFocus();
+        else if (auto *image = qobject_cast<ImageView *>(m_tabs->currentWidget()))
+            image->setFocus();
         suggestPlugins();
         updateNotice();
     });
@@ -255,6 +258,7 @@ MainWindow::MainWindow(QWidget *parent)
     showProblems();
 
     connect(m_tree, &FileTree::fileActivated, this, &MainWindow::openFile);
+    connect(m_tree, &FileTree::imageRequested, this, &MainWindow::showImage);
     connect(m_tree, &FileTree::createRequested, this, &MainWindow::createItem);
     connect(m_tree, &FileTree::renameRequested, this, &MainWindow::renameItem);
     connect(m_tree, &FileTree::deleteRequested, this, &MainWindow::deleteItem);
@@ -592,6 +596,8 @@ bool MainWindow::openProject(const QString &path)
         for (CodeEditor *editor : editors()) {
             removeEditor(editor);
         }
+        for (ImageView *image : images())
+            removeImage(image);
         closeTab(m_tabs->indexOf(m_diff));
     }
 
@@ -614,8 +620,9 @@ bool MainWindow::openProject(const QString &path)
         if (editor && state.cursors.contains(file))
             editor->setCursorPosition(state.cursors[file]);
     }
-    if (CodeEditor *active = editorFor(state.activeFile))
-        m_tabs->setCurrentWidget(active);
+    for (int i = 0; i < m_tabs->count(); ++i)
+        if (!state.activeFile.isEmpty() && tabPath(i) == state.activeFile)
+            m_tabs->setCurrentIndex(i);
     updateActions();
     m_git->setRoot(project);
     m_search->setRoot(project);
@@ -691,12 +698,12 @@ void MainWindow::saveWorkspace() const
     if (m_project.isEmpty())
         return;
     Settings::Workspace state;
-    for (const CodeEditor *editor : editors()) {
-        state.openFiles << editor->path();
+    for (int i = 0; i < m_tabs->count(); ++i)
+        if (const QString path = tabPath(i); !path.isEmpty() && !state.openFiles.contains(path))
+            state.openFiles << path;
+    for (const CodeEditor *editor : editors())
         state.cursors[editor->path()] = editor->cursorPosition();
-    }
-    if (const CodeEditor *editor = currentEditor())
-        state.activeFile = editor->path();
+    state.activeFile = tabPath(m_tabs->currentIndex());
     state.expandedFolders = m_tree->expandedFolders();
     Settings::saveWorkspace(m_project, state);
 }
@@ -748,9 +755,13 @@ void MainWindow::watchFiles()
 {
     // A file that is replaced, as most programs do to save, is not watched any longer.
     QStringList wanted, extra = m_watcher->files();
-    for (const CodeEditor *editor : editors())
-        if (!extra.removeOne(editor->path()) && QFileInfo::exists(editor->path()))
-            wanted << editor->path();
+    QSet<QString> open;
+    for (int i = 0; i < m_tabs->count(); ++i)
+        if (const QString path = tabPath(i); !path.isEmpty())
+            open << path;
+    for (const QString &path : std::as_const(open))
+        if (!extra.removeOne(path) && QFileInfo::exists(path))
+            wanted << path;
     if (!extra.isEmpty())
         m_watcher->removePaths(extra);
     if (!wanted.isEmpty())
@@ -776,6 +787,8 @@ void MainWindow::checkFiles()
         if (QFileInfo(editor->path()).path() == m_project)
             m_run->setProject(Project::detect(m_project));
     }
+    for (ImageView *image : images())
+        image->checkDisk();
     updateNotice();
 }
 
@@ -839,6 +852,10 @@ CodeEditor *MainWindow::openFile(const QString &path)
     QString error;
     if (!editor->load(&error)) {
         delete editor;
+        if (ImageView::isImage(path)) {
+            showImage(path);
+            return nullptr;
+        }
         showError(tr("Could not open %1").arg(QFileInfo(path).fileName()), error);
         return nullptr;
     }
@@ -858,6 +875,54 @@ CodeEditor *MainWindow::openFile(const QString &path)
     m_tabs->setCurrentIndex(index);
     watchFiles();
     return editor;
+}
+
+QList<ImageView *> MainWindow::images() const
+{
+    QList<ImageView *> out;
+    for (int i = 0; i < m_tabs->count(); ++i)
+        if (auto *image = qobject_cast<ImageView *>(m_tabs->widget(i)))
+            out << image;
+    return out;
+}
+
+QString MainWindow::tabPath(int index) const
+{
+    if (const auto *editor = qobject_cast<CodeEditor *>(m_tabs->widget(index)))
+        return editor->path();
+    if (const auto *image = qobject_cast<ImageView *>(m_tabs->widget(index)))
+        return image->path();
+    return {};
+}
+
+void MainWindow::showImage(const QString &path)
+{
+    for (ImageView *image : images())
+        if (image->path() == path)
+            return m_tabs->setCurrentWidget(image);
+    auto *image = new ImageView(path);
+    QString error;
+    if (!image->load(&error)) {
+        delete image;
+        showError(tr("Could not open %1").arg(QFileInfo(path).fileName()), error);
+        return;
+    }
+    connect(image, &ImageView::changed, this, [this, image] {
+        if (image == m_tabs->currentWidget())
+            updateActions();
+    });
+    const int index = m_tabs->addTab(image, QFileInfo(path).fileName().replace(u'&', QStringLiteral("&&")));
+    m_tabs->setTabToolTip(index, QDir::toNativeSeparators(path) + u'\n'
+                                     + tr("Ctrl+wheel, + and - zoom, 0 fits it, 1 shows the real size"));
+    m_tabs->setCurrentIndex(index);
+    watchFiles();
+}
+
+void MainWindow::removeImage(ImageView *image)
+{
+    m_tabs->removeTab(m_tabs->indexOf(image));
+    image->deleteLater();
+    watchFiles();
 }
 
 void MainWindow::setUpIntellisense(CodeEditor *editor)
@@ -892,6 +957,9 @@ void MainWindow::updateActions()
     QStringList title;
     if (editor)
         title << QFileInfo(editor->path()).fileName() + QStringLiteral("[*]");
+    const auto *image = qobject_cast<ImageView *>(m_tabs->currentWidget());
+    if (image)
+        title << QFileInfo(image->path()).fileName();
     if (!m_project.isEmpty())
         title << QDir(m_project).dirName();
     title << QStringLiteral("Fide");
@@ -899,7 +967,8 @@ void MainWindow::updateActions()
     setWindowModified(editor && editor->document()->isModified());
     updateServerStatus();
     const QPoint position = editor ? editor->cursorPosition() : QPoint();
-    m_position->setText(editor ? tr("Ln %1, Col %2").arg(position.y() + 1).arg(position.x() + 1) : QString());
+    m_position->setText(editor ? tr("Ln %1, Col %2").arg(position.y() + 1).arg(position.x() + 1)
+                               : image ? image->description() : QString());
 }
 
 bool MainWindow::save(CodeEditor *editor, bool automatic)
@@ -1007,6 +1076,8 @@ void MainWindow::closeTab(int index)
 {
     if (auto *editor = qobject_cast<CodeEditor *>(m_tabs->widget(index)))
         closeEditor(editor);
+    else if (auto *image = qobject_cast<ImageView *>(m_tabs->widget(index)))
+        removeImage(image);
     else if (index >= 0)
         m_tabs->removeTab(index);
 }
@@ -1255,9 +1326,9 @@ void MainWindow::quickOpen()
 {
     // The other open files first, so that Return goes back and forth between two.
     QStringList first;
-    for (const CodeEditor *editor : editors())
-        if (editor != currentEditor())
-            first << editor->path();
+    for (int i = 0; i < m_tabs->count(); ++i)
+        if (const QString path = tabPath(i); i != m_tabs->currentIndex() && !path.isEmpty())
+            first << path;
     m_quickOpen->open(m_project, first);
 }
 
@@ -1392,6 +1463,16 @@ void MainWindow::renameItem(const QString &path)
         if (CodeEditor *reopened = openFile(newPath))
             reopened->setCursorPosition(cursor);
     }
+    for (ImageView *image : images()) {
+        if (!isWithin(image->path(), path))
+            continue;
+        image->setPath(target + image->path().mid(path.size()));
+        const int index = m_tabs->indexOf(image);
+        m_tabs->setTabText(index, QFileInfo(image->path()).fileName().replace(u'&', QStringLiteral("&&")));
+        m_tabs->setTabToolTip(index, QDir::toNativeSeparators(image->path()));
+    }
+    watchFiles();
+    updateActions();
     m_tree->refresh();
     m_git->refresh();
 }
@@ -1415,6 +1496,9 @@ void MainWindow::deleteItem(const QString &path)
             removeEditor(editor);
         }
     }
+    for (ImageView *image : images())
+        if (isWithin(image->path(), path))
+            removeImage(image);
     m_tree->refresh();
     m_git->refresh();
 }

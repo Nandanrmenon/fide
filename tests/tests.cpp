@@ -7,6 +7,7 @@
 #include "emulatorclient.h"
 #include "gitpanel.h"
 #include "highlighter.h"
+#include "imageview.h"
 #include "intellisense.h"
 #include "lspclient.h"
 #include "mainwindow.h"
@@ -268,6 +269,75 @@ private slots:
         QString error;
         QVERIFY(!TextFile::load(path(QStringLiteral("zero")), &file, &error));
         QVERIFY(!TextFile::load(path(QStringLiteral("latin1")), &file, &error));
+    }
+
+    void imagesOpenInTabs()
+    {
+        QDir().mkpath(path(QStringLiteral("p")));
+        QImage image(400, 200, QImage::Format_ARGB32);
+        image.fill(Qt::red);
+        const QString file = path(QStringLiteral("p/a.png"));
+        QVERIFY(image.save(file));
+        write(QStringLiteral("p/b.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='20'/>");
+        MainWindow::languageServersEnabled = false;
+        const auto open = [&](MainWindow &window) {
+            window.setAttribute(Qt::WA_DeleteOnClose, false);
+            window.show();
+            window.openProject(path(QStringLiteral("p")));
+        };
+        {
+            MainWindow window;
+            open(window);
+            QVERIFY(window.openFile(path(QStringLiteral("p/b.svg")))); // is text
+            QVERIFY(!window.openFile(file));
+            QVERIFY(!window.openFile(file)); // the same tab again
+            auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("editors"));
+            QCOMPARE(tabs->count(), 2);
+            auto *view = qobject_cast<ImageView *>(tabs->currentWidget());
+            QVERIFY(view);
+            QCOMPARE(view->imageSize(), QSize(400, 200));
+            QVERIFY(window.windowTitle().startsWith(u"a.png"));
+            // Another program changes it.
+            QVERIFY(image.scaled(300, 300).save(file));
+            QTRY_COMPARE(view->imageSize(), QSize(300, 300));
+            QVERIFY(window.close());
+        }
+        MainWindow window;
+        open(window);
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("editors"));
+        QCOMPARE(tabs->count(), 2);
+        QVERIFY(qobject_cast<ImageView *>(tabs->currentWidget()));
+        trigger(window, QStringLiteral("Close Tab"));
+        QCOMPARE(tabs->count(), 1);
+        QVERIFY(window.close());
+    }
+
+    void imagesZoom()
+    {
+        QImage image(400, 200, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QVERIFY(image.save(path(QStringLiteral("a.png"))));
+        ImageView view(path(QStringLiteral("a.png")));
+        view.resize(200, 200);
+        view.show();
+        QString error;
+        QVERIFY2(view.load(&error), qPrintable(error));
+        QCOMPARE(view.scale(), 0.5);
+        QCOMPARE(view.horizontalScrollBar()->maximum(), 0);
+        QTest::keyClick(&view, Qt::Key_1);
+        QCOMPARE(view.scale(), 1.0);
+        QCOMPARE(view.horizontalScrollBar()->value(), view.horizontalScrollBar()->maximum() / 2);
+        QTest::keyClick(&view, Qt::Key_0);
+        QCOMPARE(view.scale(), 0.5);
+
+        write(QStringLiteral("bad.png"), QByteArray("\x89PNG\r\n\x1a\n\0\0", 10));
+        ImageView bad(path(QStringLiteral("bad.png")));
+        QVERIFY(!bad.load(&error));
+        QVERIFY(!error.isEmpty());
+        write(QStringLiteral("b.svg"), "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='20'/>");
+        ImageView drawing(path(QStringLiteral("b.svg")));
+        QVERIFY2(drawing.load(&error), qPrintable(error));
+        QCOMPARE(drawing.imageSize(), QSize(10, 20));
     }
 
     void typing()

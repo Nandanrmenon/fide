@@ -28,6 +28,7 @@ public:
 
 signals:
     void fileActivated(const QString &path);
+    void imageRequested(const QString &path);
     void createRequested(const QString &folder, bool isFolder);
     void renameRequested(const QString &path);
     void deleteRequested(const QString &path);

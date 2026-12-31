@@ -238,6 +238,9 @@ void FileTree::showMenu(const QPoint &position)
     menu.addAction(tr("New Folder…"), this, [&] { emit createRequested(folder, true); });
     if (!path.isEmpty()) {
         menu.addSeparator();
+        // Other images open as such anyway.
+        if (path.endsWith(u".svg", Qt::CaseInsensitive))
+            menu.addAction(tr("View as Image"), this, [&] { emit imageRequested(path); });
         menu.addAction(tr("Rename…"), this, [&] { emit renameRequested(path); });
         menu.addAction(tr("Delete…"), this, [&] { emit deleteRequested(path); });
     }

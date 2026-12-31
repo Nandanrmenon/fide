@@ -11,6 +11,7 @@ class DiffView;
 class FileTree;
 class FindBar;
 class GitPanel;
+class ImageView;
 class Intellisense;
 class OutputView;
 class QFileSystemWatcher;
@@ -40,6 +41,7 @@ public:
     bool openProject(const QString &path);
     // Creates a project and opens it if that worked.
     void createProject(const NewProject &project);
+    // Images are shown in a tab too, but only an editor is returned.
     CodeEditor *openFile(const QString &path);
     CodeEditor *currentEditor() const;
     QString project() const { return m_project; }
@@ -68,6 +70,11 @@ private:
 
     QList<CodeEditor *> editors() const;
     CodeEditor *editorFor(const QString &path) const;
+    QList<ImageView *> images() const;
+    void showImage(const QString &path);
+    void removeImage(ImageView *image);
+    // Of the editor or image in a tab, empty for others.
+    QString tabPath(int index) const;
     bool save(CodeEditor *editor, bool automatic = false);
     void saveAll();
     // Saves the current file for the user, formatted first if they want that.

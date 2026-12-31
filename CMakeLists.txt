@@ -24,6 +24,7 @@ qt_add_library(fidecore STATIC
   src/gitpanel.cpp src/gitpanel.h
   src/highlighter.cpp src/highlighter.h
   src/icons.cpp src/icons.h
+  src/imageview.cpp src/imageview.h
   src/intellisense.cpp src/intellisense.h
   src/languages.cpp src/languages.h
   src/lspclient.cpp src/lspclient.h
@@ -163,7 +164,7 @@ set(CPACK_DEBIAN_PACKAGE_SECTION devel)
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_DEBIAN_APP_PACKAGE_NAME fide)
 set(CPACK_DEBIAN_APP_PACKAGE_DEPENDS qt6-svg-plugins)
-set(CPACK_DEBIAN_APP_PACKAGE_RECOMMENDS "git, qt6-wayland")
+set(CPACK_DEBIAN_APP_PACKAGE_RECOMMENDS "git, qt6-image-formats-plugins, qt6-wayland")
 set(CPACK_DEBIAN_APP_PACKAGE_SUGGESTS fide-browser)
 set(CPACK_DEBIAN_BROWSER_PACKAGE_NAME fide-browser)
 set(CPACK_DEBIAN_BROWSER_PACKAGE_DEPENDS "fide (= ${PROJECT_VERSION})")
@@ -173,7 +174,7 @@ set(CPACK_RPM_MAIN_COMPONENT app)
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_PACKAGE_LICENSE GPL-3.0-only)
 set(CPACK_RPM_APP_PACKAGE_SUMMARY "Simple code editor that grows with plugins")
-set(CPACK_RPM_APP_PACKAGE_RECOMMENDS git-core)
+set(CPACK_RPM_APP_PACKAGE_RECOMMENDS "git-core, qt6-qtimageformats")
 set(CPACK_RPM_APP_PACKAGE_SUGGESTS fide-browser)
 set(CPACK_RPM_BROWSER_PACKAGE_NAME fide-browser)
 set(CPACK_RPM_BROWSER_PACKAGE_SUMMARY "Built-in browser for Fide")

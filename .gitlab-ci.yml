@@ -75,7 +75,7 @@ windows:
     - $ErrorActionPreference = "Stop"
     - $PSNativeCommandUseErrorActionPreference = $true
     - python -m pip install "aqtinstall==$env:AQT_VERSION"
-    - python -m aqt install-qt windows desktop $env:QT_VERSION win64_msvc2022_64 -m qtwebengine qtwebchannel qtpositioning --outputdir C:\Qt
+    - python -m aqt install-qt windows desktop $env:QT_VERSION win64_msvc2022_64 -m qtwebengine qtwebchannel qtpositioning qtimageformats --outputdir C:\Qt
     - if ($LASTEXITCODE) { exit $LASTEXITCODE }
     - $env:PATH = "C:\Qt\$env:QT_VERSION\msvc2022_64\bin;$env:PATH"
     - cmake -S . -B build -A x64 "-DCMAKE_PREFIX_PATH=C:/Qt/$env:QT_VERSION/msvc2022_64"
@@ -126,7 +126,7 @@ macos:
   script:
     - python3 -m venv venv && . venv/bin/activate
     - pip install "aqtinstall==$AQT_VERSION" cmake ninja
-    - python -m aqt install-qt mac desktop "$QT_VERSION" clang_64 -m qtwebengine qtwebchannel qtpositioning --outputdir "$PWD/qt-sdk"
+    - python -m aqt install-qt mac desktop "$QT_VERSION" clang_64 -m qtwebengine qtwebchannel qtpositioning qtimageformats --outputdir "$PWD/qt-sdk"
     - export PATH="$PWD/qt-sdk/$QT_VERSION/macos/bin:$PATH"
     - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/qt-sdk/$QT_VERSION/macos"
     - cmake --build build

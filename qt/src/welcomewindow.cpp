@@ -2,6 +2,7 @@
 
 #include "mainwindow.h"
 #include "newprojectdialog.h"
+#include "pluginsdialog.h"
 #include "settings.h"
 
 #include <QApplication>
@@ -31,7 +32,7 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
     big.setBold(true);
     title->setFont(big);
     title->setAlignment(Qt::AlignCenter);
-    auto *subtitle = new QLabel(tr("A lightweight IDE for Flutter and everything else"));
+    auto *subtitle = new QLabel(tr("A simple editor that plugins turn into your IDE"));
     subtitle->setAlignment(Qt::AlignCenter);
 
     auto *openButton = new QPushButton(tr("Open Folder…"));
@@ -97,6 +98,9 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
     buttons->addWidget(newButton);
     buttons->addWidget(openButton);
     layout->addLayout(buttons);
+    auto *plugins = new QPushButton(tr("Plugins…"));
+    connect(plugins, &QPushButton::clicked, this, [this] { PluginsDialog::manage(this); });
+    layout->addWidget(plugins);
     layout->addSpacing(12);
     layout->addWidget(new QLabel(tr("Recent projects")));
     layout->addWidget(m_recent, 1);

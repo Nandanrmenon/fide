@@ -1,0 +1,15 @@
+{
+  "id": "flask",
+  "name": "Flask",
+  "version": "1.0.0",
+  "description": "Flask servers in debug mode",
+  "category": "Frameworks",
+  "requires": ["python"],
+  "projects": [
+    {
+      "name": "Flask",
+      "when": {"contains": {"files": ["requirements.txt", "pyproject.toml"], "pattern": "(?i)flask"}},
+      "run": [{"name": "flask run", "command": "python -m flask run --debug"}]
+    }
+  ]
+}

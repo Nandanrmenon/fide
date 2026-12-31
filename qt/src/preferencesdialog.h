@@ -17,6 +17,6 @@ private:
     void set(const QString &key, const QJsonValue &value);
     QWidget *appearancePage();
     QWidget *editorPage();
-    QWidget *flutterPage();
+    QWidget *programsPage();
     QWidget *languagesPage();
 };

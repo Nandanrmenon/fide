@@ -1,6 +1,6 @@
 #pragma once
 
-#include "flutterdevices.h"
+#include "devices.h"
 #include "processrunner.h"
 #include "project.h"
 
@@ -37,7 +37,7 @@ public:
 
     using Done = std::function<void(bool ok)>;
     bool runTask(const Command &command, Done done = {});
-    // Hot reloads a running Flutter app after a source file was saved.
+    // Reloads a running app that supports it after a source file was saved.
     void fileSaved(const QString &path);
 
     std::function<QString()> currentFile;
@@ -53,20 +53,22 @@ signals:
     void editCommandsRequested();
 
 private:
-    enum Target { FlutterApp = -1, CurrentFile = -2 }; // otherwise an index in m_project.runs
+    static constexpr int kCurrentFile = -1; // otherwise an index in m_project.runs
 
+    // The chosen run command, or null for the current file.
+    const Command *target() const;
+    void targetChanged();
     void fillProjectMenu();
-    void runCommand(const Command &command);
-    void runFlutter(const QString &device);
+    void start(const Command &command);
+    void startOn(const QString &device);
     void runCurrentFile();
-    void launchEmulator(const FlutterDevice &emulator);
+    void launchEmulator(const Device &emulator);
     void showDevices();
     void updateActions();
-    void hotReload(bool restart);
-    void promptBuild();
-    void promptAddPackage();
+    void sendControl(const QString &name);
+    // Asks for the values a task needs, then runs it.
+    void promptTask(const Command &command);
     void promptCommand();
-    bool isFlutter() const { return !m_project.flutterRoot.isEmpty(); }
 
     QWidget *m_window;
     Project m_project;
@@ -74,14 +76,14 @@ private:
     ProcessRunner m_task;
     Done m_taskDone;
     QString m_taskName;
-    FlutterDevices m_devices;
+    Devices m_devices;
 
     QToolBar *m_toolBar;
     QComboBox *m_targets;
     QComboBox *m_deviceList;
-    QComboBox *m_modes;
     QAction *m_deviceItem;
-    QAction *m_modeItem;
+    QHash<QString, QComboBox *> m_options; // of the chosen command, such as the build mode
+    QList<QAction *> m_optionItems;
     QAction *m_runAction;
     QAction *m_stopAction;
     QAction *m_reloadAction;
@@ -89,7 +91,7 @@ private:
     QAction *m_cancelAction;
     QMenu *m_menu = nullptr;
 
-    bool m_flutterRunning = false;
+    QJsonObject m_controls; // of the running command
     bool m_reloadReady = false;
     QString m_recentOutput;
     QTimer m_reloadTimer;

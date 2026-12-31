@@ -68,13 +68,13 @@ npm start
 
 ### Qt version (in progress)
 
-A cross-platform port to C++ and Qt 6 lives in [`qt/`](qt/). It is not limited to Flutter:
+A cross-platform port to C++ and Qt 6 lives in [`qt/`](qt/). The base app is a simple editor with a file tree, search and replace, Git, and your own run commands. Everything else is a plugin:
 
-- **Projects:** Fide recognises Flutter, Dart, Node.js (React, Next.js, Vue, Svelte, Angular, …), Python (Django, FastAPI, Flask), Rust, Go, .NET, Java and Kotlin (Gradle, Maven, Spring Boot, Android), PHP (Laravel), Ruby (Rails), CMake and Make, and offers matching run commands and tasks.
+- **Install what you need:** *Edit > Plugins…* has Flutter, React, Next.js, Vue, Svelte, Angular, Django, FastAPI, Laravel, Rails, Spring Boot, Rust, Go, C++, .NET and more. When you open a project or file that a plugin fits, Fide offers to install it.
+- **What a plugin adds:** highlighting, language servers, run commands, tasks and project templates. The Flutter plugin also adds devices, emulators, hot reload and hot restart.
+- **Write your own:** a plugin is a single JSON file. See [the plugin guide](qt/docs/plugins.md).
+- **Language servers and SDKs** are installed separately. *Preferences > Languages* and *Preferences > Programs* show what was found.
 - **Your own commands:** *Project > Edit Project Commands* creates a `.fide.json` with extra `run` and `tasks` entries.
-- **Languages:** completion, errors, hover and navigation come from language servers, which you install separately. *Preferences > Languages* shows which ones were found and how to get the others.
-- **Flutter:** device and emulator selection, build modes, hot reload and hot restart.
-- **Also:** Git staging, commit, pull and push; find and replace in the current file and in the whole project.
 
 The terminal is still only in the GTK version, and there is no debugger yet.
 

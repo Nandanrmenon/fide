@@ -1,0 +1,29 @@
+{
+  "id": "shell",
+  "name": "Shell",
+  "version": "1.0.0",
+  "description": "Shell scripts",
+  "category": "Languages",
+  "languages": [
+    {
+      "id": "shellscript",
+      "name": "Shell",
+      "suffixes": ["sh", "bash", "zsh"],
+      "fileNames": ["PKGBUILD", ".bashrc", ".zshrc"],
+      "lineComment": "#",
+      "multilineQuotes": "'\"",
+      "commentAfterSpace": true,
+      "server": "bash",
+      "interpreter": "bash",
+      "keywords": "case do done elif else esac exit export fi for function if in local readonly return set shift source then trap unset until while"
+    }
+  ],
+  "servers": [
+    {
+      "commands": ["bash-language-server start"],
+      "id": "bash",
+      "install": "npm install -g bash-language-server",
+      "name": "Shell"
+    }
+  ]
+}

@@ -1,10 +1,14 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QList>
 #include <QString>
 #include <QStringList>
 
-// What Fide knows about a language. Adding one means adding a row in languages.cpp.
+#include <memory>
+
+// What Fide knows about a language. All of it comes from plugins, apart from a few simple
+// file types in plugins/base.json.
 struct LanguageInfo {
     enum class Grammar { Plain, Generic, Dart, Yaml, Json, Xml, Markdown };
 
@@ -17,10 +21,19 @@ struct LanguageInfo {
     QString blockOpen;
     QString blockClose;
     QString multilineQuotes; // quote characters whose strings may span lines
+    bool tripleSingleQuotes = false; // ''' starts a string
+    bool ignoreCase = false; // of keywords
+    bool lifetimes = false; // 'a without a closing quote, as in Rust
+    bool commentAfterSpace = false; // the comment marker only counts after a space, as in shells
     QStringList keywords;
-    QString server;      // key of its language server
+    QString server;      // id of its language server
     QString interpreter; // runs a single file, if there is one
+
+    static LanguageInfo fromJson(const QJsonObject &json);
+    bool matches(const QString &path) const;
 };
+
+using Language = std::shared_ptr<const LanguageInfo>;
 
 struct ServerInfo {
     QString key;
@@ -31,11 +44,13 @@ struct ServerInfo {
 
 namespace Languages {
 
-const QList<LanguageInfo> &all();
+const QList<Language> &all();
 // Never null; unknown files are plain text.
-const LanguageInfo *forFile(const QString &path);
+Language forFile(const QString &path);
+// Called when plugins were installed or removed.
+void reload();
 
-const QList<ServerInfo> &servers();
+QList<ServerInfo> servers();
 // The installed commands for a server, to be tried in order. Empty if there is none.
 // A command the user set in the preferences is the only one used.
 QList<QStringList> serverCommands(const QString &key);

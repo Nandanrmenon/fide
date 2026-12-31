@@ -1,0 +1,34 @@
+{
+  "id": "react-native",
+  "name": "React Native",
+  "version": "1.0.0",
+  "description": "React Native and Expo apps",
+  "category": "Frameworks",
+  "requires": ["javascript"],
+  "projects": [
+    {
+      "name": "Expo",
+      "when": {"jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "expo"}}
+    },
+    {
+      "name": "React Native",
+      "when": {
+        "jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "react-native"},
+        "not": {"jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "expo"}}
+      },
+      "run": [{"name": "Metro", "command": "npx react-native start"}],
+      "tasks": [
+        {"name": "Run on Android", "command": "npx react-native run-android"},
+        {"name": "Run on iOS", "command": "npx react-native run-ios", "when": {"os": "macos"}}
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "name": "Expo",
+      "command": "npx --yes create-expo-app@latest ${name} --yes",
+      "namePattern": "^[a-z][a-z0-9_-]*$",
+      "nameHint": "Use lower case letters, digits, dashes and underscores."
+    }
+  ]
+}

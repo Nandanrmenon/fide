@@ -1,0 +1,47 @@
+{
+  "id": "rust",
+  "name": "Rust",
+  "version": "1.0.0",
+  "description": "Cargo projects and Rust files",
+  "category": "Languages",
+  "languages": [
+    {
+      "id": "rust",
+      "name": "Rust",
+      "suffixes": ["rs"],
+      "lineComment": "//",
+      "blockComment": ["/*", "*/"],
+      "lifetimes": true,
+      "server": "rust",
+      "keywords": "as async await bool break char const continue crate dyn else enum extern f32 f64 false fn for i128 i16 i32 i64 i8 if impl in isize let loop match mod move mut pub ref return self static str struct super trait true type u128 u16 u32 u64 u8 union unsafe use usize where while"
+    }
+  ],
+  "servers": [
+    {
+      "commands": ["rust-analyzer"],
+      "id": "rust",
+      "install": "rustup component add rust-analyzer",
+      "name": "Rust"
+    }
+  ],
+  "paths": ["~/.cargo/bin"],
+  "projects": [
+    {
+      "name": "Rust",
+      "when": {"files": ["Cargo.toml"]},
+      "run": [
+        {"name": "cargo run", "command": "cargo run"},
+        {"name": "cargo run (release)", "command": "cargo run --release"}
+      ],
+      "tasks": [
+        {"name": "Build", "command": "cargo build"},
+        {"name": "Build (Release)", "command": "cargo build --release"},
+        {"name": "Test", "command": "cargo test"},
+        {"name": "Clippy", "command": "cargo clippy"},
+        {"name": "Format", "command": "cargo fmt"},
+        {"name": "Clean", "command": "cargo clean"}
+      ]
+    }
+  ],
+  "templates": [{"name": "Rust", "command": "cargo new ${name}"}]
+}

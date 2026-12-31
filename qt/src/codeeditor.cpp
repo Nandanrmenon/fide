@@ -48,6 +48,14 @@ CodeEditor::CodeEditor(const QString &path, QWidget *parent)
     applySettings(Settings::editor());
 }
 
+void CodeEditor::reloadLanguage()
+{
+    m_language = Languages::forFile(m_path);
+    delete m_highlighter;
+    m_highlighter = new Highlighter(document(), m_language);
+    updateColors();
+}
+
 bool CodeEditor::load(QString *error)
 {
     if (!TextFile::load(m_path, &m_file, error))

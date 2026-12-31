@@ -1,0 +1,89 @@
+{
+  "id": "javascript",
+  "name": "JavaScript and TypeScript",
+  "version": "1.0.0",
+  "description": "Node.js projects, package scripts, JavaScript and TypeScript",
+  "category": "Languages",
+  "languages": [
+    {
+      "id": "javascript",
+      "name": "JavaScript",
+      "suffixes": ["js", "mjs", "cjs"],
+      "lineComment": "//",
+      "blockComment": ["/*", "*/"],
+      "multilineQuotes": "`",
+      "server": "typescript",
+      "interpreter": "node",
+      "keywords": "as async await break case catch class const continue debugger default delete do else export extends false finally for from function get if import in instanceof let new null of return set static super switch this throw true try typeof undefined var void while with yield"
+    },
+    {
+      "id": "javascriptreact",
+      "name": "JavaScript React",
+      "suffixes": ["jsx"],
+      "lineComment": "//",
+      "blockComment": ["/*", "*/"],
+      "multilineQuotes": "`",
+      "server": "typescript",
+      "keywords": "as async await break case catch class const continue debugger default delete do else export extends false finally for from function get if import in instanceof let new null of return set static super switch this throw true try typeof undefined var void while with yield"
+    },
+    {
+      "id": "typescript",
+      "name": "TypeScript",
+      "suffixes": ["ts", "mts", "cts"],
+      "lineComment": "//",
+      "blockComment": ["/*", "*/"],
+      "multilineQuotes": "`",
+      "server": "typescript",
+      "interpreter": "node",
+      "keywords": "abstract any as asserts async await bigint boolean break case catch class const continue debugger declare default delete do else enum export extends false finally for from function get if implements import in infer instanceof interface is keyof let namespace never new null number object of private protected public readonly return satisfies set static string super switch symbol this throw true try type typeof undefined unique unknown var void while with yield"
+    },
+    {
+      "id": "typescriptreact",
+      "name": "TypeScript React",
+      "suffixes": ["tsx"],
+      "lineComment": "//",
+      "blockComment": ["/*", "*/"],
+      "multilineQuotes": "`",
+      "server": "typescript",
+      "keywords": "abstract any as asserts async await bigint boolean break case catch class const continue debugger declare default delete do else enum export extends false finally for from function get if implements import in infer instanceof interface is keyof let namespace never new null number object of private protected public readonly return satisfies set static string super switch symbol this throw true try type typeof undefined unique unknown var void while with yield"
+    }
+  ],
+  "servers": [
+    {
+      "commands": ["tsc --lsp --stdio", "typescript-language-server --stdio", "vtsls --stdio"],
+      "id": "typescript",
+      "install": "npm install -g typescript",
+      "name": "JavaScript and TypeScript"
+    }
+  ],
+  "paths": ["~/.nvm/versions/node/*/bin", "~/.bun/bin", "~/.deno/bin"],
+  "projects": [
+    {
+      "name": "Node.js",
+      "when": {"files": ["package.json"]},
+      "variables": {
+        "manager": [
+          {"value": "pnpm", "when": {"files": ["pnpm-lock.yaml"]}},
+          {"value": "yarn", "when": {"files": ["yarn.lock"]}},
+          {"value": "bun", "when": {"files": ["bun.lock", "bun.lockb"]}},
+          {"value": "npm"}
+        ]
+      },
+      "run": [
+        {
+          "name": "${item}",
+          "command": "${manager} run ${item}",
+          "each": {"file": "package.json", "keys": "scripts", "matching": "^(dev|start|serve|preview)$"}
+        }
+      ],
+      "tasks": [
+        {"name": "Install Dependencies", "command": "${manager} install"},
+        {
+          "name": "${item}",
+          "command": "${manager} run ${item}",
+          "each": {"file": "package.json", "keys": "scripts", "excluding": "^(dev|start|serve|preview)$"}
+        }
+      ]
+    }
+  ]
+}

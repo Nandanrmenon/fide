@@ -1,0 +1,145 @@
+{
+  "id": "flutter",
+  "name": "Flutter",
+  "version": "1.0.0",
+  "description": "Run, hot reload, devices, emulators and builds for Flutter apps",
+  "category": "Frameworks",
+  "requires": ["dart"],
+  "tools": [
+    {
+      "name": "flutter",
+      "folders": [
+        "~/flutter/bin",
+        "~/development/flutter/bin",
+        "~/develop/flutter/bin",
+        "~/fvm/default/bin",
+        "~/snap/flutter/common/flutter/bin",
+        "/opt/flutter/bin",
+        "/usr/local/flutter/bin",
+        "/opt/homebrew/bin",
+        "C:/flutter/bin",
+        "C:/src/flutter/bin"
+      ]
+    },
+    {"name": "dart", "inside": "flutter", "folders": ["cache/dart-sdk/bin"]}
+  ],
+  "settings": [{"key": "chromePath", "name": "Chrome program for web apps", "environment": "CHROME_EXECUTABLE"}],
+  "projects": [
+    {
+      "name": "Flutter",
+      "when": {"contains": {"files": ["pubspec.yaml"], "pattern": "(?m)^\\s+sdk:\\s*[\"']?flutter"}},
+      "startServer": "dart",
+      "variables": {"app": [{"value": "example", "when": {"files": ["example/pubspec.yaml"]}}, {"value": "."}]},
+      "run": [
+        {
+          "name": "Flutter App",
+          "command": "flutter run --${mode} -d ${device}",
+          "folder": "${app}",
+          "options": [
+            {
+              "id": "mode",
+              "name": "Build mode",
+              "choices": [
+                {"name": "Debug", "value": "debug"},
+                {"name": "Profile", "value": "profile"},
+                {"name": "Release", "value": "release"}
+              ]
+            }
+          ],
+          "devices": {
+            "list": "flutter devices --machine",
+            "id": "id",
+            "name": "name",
+            "supported": "isSupported",
+            "emulator": "emulator",
+            "emulators": "flutter emulators",
+            "emulatorPattern": "^(?!Id\\s)(?<id>\\S+)\\s+•\\s+(?<name>.+?)\\s+•.*•",
+            "startEmulator": "flutter emulators --launch ${device}",
+            "hint": "Connect a device or start an emulator. Project > Doctor shows what Flutter is missing."
+          },
+          "controls": {"ready": "Flutter run key commands", "reload": "r", "restart": "R", "reloadOnSave": ["dart"]}
+        }
+      ],
+      "tasks": [
+        {"name": "Pub Get", "command": "flutter pub get"},
+        {"name": "Pub Upgrade", "command": "flutter pub upgrade"},
+        {"name": "Pub Upgrade (Major Versions)", "command": "flutter pub upgrade --major-versions"},
+        {"name": "Pub Outdated", "command": "flutter pub outdated"},
+        {
+          "name": "Add Package…",
+          "command": "flutter pub add ${packages}",
+          "ask": [
+            {
+              "id": "packages",
+              "name": "Packages from pub.dev, such as http or provider:^6.0.0:",
+              "split": true
+            }
+          ]
+        },
+        {"name": "Analyze", "command": "flutter analyze"},
+        {"name": "Test", "command": "flutter test"},
+        {
+          "name": "Build…",
+          "command": "flutter build ${target}",
+          "folder": "${app}",
+          "ask": [
+            {
+              "id": "target",
+              "name": "Build:",
+              "split": true,
+              "choices": [
+                {"value": "apk --release", "when": {"files": ["android"]}},
+                {"value": "apk --debug", "when": {"files": ["android"]}},
+                {"value": "appbundle --release", "when": {"files": ["android"]}},
+                {"value": "appbundle --debug", "when": {"files": ["android"]}},
+                {"value": "web --release", "when": {"files": ["web"]}},
+                {"value": "web --debug", "when": {"files": ["web"]}},
+                {"value": "linux --release", "when": {"files": ["linux"], "os": "linux"}},
+                {"value": "linux --debug", "when": {"files": ["linux"], "os": "linux"}},
+                {"value": "windows --release", "when": {"files": ["windows"], "os": "windows"}},
+                {"value": "windows --debug", "when": {"files": ["windows"], "os": "windows"}},
+                {"value": "macos --release", "when": {"files": ["macos"], "os": "macos"}},
+                {"value": "macos --debug", "when": {"files": ["macos"], "os": "macos"}},
+                {"value": "ios --release", "when": {"files": ["ios"], "os": "macos"}},
+                {"value": "ios --debug", "when": {"files": ["ios"], "os": "macos"}}
+              ]
+            }
+          ]
+        },
+        {"name": "Clean", "command": "flutter clean"},
+        {"name": "Doctor", "command": "flutter doctor"}
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "name": "Flutter",
+      "command": "flutter create ${options} ${name}",
+      "namePattern": "^[a-z][a-z0-9_]*$",
+      "nameHint": "Use lower case letters, digits and underscores, such as my_app.",
+      "options": [
+        {
+          "id": "org",
+          "name": "Organization",
+          "value": "com.example",
+          "pattern": "^[a-zA-Z][\\w-]*(\\.[a-zA-Z][\\w-]*)*$",
+          "hint": "The organization should look like com.example.",
+          "argument": "--org=${value}"
+        },
+        {
+          "id": "template",
+          "name": "Template",
+          "choices": ["app", "package", "plugin", "skeleton"],
+          "argument": "--template=${value}"
+        },
+        {
+          "id": "platforms",
+          "name": "Platforms",
+          "flags": ["android", "ios", "web", "linux", "macos", "windows"],
+          "argument": "--platforms=${value}",
+          "unless": {"option": "template", "value": "package"}
+        }
+      ]
+    }
+  ]
+}

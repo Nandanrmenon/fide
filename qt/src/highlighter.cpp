@@ -78,7 +78,7 @@ qsizetype skipString(const QString &text, qsizetype i)
 
 } // namespace
 
-Highlighter::Highlighter(QTextDocument *document, const LanguageInfo *language)
+Highlighter::Highlighter(QTextDocument *document, const Language &language)
     : QSyntaxHighlighter(document), m_language(language),
       m_keywords(language->keywords.begin(), language->keywords.end())
 {
@@ -238,7 +238,7 @@ void Highlighter::dart(const QString &text)
     }
 }
 
-// Good enough for most languages, driven by the table in languages.cpp.
+// Good enough for most languages, driven by what the plugin says.
 void Highlighter::generic(const QString &text)
 {
     enum { InComment = 1, InTripleSingle, InTripleDouble, InMultiline };
@@ -281,10 +281,6 @@ void Highlighter::generic(const QString &text)
     else if (previous >= InMultiline && previous - InMultiline < l.multilineQuotes.size())
         i = string(0, 0, l.multilineQuotes.mid(previous - InMultiline, 1), previous);
 
-    const bool python = l.id == u"python";
-    const bool rust = l.id == u"rust";
-    const bool shell = l.id == u"shellscript";
-    const bool sql = l.id == u"sql";
     while (i < n) {
         const QChar c = text[i];
         const QStringView rest = QStringView(text).sliced(i);
@@ -294,16 +290,16 @@ void Highlighter::generic(const QString &text)
             continue;
         }
         if (!l.lineComment.isEmpty() && rest.startsWith(l.lineComment)
-            && !(shell && i > 0 && !text[i - 1].isSpace() && text[i - 1] != u';')) { // $# is not a comment
+            && !(l.commentAfterSpace && i > 0 && !text[i - 1].isSpace() && text[i - 1] != u';')) { // $# is not a comment
             paint(i, n, Comment);
             return;
         }
         if (c == u'"' || c == u'\'' || c == u'`') {
-            if (rest.startsWith(u"\"\"\"") || ((python || l.id == u"toml") && rest.startsWith(u"'''"))) {
+            if (rest.startsWith(u"\"\"\"") || (l.tripleSingleQuotes && rest.startsWith(u"'''"))) {
                 i = string(i, i + 3, QString(3, c), c == u'"' ? InTripleDouble : InTripleSingle);
                 continue;
             }
-            if (rust && c == u'\'') { // a character, or a lifetime such as 'a
+            if (l.lifetimes && c == u'\'') { // a character, or a lifetime such as 'a
                 static const QRegularExpression character(QStringLiteral(R"('(\\[^']+|[^'\\])')"));
                 const auto m = character.match(text, i, QRegularExpression::NormalMatch,
                                                QRegularExpression::AnchorAtOffsetMatchOption);
@@ -330,7 +326,7 @@ void Highlighter::generic(const QString &text)
             while (i < n && (isIdent(text[i]) || (c == u'@' && text[i] == u'-')))
                 ++i;
             const QString word = text.sliced(start, i - start);
-            if (m_keywords.contains(sql ? word.toUpper() : word))
+            if (m_keywords.contains(l.ignoreCase ? word.toUpper() : word))
                 paint(start, i, Keyword);
             else if (c == u'@')
                 paint(start, i, Annotation);

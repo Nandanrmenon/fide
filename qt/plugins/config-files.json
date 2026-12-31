@@ -1,0 +1,59 @@
+{
+  "id": "config-files",
+  "name": "JSON, YAML and TOML servers",
+  "version": "1.0.0",
+  "description": "Completion and errors in JSON, YAML and TOML files",
+  "category": "Tools",
+  "languages": [
+    {
+      "id": "json",
+      "name": "JSON",
+      "grammar": "json",
+      "suffixes": ["json", "arb", "webmanifest"],
+      "server": "json"
+    },
+    {
+      "id": "jsonc",
+      "name": "JSON with comments",
+      "grammar": "json",
+      "suffixes": ["jsonc"],
+      "fileNames": ["tsconfig.json", "jsconfig.json"],
+      "lineComment": "//",
+      "server": "json"
+    },
+    {
+      "id": "yaml",
+      "name": "YAML",
+      "grammar": "yaml",
+      "suffixes": ["yaml", "yml"],
+      "fileNames": ["pubspec.lock"],
+      "lineComment": "#",
+      "server": "yaml"
+    },
+    {
+      "id": "toml",
+      "name": "TOML",
+      "suffixes": ["toml"],
+      "fileNames": ["Cargo.lock"],
+      "lineComment": "#",
+      "tripleSingleQuotes": true,
+      "server": "toml",
+      "keywords": "true false"
+    }
+  ],
+  "servers": [
+    {
+      "commands": ["vscode-json-language-server --stdio"],
+      "id": "json",
+      "install": "npm install -g vscode-langservers-extracted",
+      "name": "JSON"
+    },
+    {
+      "commands": ["yaml-language-server --stdio"],
+      "id": "yaml",
+      "install": "npm install -g yaml-language-server",
+      "name": "YAML"
+    },
+    {"commands": ["taplo lsp stdio"], "id": "toml", "install": "Install taplo", "name": "TOML"}
+  ]
+}

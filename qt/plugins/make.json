@@ -1,0 +1,41 @@
+{
+  "id": "make",
+  "name": "Make",
+  "version": "1.0.0",
+  "description": "Run the targets of a Makefile",
+  "category": "Tools",
+  "languages": [
+    {
+      "id": "makefile",
+      "name": "Makefile",
+      "suffixes": ["mk"],
+      "fileNames": ["Makefile", "makefile", "GNUmakefile"],
+      "lineComment": "#",
+      "keywords": "define else endef endif ifdef ifeq ifndef ifneq include"
+    }
+  ],
+  "projects": [
+    {
+      "name": "Make",
+      "when": {"files": ["Makefile", "makefile"]},
+      "run": [
+        {
+          "name": "make run",
+          "command": "make run",
+          "when": {"contains": {"files": ["Makefile", "makefile"], "pattern": "(?m)^run\\s*:(?!=)"}}
+        }
+      ],
+      "tasks": [
+        {
+          "name": "make ${item}",
+          "command": "make ${item}",
+          "each": {
+            "file": ["Makefile", "makefile"],
+            "lines": "^([A-Za-z0-9][\\w.\\-]*)\\s*:(?!=)",
+            "excluding": "^run$"
+          }
+        }
+      ]
+    }
+  ]
+}

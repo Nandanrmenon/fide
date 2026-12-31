@@ -1,0 +1,28 @@
+{
+  "id": "react",
+  "name": "React",
+  "version": "1.0.0",
+  "description": "React apps, created with Vite",
+  "category": "Frameworks",
+  "requires": ["javascript"],
+  "projects": [
+    {
+      "name": "React",
+      "when": {"jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "react"}}
+    }
+  ],
+  "templates": [
+    {
+      "name": "React (Vite, TypeScript)",
+      "command": "npm create -y vite@latest ${name} -- --template react-ts --no-interactive",
+      "namePattern": "^[a-z][a-z0-9_-]*$",
+      "nameHint": "Use lower case letters, digits, dashes and underscores."
+    },
+    {
+      "name": "React (Vite, JavaScript)",
+      "command": "npm create -y vite@latest ${name} -- --template react --no-interactive",
+      "namePattern": "^[a-z][a-z0-9_-]*$",
+      "nameHint": "Use lower case letters, digits, dashes and underscores."
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "id": "cmake",
+  "name": "CMake",
+  "version": "1.0.0",
+  "description": "Configure, build and test CMake projects",
+  "category": "Tools",
+  "languages": [
+    {
+      "id": "cmake",
+      "name": "CMake",
+      "suffixes": ["cmake"],
+      "fileNames": ["CMakeLists.txt"],
+      "lineComment": "#",
+      "keywords": "else elseif endforeach endfunction endif endmacro endwhile foreach function if include macro message project return set while"
+    }
+  ],
+  "projects": [
+    {
+      "name": "CMake",
+      "when": {"files": ["CMakeLists.txt"]},
+      "tasks": [
+        {"name": "Configure", "command": "cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"},
+        {"name": "Build", "command": "cmake --build build --parallel"},
+        {"name": "Test", "command": "ctest --test-dir build --output-on-failure"}
+      ]
+    }
+  ]
+}

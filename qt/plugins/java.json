@@ -1,0 +1,67 @@
+{
+  "id": "java",
+  "name": "Java",
+  "version": "1.0.0",
+  "description": "Java files, Gradle and Maven projects",
+  "category": "Languages",
+  "languages": [
+    {
+      "id": "java",
+      "name": "Java",
+      "suffixes": ["java"],
+      "lineComment": "//",
+      "blockComment": ["/*", "*/"],
+      "server": "java",
+      "keywords": "abstract assert boolean break byte case catch char class const continue default do double else enum extends false final finally float for if implements import instanceof int interface long native new null package permits private protected public record return sealed short static strictfp super switch synchronized this throw throws transient true try var void volatile while yield"
+    }
+  ],
+  "servers": [
+    {
+      "commands": ["jdtls"],
+      "id": "java",
+      "install": "Install Eclipse JDT Language Server (jdtls)",
+      "name": "Java"
+    }
+  ],
+  "projects": [
+    {
+      "name": "Gradle",
+      "when": {"files": ["build.gradle", "build.gradle.kts"]},
+      "variables": {
+        "gradle": [
+          {"value": ".\\gradlew.bat", "when": {"os": "windows", "files": ["gradlew.bat"]}},
+          {"value": "./gradlew", "when": {"files": ["gradlew"], "not": {"os": "windows"}}},
+          {"value": "gradle"}
+        ]
+      },
+      "run": [
+        {
+          "name": "gradle run",
+          "command": "${gradle} run",
+          "when": {"contains": {"files": ["build.gradle", "build.gradle.kts"], "pattern": "\\bapplication\\b"}}
+        }
+      ],
+      "tasks": [
+        {"name": "Build", "command": "${gradle} build"},
+        {"name": "Test", "command": "${gradle} test"},
+        {"name": "Clean", "command": "${gradle} clean"}
+      ]
+    },
+    {
+      "name": "Maven",
+      "when": {"files": ["pom.xml"]},
+      "variables": {
+        "maven": [
+          {"value": ".\\mvnw.cmd", "when": {"os": "windows", "files": ["mvnw.cmd"]}},
+          {"value": "./mvnw", "when": {"files": ["mvnw"], "not": {"os": "windows"}}},
+          {"value": "mvn"}
+        ]
+      },
+      "tasks": [
+        {"name": "Package", "command": "${maven} package"},
+        {"name": "Test", "command": "${maven} test"},
+        {"name": "Clean", "command": "${maven} clean"}
+      ]
+    }
+  ]
+}

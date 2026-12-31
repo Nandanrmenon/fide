@@ -1,0 +1,108 @@
+# Writing a Fide plugin
+
+A plugin is one JSON file that describes a language, framework or tool. It contains no code, so the same file works on Linux, Windows and macOS. The plugins that come with Fide are in [`qt/plugins/`](../plugins/) and are good starting points; `make.json` is short, `flutter.json` uses nearly everything.
+
+Install your own with **Edit > Plugins… > Add from File…**. Fide copies the file to the `plugins` folder of its configuration (`~/.config/fide/plugins` on Linux). A plugin with the id of an official one replaces it. After changing your file, add it again.
+
+> A plugin chooses which programs Fide runs, and language servers start by themselves. Only add plugins from people you trust.
+
+## Example
+
+```json
+{
+  "id": "hugo",
+  "name": "Hugo",
+  "version": "1.0.0",
+  "description": "Hugo websites",
+  "category": "Frameworks",
+  "projects": [
+    {
+      "name": "Hugo",
+      "when": {"files": ["hugo.toml", "hugo.yaml"]},
+      "run": [{"name": "hugo server", "command": "hugo server -D"}],
+      "tasks": [
+        {"name": "Build", "command": "hugo --minify"},
+        {"name": "New Page…", "command": "hugo new ${path}", "ask": [{"id": "path", "name": "Path, such as posts/first.md:"}]}
+      ]
+    }
+  ],
+  "templates": [{"name": "Hugo site", "command": "hugo new site ${name}"}]
+}
+```
+
+## Top level
+
+| Key | Meaning |
+| --- | --- |
+| `id` | Required. Lower case letters, digits and dashes. |
+| `name`, `description`, `category`, `version` | Shown to the user. `name` is required; `version` is only informative. |
+| `requires` | Ids of plugins this one builds on. They are installed along with it. |
+| `languages`, `servers` | File types and their language servers. |
+| `projects` | How to recognise a project, and what can be run in it. |
+| `templates` | Entries for **New Project…**. |
+| `tools`, `paths` | Where to find programs that are not on the PATH. |
+| `environment`, `settings` | Environment variables for the programs Fide starts. |
+
+## Languages and servers
+
+```json
+"languages": [{"id": "lua", "name": "Lua", "suffixes": ["lua"], "lineComment": "--",
+               "blockComment": ["--[[", "]]"], "keywords": "and break do", "server": "lua", "interpreter": "lua"}],
+"servers": [{"id": "lua", "name": "Lua", "commands": ["lua-language-server"], "install": "Install lua-language-server"}]
+```
+
+- `id` of a language is its [LSP language id](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocumentItem).
+- `fileNames` matches whole names, such as `Dockerfile`. `interpreter` runs the current file.
+- `grammar` picks the highlighter: `generic` (the default, which uses the keys below), `dart`, `xml`, `json`, `yaml`, `markdown` or `plain`.
+- For `generic`: `keywords`, `lineComment`, `blockComment`, `multilineQuotes` (quote characters whose strings may span lines), and the switches `tripleSingleQuotes`, `ignoreCase` (write the keywords in upper case), `lifetimes` (as in Rust) and `commentAfterSpace` (as in shells).
+- `commands` of a server are tried in order until one works. `install` tells the user how to get it.
+
+## Projects
+
+Every entry whose `when` holds in the project folder adds its commands. `startServer` names a language server to start with the project instead of with the first file.
+
+A command has a `name` and a `command`, and optionally:
+
+- `folder`: where to run it, relative to the project.
+- `when`: a condition, as below.
+- `each`: repeats the command, with `${item}` standing for each `{"files": ["main.py"]}` that exists, each folder in `{"folders": "cmd"}`, each key in `{"file": "package.json", "keys": "scripts"}`, or the first group of each match in `{"file": "Makefile", "lines": "^(\\w+):"}`. `matching` and `excluding` filter the items.
+- `ask` (tasks): questions whose answers replace `${id}`. Add `choices` for a list, and `split` if the answer is several arguments.
+- `options` (run): lists next to the Run button, such as a build mode. The choice replaces `${id}`.
+- `devices` (run): a `list` command that prints a JSON array, and the names of its `id`, `name`, `supported` and `emulator` fields. The device replaces `${device}`. `emulators`, `emulatorPattern` (a regular expression with groups `id` and `name`) and `startEmulator` add emulators that can be started. `hint` is shown if there is no device.
+- `controls` (run): the keys to send for `reload` and `restart`, the `ready` text the program prints once it accepts them, and `reloadOnSave` with file suffixes.
+
+`variables` defines more placeholders. The first entry whose `when` holds is used:
+
+```json
+"variables": {"manager": [{"value": "yarn", "when": {"files": ["yarn.lock"]}}, {"value": "npm"}]}
+```
+
+Commands do not go through a shell, so pipes, `&&` and `$HOME` do not work in them. A value always stays one argument, whatever characters it contains.
+
+### Conditions
+
+All parts of a condition must hold. A list of conditions holds if any of them does.
+
+| Part | Holds if |
+| --- | --- |
+| `"files": ["*.csproj", "a.sln"]` | any of them exists |
+| `"contains": {"files": ["pom.xml"], "pattern": "spring-boot"}` | any of the files matches the regular expression |
+| `"jsonKey": {"file": "package.json", "in": ["dependencies"], "key": "react"}` | the key is in one of those objects |
+| `"os": "windows"` | Fide runs on `windows`, `macos` or `linux` |
+| `"not": {…}` | the condition inside does not hold |
+
+## Templates
+
+`command` creates a folder called `${name}`. `namePattern` and `nameHint` restrict the name. `options` adds fields: text (`value` is the default, `pattern` and `hint` check it), `choices` or `flags`. Each contributes its `argument`, with `${value}` filled in, at `${options}`. `unless` turns an option off for a value of another one.
+
+## Programs
+
+```json
+"tools": [{"name": "python", "aliases": ["python3"], "projectFolders": [".venv/bin", ".venv/Scripts"]},
+          {"name": "dart", "inside": "flutter", "folders": ["cache/dart-sdk/bin"]}],
+"paths": ["~/.cargo/bin", "~/.nvm/versions/node/*/bin"],
+"environment": {"PYTHONUNBUFFERED": "1"},
+"settings": [{"key": "chromePath", "name": "Chrome program for web apps", "environment": "CHROME_EXECUTABLE"}]
+```
+
+Programs in `tools` appear in **Preferences > Programs**, where the user can choose another copy. `folders` and `paths` are searched after the PATH; `/*/` stands for the newest version. `projectFolders` are inside the project. `inside` looks next to another tool. `settings` adds a text field whose value becomes an environment variable.

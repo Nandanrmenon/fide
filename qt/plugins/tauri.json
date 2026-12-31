@@ -1,0 +1,32 @@
+{
+  "id": "tauri",
+  "name": "Tauri",
+  "version": "1.0.0",
+  "description": "Desktop apps with a Rust back end and a web front end",
+  "category": "Frameworks",
+  "requires": ["rust", "javascript"],
+  "projects": [
+    {
+      "name": "Tauri",
+      "when": {"files": ["src-tauri/tauri.conf.json", "src-tauri/Cargo.toml"]},
+      "variables": {
+        "manager": [
+          {"value": "pnpm", "when": {"files": ["pnpm-lock.yaml"]}},
+          {"value": "yarn", "when": {"files": ["yarn.lock"]}},
+          {"value": "bun", "when": {"files": ["bun.lock", "bun.lockb"]}},
+          {"value": "npm"}
+        ]
+      },
+      "run": [{"name": "tauri dev", "command": "${manager} run tauri dev", "when": {"files": ["package.json"]}}],
+      "tasks": [{"name": "Tauri Build", "command": "${manager} run tauri build", "when": {"files": ["package.json"]}}]
+    }
+  ],
+  "templates": [
+    {
+      "name": "Tauri (TypeScript)",
+      "command": "npm create -y tauri-app@latest ${name} -- --template vanilla-ts --manager npm --yes",
+      "namePattern": "^[a-z][a-z0-9_-]*$",
+      "nameHint": "Use lower case letters, digits, dashes and underscores."
+    }
+  ]
+}

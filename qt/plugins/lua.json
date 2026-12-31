@@ -1,0 +1,27 @@
+{
+  "id": "lua",
+  "name": "Lua",
+  "version": "1.0.0",
+  "description": "Lua files",
+  "category": "Languages",
+  "languages": [
+    {
+      "id": "lua",
+      "name": "Lua",
+      "suffixes": ["lua"],
+      "lineComment": "--",
+      "blockComment": ["--[[", "]]"],
+      "server": "lua",
+      "interpreter": "lua",
+      "keywords": "and break do else elseif end false for function goto if in local nil not or repeat return then true until while"
+    }
+  ],
+  "servers": [
+    {
+      "commands": ["lua-language-server"],
+      "id": "lua",
+      "install": "Install lua-language-server",
+      "name": "Lua"
+    }
+  ]
+}

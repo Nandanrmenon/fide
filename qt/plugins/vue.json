@@ -1,0 +1,30 @@
+{
+  "id": "vue",
+  "name": "Vue",
+  "version": "1.0.0",
+  "description": "Vue and Nuxt apps and .vue files",
+  "category": "Frameworks",
+  "requires": ["javascript"],
+  "languages": [{"id": "vue", "name": "Vue", "grammar": "xml", "suffixes": ["vue"]}],
+  "projects": [
+    {
+      "name": "Nuxt",
+      "when": {"jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "nuxt"}}
+    },
+    {
+      "name": "Vue",
+      "when": {
+        "jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "vue"},
+        "not": {"jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "nuxt"}}
+      }
+    }
+  ],
+  "templates": [
+    {
+      "name": "Vue (Vite, TypeScript)",
+      "command": "npm create -y vite@latest ${name} -- --template vue-ts --no-interactive",
+      "namePattern": "^[a-z][a-z0-9_-]*$",
+      "nameHint": "Use lower case letters, digits, dashes and underscores."
+    }
+  ]
+}

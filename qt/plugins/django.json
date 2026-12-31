@@ -1,0 +1,33 @@
+{
+  "id": "django",
+  "name": "Django",
+  "version": "1.0.0",
+  "description": "Django server, migrations and tests",
+  "category": "Frameworks",
+  "requires": ["python"],
+  "projects": [
+    {
+      "name": "Django",
+      "when": {"files": ["manage.py"]},
+      "run": [{"name": "runserver", "command": "python manage.py runserver"}],
+      "tasks": [
+        {"name": "Make Migrations", "command": "python manage.py makemigrations"},
+        {"name": "Migrate", "command": "python manage.py migrate"},
+        {
+          "name": "Create App…",
+          "command": "python manage.py startapp ${app}",
+          "ask": [{"id": "app", "name": "App name:"}]
+        },
+        {"name": "Test", "command": "python manage.py test"}
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "name": "Django",
+      "command": "python -m django startproject ${name}",
+      "namePattern": "^[a-z][a-z0-9_]*$",
+      "nameHint": "Use lower case letters, digits and underscores, such as my_app."
+    }
+  ]
+}

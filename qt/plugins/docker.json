@@ -1,0 +1,39 @@
+{
+  "id": "docker",
+  "name": "Docker",
+  "version": "1.0.0",
+  "description": "Dockerfiles, images and Compose",
+  "category": "Tools",
+  "languages": [
+    {
+      "id": "dockerfile",
+      "name": "Dockerfile",
+      "suffixes": ["dockerfile"],
+      "fileNames": ["Dockerfile", "Containerfile"],
+      "lineComment": "#",
+      "keywords": "ADD ARG AS CMD COPY ENTRYPOINT ENV EXPOSE FROM HEALTHCHECK LABEL RUN SHELL USER VOLUME WORKDIR"
+    }
+  ],
+  "projects": [
+    {
+      "name": "Docker Compose",
+      "when": {"files": ["compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"]},
+      "run": [{"name": "docker compose up", "command": "docker compose up"}],
+      "tasks": [
+        {"name": "Compose Build", "command": "docker compose build"},
+        {"name": "Compose Down", "command": "docker compose down"}
+      ]
+    },
+    {
+      "name": "Docker",
+      "when": {"files": ["Dockerfile"]},
+      "tasks": [
+        {
+          "name": "Build Image…",
+          "command": "docker build -t ${tag} .",
+          "ask": [{"id": "tag", "name": "Image name:"}]
+        }
+      ]
+    }
+  ]
+}

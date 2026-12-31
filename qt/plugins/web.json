@@ -1,0 +1,41 @@
+{
+  "id": "web",
+  "name": "HTML and CSS",
+  "version": "1.0.0",
+  "description": "HTML, CSS and SCSS files",
+  "category": "Languages",
+  "languages": [
+    {"id": "html", "name": "HTML", "grammar": "xml", "suffixes": ["html", "htm"], "server": "html"},
+    {
+      "id": "css",
+      "name": "CSS",
+      "suffixes": ["css"],
+      "blockComment": ["/*", "*/"],
+      "server": "css",
+      "keywords": "!important @import @media @keyframes @font-face @supports"
+    },
+    {
+      "id": "scss",
+      "name": "SCSS",
+      "suffixes": ["scss"],
+      "lineComment": "//",
+      "blockComment": ["/*", "*/"],
+      "server": "css",
+      "keywords": "!important @import @media @use @mixin @include @extend @if @else @each"
+    }
+  ],
+  "servers": [
+    {
+      "commands": ["vscode-html-language-server --stdio"],
+      "id": "html",
+      "install": "npm install -g vscode-langservers-extracted",
+      "name": "HTML"
+    },
+    {
+      "commands": ["vscode-css-language-server --stdio"],
+      "id": "css",
+      "install": "npm install -g vscode-langservers-extracted",
+      "name": "CSS"
+    }
+  ]
+}

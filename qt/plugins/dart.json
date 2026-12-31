@@ -1,0 +1,64 @@
+{
+  "id": "dart",
+  "name": "Dart",
+  "version": "1.0.0",
+  "description": "Dart language support, packages and command line apps",
+  "category": "Languages",
+  "languages": [
+    {
+      "id": "dart",
+      "name": "Dart",
+      "grammar": "dart",
+      "suffixes": ["dart"],
+      "lineComment": "//",
+      "server": "dart",
+      "interpreter": "dart"
+    }
+  ],
+  "servers": [
+    {
+      "id": "dart",
+      "name": "Dart",
+      "commands": ["dart language-server --protocol=lsp"],
+      "install": "Comes with the Flutter or Dart SDK"
+    }
+  ],
+  "tools": [
+    {
+      "name": "dart",
+      "folders": [
+        "~/flutter/bin",
+        "~/development/flutter/bin",
+        "~/develop/flutter/bin",
+        "/usr/lib/dart/bin",
+        "/opt/homebrew/bin",
+        "C:/tools/dart-sdk/bin"
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "name": "Dart",
+      "when": {
+        "files": ["pubspec.yaml"],
+        "not": {"contains": {"files": ["pubspec.yaml"], "pattern": "(?m)^\\s+sdk:\\s*[\"']?flutter"}}
+      },
+      "startServer": "dart",
+      "run": [{"name": "dart run", "command": "dart run", "when": {"files": ["bin/*.dart"]}}],
+      "tasks": [
+        {"name": "Pub Get", "command": "dart pub get"},
+        {"name": "Pub Upgrade", "command": "dart pub upgrade"},
+        {"name": "Analyze", "command": "dart analyze"},
+        {"name": "Test", "command": "dart test"}
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "name": "Dart command line",
+      "command": "dart create ${name}",
+      "namePattern": "^[a-z][a-z0-9_]*$",
+      "nameHint": "Use lower case letters, digits and underscores, such as my_app."
+    }
+  ]
+}

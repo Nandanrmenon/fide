@@ -1,0 +1,22 @@
+{
+  "id": "fastapi",
+  "name": "FastAPI",
+  "version": "1.0.0",
+  "description": "FastAPI servers with automatic reload",
+  "category": "Frameworks",
+  "requires": ["python"],
+  "projects": [
+    {
+      "name": "FastAPI",
+      "when": {"contains": {"files": ["requirements.txt", "pyproject.toml"], "pattern": "(?i)fastapi"}},
+      "run": [
+        {"name": "uvicorn", "command": "python -m uvicorn main:app --reload", "when": {"files": ["main.py"]}},
+        {
+          "name": "uvicorn (app)",
+          "command": "python -m uvicorn app.main:app --reload",
+          "when": {"files": ["app/main.py"]}
+        }
+      ]
+    }
+  ]
+}

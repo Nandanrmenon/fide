@@ -1,0 +1,27 @@
+{
+  "id": "rails",
+  "name": "Ruby on Rails",
+  "version": "1.0.0",
+  "description": "Rails server, migrations and tests",
+  "category": "Frameworks",
+  "requires": ["ruby"],
+  "projects": [
+    {
+      "name": "Rails",
+      "when": {"files": ["bin/rails"]},
+      "run": [{"name": "rails server", "command": "ruby bin/rails server"}],
+      "tasks": [
+        {"name": "Migrate", "command": "ruby bin/rails db:migrate"},
+        {"name": "Test", "command": "ruby bin/rails test"}
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "name": "Ruby on Rails",
+      "command": "rails new ${name}",
+      "namePattern": "^[a-z][a-z0-9_]*$",
+      "nameHint": "Use lower case letters, digits and underscores, such as my_app."
+    }
+  ]
+}

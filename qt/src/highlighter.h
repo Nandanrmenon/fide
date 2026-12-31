@@ -14,7 +14,7 @@ class Highlighter : public QSyntaxHighlighter
 public:
     enum Token { Keyword, Type, String, Number, Comment, Function, Annotation, Property, TokenCount };
 
-    Highlighter(QTextDocument *document, const LanguageInfo *language);
+    Highlighter(QTextDocument *document, const Language &language);
 
     void setDark(bool dark);
     QColor color(Token token) const { return m_formats[token].foreground().color(); }
@@ -31,7 +31,7 @@ private:
     void markdown(const QString &text);
     void paint(qsizetype start, qsizetype end, Token token);
 
-    const LanguageInfo *m_language;
+    Language m_language;
     QSet<QString> m_keywords;
     std::array<QTextCharFormat, TokenCount> m_formats;
 };

@@ -1,5 +1,7 @@
 #include "newprojectdialog.h"
 
+#include "plugins.h"
+#include "pluginsdialog.h"
 #include "settings.h"
 #include "tools.h"
 
@@ -10,43 +12,19 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QGridLayout>
+#include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRegularExpression>
 
-namespace {
-
-struct Kind {
-    const char *name;
-    const char *program;
-    const char *arguments; // %1 is the project name
-};
-
-// Flutter comes first and has its own options.
-constexpr Kind kKinds[] = {
-    {"Flutter", "flutter", ""},
-    {"Dart command line", "dart", "create %1"},
-    {"React (Vite, TypeScript)", "npm", "create -y vite@latest %1 -- --template react-ts --no-interactive"},
-    {"Vue (Vite, TypeScript)", "npm", "create -y vite@latest %1 -- --template vue-ts --no-interactive"},
-    {"Svelte (Vite, TypeScript)", "npm", "create -y vite@latest %1 -- --template svelte-ts --no-interactive"},
-    {"Rust", "cargo", "new %1"},
-    {".NET console", "dotnet", "new console -o %1"},
-    {"ASP.NET web API", "dotnet", "new webapi -o %1"},
-};
-
-} // namespace
-
 NewProjectDialog::NewProjectDialog(QWidget *parent)
     : QDialog(parent), m_kind(new QComboBox), m_name(new QLineEdit), m_location(new QLineEdit),
-      m_flutterOptions(new QWidget), m_organization(new QLineEdit(QStringLiteral("com.example"))),
-      m_template(new QComboBox), m_problem(new QLabel)
+      m_form(new QFormLayout(this)), m_problem(new QLabel)
 {
     setWindowTitle(tr("New Project"));
-    for (int i = 0; i < int(std::size(kKinds)); ++i)
-        if (!Tools::find(QString::fromLatin1(kKinds[i].program)).isEmpty())
-            m_kind->addItem(QString::fromLatin1(kKinds[i].name), i);
-
+    m_name->setObjectName(QStringLiteral("name"));
+    m_location->setObjectName(QStringLiteral("location"));
     const QStringList recent = Settings::recentProjects();
     m_location->setText(QDir::toNativeSeparators(recent.isEmpty() ? QDir::homePath() : QFileInfo(recent.first()).path()));
     auto *browse = new QPushButton(tr("Browse…"));
@@ -58,90 +36,153 @@ NewProjectDialog::NewProjectDialog(QWidget *parent)
     auto *locationRow = new QHBoxLayout;
     locationRow->addWidget(m_location, 1);
     locationRow->addWidget(browse);
-
-    for (const char *name : {"app", "package", "plugin", "skeleton"})
-        m_template->addItem(QString::fromLatin1(name));
-    auto *grid = new QGridLayout;
-    grid->setContentsMargins(0, 0, 0, 0);
-    for (const char *name : {"android", "ios", "web", "linux", "macos", "windows"}) {
-        auto *box = new QCheckBox(QString::fromLatin1(name));
-        box->setChecked(true);
-        grid->addWidget(box, int(m_platforms.size()) / 3, int(m_platforms.size()) % 3);
-        m_platforms << box;
-    }
-    auto *platforms = new QWidget;
-    platforms->setLayout(grid);
-    auto *flutter = new QFormLayout(m_flutterOptions);
-    flutter->setContentsMargins(0, 0, 0, 0);
-    flutter->addRow(tr("Organization:"), m_organization);
-    flutter->addRow(tr("Template:"), m_template);
-    flutter->addRow(tr("Platforms:"), platforms);
+    auto *more = new QPushButton(tr("Plugins…"));
+    more->setToolTip(tr("Plugins add project types"));
+    connect(more, &QPushButton::clicked, this, [this] {
+        if (PluginsDialog::manage(this))
+            fillTemplates();
+    });
+    auto *kindRow = new QHBoxLayout;
+    kindRow->addWidget(m_kind, 1);
+    kindRow->addWidget(more);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     m_create = buttons->addButton(tr("Create"), QDialogButtonBox::AcceptRole);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
-    auto *form = new QFormLayout(this);
-    form->addRow(tr("Type:"), m_kind);
-    form->addRow(tr("Name:"), m_name);
-    form->addRow(tr("Location:"), locationRow);
-    form->addRow(m_flutterOptions);
-    form->addRow(m_problem);
-    form->addRow(buttons);
-    resize(520, 0);
+    m_problem->setWordWrap(true);
+    m_form->addRow(tr("Type:"), kindRow);
+    m_form->addRow(tr("Name:"), m_name);
+    m_form->addRow(tr("Location:"), locationRow);
+    m_form->addRow(m_problem);
+    m_form->addRow(buttons);
+    resize(540, 0);
 
-    connect(m_kind, &QComboBox::currentIndexChanged, this, &NewProjectDialog::updateState);
-    connect(m_template, &QComboBox::currentIndexChanged, this, &NewProjectDialog::updateState);
-    for (QLineEdit *edit : {m_name, m_location, m_organization})
+    connect(m_kind, &QComboBox::currentIndexChanged, this, &NewProjectDialog::showOptions);
+    for (QLineEdit *edit : {m_name, m_location})
         connect(edit, &QLineEdit::textChanged, this, &NewProjectDialog::updateState);
-    for (QCheckBox *box : std::as_const(m_platforms))
-        connect(box, &QCheckBox::toggled, this, &NewProjectDialog::updateState);
+    fillTemplates();
     m_name->setFocus();
+}
+
+void NewProjectDialog::fillTemplates()
+{
+    {
+        const QSignalBlocker blocker(m_kind);
+        m_templates = Plugins::entries(QStringLiteral("templates"));
+        m_kind->clear();
+        for (const QJsonObject &entry : std::as_const(m_templates))
+            m_kind->addItem(entry[u"name"].toString());
+    }
+    showOptions();
+}
+
+QJsonObject NewProjectDialog::current() const
+{
+    return m_templates.value(m_kind->currentIndex());
+}
+
+void NewProjectDialog::showOptions()
+{
+    m_options.clear();
+    if (m_optionArea)
+        m_form->removeRow(m_optionArea);
+    m_optionArea = nullptr;
+    const QJsonArray options = current()[u"options"].toArray();
+    if (!options.isEmpty()) {
+        m_optionArea = new QWidget;
+        auto *form = new QFormLayout(m_optionArea);
+        form->setContentsMargins(0, 0, 0, 0);
+        for (const QJsonValue &value : options) {
+            Option option;
+            option.json = value.toObject();
+            if (const QJsonArray flags = option.json[u"flags"].toArray(); !flags.isEmpty()) {
+                option.widget = new QWidget;
+                auto *grid = new QGridLayout(option.widget);
+                grid->setContentsMargins(0, 0, 0, 0);
+                for (const QJsonValue &flag : flags) {
+                    auto *box = new QCheckBox(flag.toString());
+                    box->setChecked(true);
+                    connect(box, &QCheckBox::toggled, this, &NewProjectDialog::updateState);
+                    grid->addWidget(box, int(option.flags.size()) / 3, int(option.flags.size()) % 3);
+                    option.flags << box;
+                }
+            } else if (const QJsonArray choices = option.json[u"choices"].toArray(); !choices.isEmpty()) {
+                option.widget = option.choice = new QComboBox;
+                for (const QJsonValue &choice : choices)
+                    option.choice->addItem(choice.toString());
+                connect(option.choice, &QComboBox::currentIndexChanged, this, &NewProjectDialog::updateState);
+            } else {
+                option.widget = option.text = new QLineEdit(option.json[u"value"].toString());
+                connect(option.text, &QLineEdit::textChanged, this, &NewProjectDialog::updateState);
+            }
+            form->addRow(option.json[u"name"].toString() + u':', option.widget);
+            m_options << option;
+        }
+        m_form->insertRow(3, m_optionArea);
+    }
     updateState();
 }
 
-int NewProjectDialog::kind() const
+QString NewProjectDialog::Option::value() const
 {
-    return m_kind->count() ? m_kind->currentData().toInt() : -1;
+    if (text)
+        return text->text().trimmed();
+    if (choice)
+        return choice->currentText();
+    QStringList chosen;
+    for (const QCheckBox *box : flags)
+        if (box->isChecked())
+            chosen << box->text();
+    return chosen.join(u',');
+}
+
+// An option may only make sense together with certain values of another one.
+bool NewProjectDialog::isUsed(const Option &option) const
+{
+    const QJsonObject unless = option.json[u"unless"].toObject();
+    for (const Option &other : m_options)
+        if (!unless.isEmpty() && other.json[u"id"] == unless[u"option"] && other.value() == unless[u"value"].toString())
+            return false;
+    return true;
 }
 
 void NewProjectDialog::updateState()
 {
-    const int current = kind();
-    const bool flutter = current == 0;
-    const bool package = m_template->currentText() == u"package";
-    m_flutterOptions->setVisible(flutter);
-    bool anyPlatform = package;
-    for (QCheckBox *box : std::as_const(m_platforms)) {
-        box->setEnabled(!package);
-        anyPlatform = anyPlatform || box->isChecked();
-    }
-
-    // Flutter and Dart use the name as an identifier.
-    static const QRegularExpression identifier(QStringLiteral("^[a-z][a-z0-9_]*$"));
+    const QJsonObject entry = current();
     static const QRegularExpression simple(QStringLiteral("^[A-Za-z][A-Za-z0-9_-]*$"));
-    static const QRegularExpression domain(QStringLiteral("^[a-zA-Z][\\w-]*(\\.[a-zA-Z][\\w-]*)*$"));
+    const QString pattern = entry[u"namePattern"].toString();
+    const QString program = Command::parse({}, entry[u"command"].toString(), {}).program;
     const QString name = m_name->text();
     QString problem;
-    if (current < 0)
-        problem = tr("Nothing that can create projects was found. Install Flutter, Node.js, Rust or .NET.");
+    if (entry.isEmpty())
+        problem = tr("Project types come from plugins. Choose Plugins… to install one.");
+    else if (Tools::find(program).isEmpty())
+        problem = tr("This needs %1, which was not found. Is it installed?").arg(program);
     else if (name.isEmpty())
         problem = tr("Enter a name.");
-    else if (current <= 1 && !identifier.match(name).hasMatch())
-        problem = tr("Use lower case letters, digits and underscores, such as my_app.");
+    else if (!pattern.isEmpty() && !QRegularExpression(pattern).match(name).hasMatch())
+        problem = entry[u"nameHint"].toString();
     else if (!simple.match(name).hasMatch())
         problem = tr("Use letters, digits, dashes and underscores.");
     else if (!QFileInfo(m_location->text()).isDir())
         problem = tr("The location does not exist.");
     else if (QFileInfo::exists(projectFolder()))
         problem = tr("There is already something called %1 there.").arg(name);
-    else if (flutter && !domain.match(m_organization->text()).hasMatch())
-        problem = tr("The organization should look like com.example.");
-    else if (flutter && !anyPlatform)
-        problem = tr("Choose at least one platform.");
+    for (const Option &option : std::as_const(m_options)) {
+        const bool used = isUsed(option);
+        option.widget->setEnabled(used);
+        if (!used || !problem.isEmpty())
+            continue;
+        const QString valid = option.json[u"pattern"].toString();
+        if (!option.flags.isEmpty() && option.value().isEmpty())
+            problem = tr("%1: choose at least one.").arg(option.json[u"name"].toString());
+        else if (!valid.isEmpty() && !QRegularExpression(valid).match(option.value()).hasMatch())
+            problem = option.json[u"hint"].toString();
+    }
     m_problem->setText(problem);
-    m_create->setEnabled(problem.isEmpty());
+    m_create->setEnabled(problem.isEmpty() && !entry.isEmpty());
 }
 
 QString NewProjectDialog::projectFolder() const
@@ -151,22 +192,11 @@ QString NewProjectDialog::projectFolder() const
 
 Command NewProjectDialog::command() const
 {
-    const Kind &k = kKinds[kind()];
-    QStringList arguments;
-    if (kind() == 0) {
-        arguments << QStringLiteral("create") << QStringLiteral("--org=") + m_organization->text()
-                  << QStringLiteral("--template=") + m_template->currentText();
-        if (m_template->currentText() != u"package") {
-            QStringList platforms;
-            for (const QCheckBox *box : m_platforms)
-                if (box->isChecked())
-                    platforms << box->text();
-            arguments << QStringLiteral("--platforms=") + platforms.join(u',');
-        }
-        arguments << m_name->text();
-    } else {
-        arguments = QString::fromLatin1(k.arguments).arg(m_name->text()).split(u' ');
-    }
-    return {tr("Create %1").arg(m_name->text()), QString::fromLatin1(k.program), arguments,
-            QFileInfo(projectFolder()).path(), {}};
+    QStringList options;
+    for (const Option &option : m_options)
+        if (isUsed(option))
+            options << option.json[u"argument"].toString().replace(QStringLiteral("${value}"), option.value());
+    return Command::parse(tr("Create %1").arg(m_name->text()), current()[u"command"].toString(),
+                          QFileInfo(projectFolder()).path())
+        .with({{QStringLiteral("name"), {m_name->text()}}, {QStringLiteral("options"), options}});
 }

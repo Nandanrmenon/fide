@@ -69,6 +69,7 @@ QPalette fallbackPalette(bool dark)
 #endif
 
 const QString kConfig = QStringLiteral("config.json");
+const QString kPlugins = QStringLiteral("plugins.json");
 const QString kRecent = QStringLiteral("recent-projects.json");
 const QString kStates = QStringLiteral("workspace-states.json");
 
@@ -99,6 +100,18 @@ void setConfigValue(const QString &key, const QJsonValue &value)
     QJsonObject all = config();
     all[key] = value;
     writeJson(kConfig, QJsonDocument(all));
+}
+
+QJsonObject pluginState()
+{
+    return readJson(kPlugins).object();
+}
+
+void setPluginState(const QString &key, const QJsonValue &value)
+{
+    QJsonObject all = pluginState();
+    all[key] = value;
+    writeJson(kPlugins, QJsonDocument(all));
 }
 
 Editor editor()

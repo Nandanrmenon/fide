@@ -1,0 +1,22 @@
+{
+  "id": "astro",
+  "name": "Astro",
+  "version": "1.0.0",
+  "description": "Astro sites",
+  "category": "Frameworks",
+  "requires": ["javascript"],
+  "projects": [
+    {
+      "name": "Astro",
+      "when": {"jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "astro"}}
+    }
+  ],
+  "templates": [
+    {
+      "name": "Astro",
+      "command": "npm create -y astro@latest ${name} -- --template basics --install --no-git --yes",
+      "namePattern": "^[a-z][a-z0-9_-]*$",
+      "nameHint": "Use lower case letters, digits, dashes and underscores."
+    }
+  ]
+}

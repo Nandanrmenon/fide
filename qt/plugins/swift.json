@@ -1,0 +1,34 @@
+{
+  "id": "swift",
+  "name": "Swift",
+  "version": "1.0.0",
+  "description": "Swift files and packages",
+  "category": "Languages",
+  "languages": [
+    {
+      "id": "swift",
+      "name": "Swift",
+      "suffixes": ["swift"],
+      "lineComment": "//",
+      "blockComment": ["/*", "*/"],
+      "server": "swift",
+      "keywords": "actor as associatedtype async await break case catch class continue default defer deinit do else enum extension fallthrough false fileprivate final for func guard if import in init inout internal is lazy let mutating nil open operator override private protocol public repeat rethrows return self some static struct subscript super switch throw throws true try typealias var weak where while"
+    }
+  ],
+  "servers": [
+    {
+      "commands": ["sourcekit-lsp"],
+      "id": "swift",
+      "install": "Comes with the Swift toolchain",
+      "name": "Swift"
+    }
+  ],
+  "projects": [
+    {
+      "name": "Swift",
+      "when": {"files": ["Package.swift"]},
+      "run": [{"name": "swift run", "command": "swift run"}],
+      "tasks": [{"name": "Build", "command": "swift build"}, {"name": "Test", "command": "swift test"}]
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "id": "svelte",
+  "name": "Svelte",
+  "version": "1.0.0",
+  "description": "Svelte and SvelteKit apps and .svelte files",
+  "category": "Frameworks",
+  "requires": ["javascript"],
+  "languages": [{"id": "svelte", "name": "Svelte", "grammar": "xml", "suffixes": ["svelte"], "server": "svelte"}],
+  "servers": [
+    {
+      "commands": ["svelteserver --stdio"],
+      "id": "svelte",
+      "install": "npm install -g svelte-language-server",
+      "name": "Svelte"
+    }
+  ],
+  "projects": [
+    {
+      "name": "SvelteKit",
+      "when": {"jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "@sveltejs/kit"}}
+    },
+    {
+      "name": "Svelte",
+      "when": {
+        "jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "svelte"},
+        "not": {
+          "jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "@sveltejs/kit"}
+        }
+      }
+    }
+  ],
+  "templates": [
+    {
+      "name": "SvelteKit",
+      "command": "npx --yes sv create ${name} --template minimal --types ts --no-add-ons --install npm",
+      "namePattern": "^[a-z][a-z0-9_-]*$",
+      "nameHint": "Use lower case letters, digits, dashes and underscores."
+    },
+    {
+      "name": "Svelte (Vite, TypeScript)",
+      "command": "npm create -y vite@latest ${name} -- --template svelte-ts --no-interactive",
+      "namePattern": "^[a-z][a-z0-9_-]*$",
+      "nameHint": "Use lower case letters, digits, dashes and underscores."
+    }
+  ]
+}

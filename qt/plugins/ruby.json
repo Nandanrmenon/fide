@@ -1,0 +1,34 @@
+{
+  "id": "ruby",
+  "name": "Ruby",
+  "version": "1.0.0",
+  "description": "Ruby files and Bundler",
+  "category": "Languages",
+  "languages": [
+    {
+      "id": "ruby",
+      "name": "Ruby",
+      "suffixes": ["rb", "rake", "gemspec"],
+      "fileNames": ["Gemfile", "Rakefile"],
+      "lineComment": "#",
+      "server": "ruby",
+      "interpreter": "ruby",
+      "keywords": "alias and begin break case class def defined? do else elsif end ensure false for if in module next nil not or private protected public redo require require_relative rescue retry return self super then true undef unless until when while yield attr_accessor attr_reader attr_writer"
+    }
+  ],
+  "servers": [
+    {
+      "commands": ["ruby-lsp", "solargraph stdio"],
+      "id": "ruby",
+      "install": "gem install ruby-lsp",
+      "name": "Ruby"
+    }
+  ],
+  "projects": [
+    {
+      "name": "Ruby",
+      "when": {"files": ["Gemfile"]},
+      "tasks": [{"name": "Bundle Install", "command": "bundle install"}]
+    }
+  ]
+}

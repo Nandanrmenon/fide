@@ -1,8 +1,7 @@
 #include "codeeditor.h"
 #include "filetree.h"
-#include "fluttersdk.h"
 #include "findbar.h"
-#include "flutterdevices.h"
+#include "devices.h"
 #include "gitpanel.h"
 #include "highlighter.h"
 #include "intellisense.h"
@@ -10,6 +9,8 @@
 #include "mainwindow.h"
 #include "newprojectdialog.h"
 #include "outputview.h"
+#include "plugins.h"
+#include "pluginsdialog.h"
 #include "popuplist.h"
 #include "processrunner.h"
 #include "project.h"
@@ -147,11 +148,27 @@ class Tests : public QObject
         QVERIFY(window.close());
     }
 
+    static QStringList ids(const QList<Plugin> &plugins)
+    {
+        QStringList out;
+        for (const Plugin &plugin : plugins)
+            out << plugin.id;
+        return out;
+    }
+
+    void makeProgram(const QString &name, const QByteArray &script = "#!/bin/sh\n")
+    {
+        write(name, script);
+        QFile::setPermissions(path(name), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    }
+
 private slots:
     void init()
     {
         m_dir = std::make_unique<QTemporaryDir>();
         Settings::setDirForTesting(path(QStringLiteral("config")));
+        if (!QByteArray(QTest::currentTestFunction()).startsWith("plugin"))
+            Plugins::install(ids(Plugins::all()));
         MainWindow::languageServersEnabled = false;
     }
 
@@ -251,9 +268,10 @@ private slots:
     void allLanguagesTerminate()
     {
         const QString text = QStringLiteral("<!-- a\n\n--> <b c=\"d\">\n```\n\nkey: 'v' # c\n{\"a\": -1.5}\n'''\n/*\n\"\\");
-        for (const LanguageInfo &language : Languages::all()) {
+        QVERIFY(Languages::all().size() > 30);
+        for (const Language &language : Languages::all()) {
             QTextDocument doc(text);
-            Highlighter h(&doc, &language);
+            Highlighter h(&doc, language);
             h.setDark(true);
         }
     }
@@ -303,7 +321,7 @@ private slots:
         QTRY_COMPARE(isDark(), system);
     }
 
-    void configuredSdkWins()
+    void configuredProgramWins()
     {
 #ifdef Q_OS_WIN
         const QString flutter = QStringLiteral("sdk/bin/flutter.bat");
@@ -312,14 +330,272 @@ private slots:
         const QString flutter = QStringLiteral("sdk/bin/flutter");
         const QString dart = QStringLiteral("sdk/bin/cache/dart-sdk/bin/dart");
 #endif
-        QCOMPARE(FlutterSdk::flutterInSdk(path(QStringLiteral("sdk"))), QString());
-        for (const QString &tool : {flutter, dart}) {
-            write(tool, "#!/bin/sh\n");
-            QFile::setPermissions(path(tool), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QString name = QStringLiteral("flutter");
+        QVERIFY(!Tools::setConfiguredPath(name, m_dir->path()));
+        makeProgram(flutter);
+        makeProgram(dart);
+        QVERIFY(Tools::setConfiguredPath(name, path(QStringLiteral("sdk"))));
+        QCOMPARE(QFileInfo(Tools::find(name)), QFileInfo(path(flutter)));
+        QCOMPARE(QFileInfo(Tools::find(QStringLiteral("dart"))), QFileInfo(path(dart)));
+        // The GTK version's choice counts if there is none here.
+        QVERIFY(Tools::setConfiguredPath(name, {}));
+        QVERIFY(QFileInfo(Tools::find(name)) != QFileInfo(path(flutter)));
+        write(QStringLiteral("config/flutter-sdk"), path(flutter).toUtf8());
+        QCOMPARE(QFileInfo(Tools::find(name)), QFileInfo(path(flutter)));
+    }
+
+    void projectPythonWins()
+    {
+#ifdef Q_OS_WIN
+        const QString python = QStringLiteral("p/.venv/Scripts/python.exe");
+#else
+        const QString python = QStringLiteral("p/.venv/bin/python");
+#endif
+        makeProgram(python);
+        QCOMPARE(QFileInfo(Tools::find(QStringLiteral("python"), path(QStringLiteral("p")))), QFileInfo(path(python)));
+        QVERIFY(QFileInfo(Tools::find(QStringLiteral("python"))) != QFileInfo(path(python)));
+    }
+
+    // ---- Plugins. Tests called plugin... start without any installed. ----
+
+    void pluginFilesAreValid()
+    {
+        const QStringList keys = {"id", "name", "version", "description", "category", "requires", "languages", "servers",
+                                  "tools", "paths", "environment", "settings", "projects", "templates"};
+        const QStringList commandKeys = {"name", "command", "folder", "when", "each", "options", "devices", "controls", "ask"};
+        static const QRegularExpression placeholder(QStringLiteral("\\$\\{(\\w+)\\}"));
+        QVERIFY(Plugins::all().size() > 30);
+        for (const Plugin &plugin : Plugins::all()) {
+            const auto where = [&](const QString &what) { return qPrintable(plugin.id + QStringLiteral(": ") + what); };
+            for (const QString &key : plugin.data.keys())
+                QVERIFY2(keys.contains(key), where(key));
+            for (const QString &id : plugin.needs)
+                QVERIFY2(ids(Plugins::all()).contains(id), where(id));
+            QVERIFY2(!plugin.description.isEmpty(), where(QStringLiteral("description")));
+            for (const QJsonValue &project : plugin.data[u"projects"].toArray()) {
+                QVERIFY2(project[u"when"].isObject() || project[u"when"].isArray(), where(project[u"name"].toString()));
+                QStringList known = project[u"variables"].toObject().keys() + QStringList{"item", "device"};
+                for (const QString &list : {QStringLiteral("run"), QStringLiteral("tasks")}) {
+                    for (const QJsonValue &command : project[list].toArray()) {
+                        const QString line = command[u"command"].toString();
+                        for (const QString &key : command.toObject().keys())
+                            QVERIFY2(commandKeys.contains(key), where(key));
+                        QStringList names = known;
+                        for (const QString &source : {QStringLiteral("options"), QStringLiteral("ask")})
+                            for (const QJsonValue &option : command[source].toArray())
+                                names << option[u"id"].toString();
+                        for (auto it = placeholder.globalMatch(line); it.hasNext();) {
+                            const QString name = it.next().captured(1);
+                            QVERIFY2(names.contains(name), where(line));
+                        }
+                    }
+                }
+            }
+            for (const QJsonValue &entry : plugin.data[u"templates"].toArray())
+                QVERIFY2(entry[u"command"].toString().contains(u"${name}"), where(entry[u"name"].toString()));
         }
-        FlutterSdk::saveConfigured(FlutterSdk::flutterInSdk(path(QStringLiteral("sdk"))));
-        QCOMPARE(FlutterSdk::findFlutter(), path(flutter));
-        QCOMPARE(QFileInfo(FlutterSdk::findDart()), QFileInfo(path(dart)));
+        // Every pattern in every plugin is a valid regular expression, and every server is defined.
+        Plugins::install(ids(Plugins::all()));
+        QStringList servers;
+        for (const ServerInfo &server : Languages::servers()) {
+            servers << server.key;
+            QVERIFY(!server.commands.isEmpty() && !server.installHint.isEmpty());
+        }
+        for (const Language &language : Languages::all())
+            QVERIFY2(language->server.isEmpty() || servers.contains(language->server), qPrintable(language->id));
+        const std::function<void(const QJsonValue &)> check = [&](const QJsonValue &value) {
+            if (value.isArray())
+                for (const QJsonValue &item : value.toArray())
+                    check(item);
+            const QJsonObject object = value.toObject();
+            for (auto it = object.begin(); it != object.end(); ++it) {
+                if (QStringList{"pattern", "namePattern", "emulatorPattern", "matching", "excluding"}.contains(it.key())
+                    || (it.key() == u"lines"))
+                    QVERIFY2(QRegularExpression(it->toString()).isValid(), qPrintable(it->toString()));
+                check(it.value());
+            }
+        };
+        for (const Plugin &plugin : Plugins::all())
+            check(plugin.data);
+    }
+
+    void pluginInstallAndRemove()
+    {
+        QVERIFY(Plugins::installed().isEmpty());
+        QCOMPARE(Languages::forFile(QStringLiteral("a.dart"))->id, QStringLiteral("plaintext"));
+        QCOMPARE(Languages::forFile(QStringLiteral("a.json"))->id, QStringLiteral("json")); // part of the base
+        QVERIFY(Languages::servers().isEmpty());
+
+        Plugins::install({QStringLiteral("flutter")});
+        QCOMPARE(ids(Plugins::installed()), QStringList({"flutter", "dart"}));
+        QCOMPARE(Languages::forFile(QStringLiteral("a.dart"))->server, QStringLiteral("dart"));
+        QCOMPARE(ids(Plugins::dependents(QStringLiteral("dart"))), QStringList({"flutter"}));
+        QVERIFY(Plugins::dependents(QStringLiteral("flutter")).isEmpty());
+
+        Plugins::remove(QStringLiteral("flutter"));
+        QCOMPARE(ids(Plugins::installed()), QStringList({"dart"}));
+        Plugins::install({QStringLiteral("flutter")});
+        Plugins::remove(QStringLiteral("dart"));
+        QVERIFY(Plugins::installed().isEmpty());
+        QCOMPARE(Languages::forFile(QStringLiteral("a.dart"))->id, QStringLiteral("plaintext"));
+    }
+
+    void pluginFromFile()
+    {
+        write(QStringLiteral("bad.json"), "{\"id\": \"../x\", \"name\": \"X\"}");
+        QVERIFY(!Plugins::addFile(path(QStringLiteral("bad.json"))).isEmpty());
+        write(QStringLiteral("bad.json"), "{");
+        QVERIFY(!Plugins::addFile(path(QStringLiteral("bad.json"))).isEmpty());
+        write(QStringLiteral("bad.json"), "{\"id\": \"x\", \"name\": \"X\", \"requires\": [\"nope\"]}");
+        QVERIFY(Plugins::addFile(path(QStringLiteral("bad.json"))).contains(QStringLiteral("nope")));
+        QVERIFY(Plugins::installed().isEmpty());
+
+        write(QStringLiteral("mine.json"), "{\"id\": \"mine\", \"name\": \"Mine\", \"requires\": [\"make\"],\n"
+            "            \"languages\": [{\"id\": \"foo\", \"name\": \"Foo\", \"suffixes\": [\"foo\"], \"keywords\": \"let\"}],\n"
+            "            \"projects\": [{\"name\": \"Foo\", \"when\": {\"files\": [\"*.foo\"]},\n"
+            "                          \"run\": [{\"name\": \"Run ${item}\", \"command\": \"foo ${item} \\\"a b\\\"\", \"each\": {\"folders\": \"apps\"}}]}]}");
+        QCOMPARE(Plugins::addFile(path(QStringLiteral("mine.json"))), QString());
+        QCOMPARE(ids(Plugins::installed()), QStringList({"mine", "make"}));
+        QCOMPARE(Languages::forFile(QStringLiteral("x.foo"))->name, QStringLiteral("Foo"));
+        write(QStringLiteral("p/x.foo"));
+        write(QStringLiteral("p/apps/one two/y"));
+        const Project project = Project::detect(path(QStringLiteral("p")));
+        QCOMPARE(names(project.runs), QStringList({"Run one two"}));
+        QCOMPARE(project.runs[0].arguments, QStringList({"one two", "a b"}));
+
+        // A file with the id of an official plugin replaces it.
+        write(QStringLiteral("make.json"), "{\"id\": \"make\", \"name\": \"My Make\"}");
+        QCOMPARE(Plugins::addFile(path(QStringLiteral("make.json"))), QString());
+        QCOMPARE(Plugins::installed()[1].name, QStringLiteral("My Make"));
+        QVERIFY(!Plugins::installed()[1].official);
+    }
+
+    void pluginSuggestions()
+    {
+        write(QStringLiteral("p/pubspec.yaml"), "dependencies:\n  flutter:\n    sdk: flutter\n");
+        write(QStringLiteral("p/a.dart"), "void main() {}\n");
+        write(QStringLiteral("p/tool.rs"), "fn main() {}\n");
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.show();
+        window.openProject(path(QStringLiteral("p")));
+        CodeEditor *editor = window.openFile(path(QStringLiteral("p/a.dart")));
+        auto *bar = window.findChild<QWidget *>(QStringLiteral("suggestion"));
+        auto *targets = window.findChild<RunController *>()->toolBar()->findChild<QComboBox *>();
+        const auto text = [&] { return bar->findChild<QLabel *>()->text(); };
+        const auto click = [&](const QString &label) {
+            for (QPushButton *button : bar->findChildren<QPushButton *>())
+                if (button->text() == label)
+                    button->click();
+        };
+        QVERIFY(bar->isVisible());
+        QVERIFY2(text().endsWith(QStringLiteral(": Flutter")), qPrintable(text())); // Dart comes along
+        QCOMPARE(targets->count(), 1);
+        QCOMPARE(editor->language()->id, QStringLiteral("plaintext"));
+
+        editor->insertPlainText(QStringLiteral("// "));
+        click(QStringLiteral("Install"));
+        QCOMPARE(ids(Plugins::installed()), QStringList({"flutter", "dart"}));
+        QVERIFY(!bar->isVisible());
+        QCOMPARE(targets->currentText(), QStringLiteral("Flutter App"));
+        QCOMPARE(editor->language()->id, QStringLiteral("dart"));
+        QVERIFY(!editor->document()->firstBlock().layout()->formats().isEmpty());
+        QVERIFY(editor->document()->isModified());
+        editor->undo();
+        QVERIFY(!editor->document()->isModified());
+
+        window.openFile(path(QStringLiteral("p/tool.rs")));
+        QVERIFY(bar->isVisible());
+        QVERIFY(text().endsWith(QStringLiteral(": Rust")));
+        click(QStringLiteral("No Thanks"));
+        QVERIFY(!bar->isVisible());
+        QVERIFY(Plugins::suggestedForFile(QStringLiteral("a.rs")).isEmpty());
+        QVERIFY(!Plugins::isInstalled(QStringLiteral("rust")));
+        window.close();
+    }
+
+    void pluginDialog()
+    {
+        PluginsDialog dialog;
+        dialog.show();
+        const auto rows = [&] {
+            QStringList out;
+            for (QTreeWidgetItemIterator it(dialog.findChild<QTreeWidget *>(), QTreeWidgetItemIterator::NotHidden); *it; ++it)
+                out << (*it)->text(0);
+            return out;
+        };
+        dialog.findChild<QLineEdit *>()->setText(QStringLiteral("flutt"));
+        QCOMPARE(rows(), QStringList({"Frameworks", "Flutter"}));
+        dialog.findChild<QPushButton *>(QStringLiteral("flutter"))->click();
+        QTRY_COMPARE(rows(), QStringList({"Installed", "Flutter"}));
+        QVERIFY(Plugins::isInstalled(QStringLiteral("dart")));
+        dialog.findChild<QLineEdit *>()->clear();
+        answer(QMessageBox::Cancel);
+        dialog.findChild<QPushButton *>(QStringLiteral("dart"))->click();
+        QTest::qWait(150);
+        QVERIFY(Plugins::isInstalled(QStringLiteral("dart")));
+        answer(QMessageBox::Ok);
+        dialog.findChild<QPushButton *>(QStringLiteral("dart"))->click();
+        QTRY_VERIFY(Plugins::installed().isEmpty());
+    }
+
+    void pluginDevicesAndReload()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("uses shell scripts");
+#endif
+        // A stand-in for the Flutter tool, driven by the real Flutter plugin.
+        makeProgram(QStringLiteral("sdk/bin/flutter"), "#!/bin/sh\n"
+            "case \"$1\" in\n"
+            "  devices) echo '[{\"id\":\"one\",\"name\":\"Device One\"},{\"id\":\"two\",\"name\":\"Device Two\"}]' ;;\n"
+            "  emulators) echo 'none' ;;\n"
+            "  run) echo \"args: $* in $PWD\"; echo \"Flutter run key commands.\"\n"
+            "       while c=$(dd bs=1 count=1 2>/dev/null) && [ -n \"$c\" ]; do echo \"key $c\"; done ;;\n"
+            "esac\n");
+        Plugins::install({QStringLiteral("flutter")});
+        QVERIFY(Tools::setConfiguredPath(QStringLiteral("flutter"), path(QStringLiteral("sdk"))));
+        write(QStringLiteral("p/pubspec.yaml"), "dependencies:\n  flutter:\n    sdk: flutter\n");
+        write(QStringLiteral("p/example/pubspec.yaml"), "name: e\n");
+        write(QStringLiteral("p/a.dart"), "x\n");
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.show();
+        window.openProject(path(QStringLiteral("p")));
+        CodeEditor *editor = window.openFile(path(QStringLiteral("p/a.dart")));
+        auto *run = window.findChild<RunController *>();
+        const auto box = [&](const QString &tip) -> QComboBox * {
+            for (QComboBox *candidate : run->toolBar()->findChildren<QComboBox *>())
+                if (candidate->toolTip() == tip)
+                    return candidate;
+            return nullptr;
+        };
+        const auto action = [&](const QString &text) -> QAction * {
+            for (QAction *candidate : run->toolBar()->actions())
+                if (candidate->text() == text)
+                    return candidate;
+            return nullptr;
+        };
+        const auto console = [&] { return window.findChild<OutputView *>(QStringLiteral("console"))->text(); };
+        QTRY_COMPARE(box(QStringLiteral("Device"))->count(), 2);
+        box(QStringLiteral("Device"))->setCurrentIndex(1);
+        box(QStringLiteral("Build mode"))->setCurrentText(QStringLiteral("Release"));
+        QVERIFY(!action(QStringLiteral("Hot Reload"))->isEnabled());
+        run->run();
+        QTRY_VERIFY(console().contains(QStringLiteral("args: run --release -d two in ") + QFileInfo(path(QStringLiteral("p/example"))).canonicalFilePath()));
+        QTRY_VERIFY(action(QStringLiteral("Hot Reload"))->isEnabled());
+        action(QStringLiteral("Hot Reload"))->trigger();
+        QTRY_VERIFY(console().contains(QStringLiteral("key r")));
+        action(QStringLiteral("Hot Restart"))->trigger();
+        QTRY_VERIFY(console().contains(QStringLiteral("key R")));
+        editor->insertPlainText(QStringLiteral("y"));
+        QTest::keyClick(&window, Qt::Key_S, Qt::ControlModifier); // saving reloads
+        QTRY_COMPARE(console().count(QStringLiteral("key r")), 2);
+        run->stop();
+        QTRY_VERIFY(!run->isRunning());
+        box(QStringLiteral("What to run"))->setCurrentText(QStringLiteral("Current File"));
+        QVERIFY(!action(QStringLiteral("Hot Reload"))->isVisible());
+        QVERIFY(!box(QStringLiteral("Build mode")));
+        window.close();
     }
 
     void messagesAreSplit()
@@ -403,7 +679,7 @@ private slots:
 
     void languageServer()
     {
-        if (FlutterSdk::findDart().isEmpty())
+        if (Tools::find(QStringLiteral("dart")).isEmpty())
             QSKIP("needs the Dart SDK");
         write(QStringLiteral("p/pubspec.yaml"), "name: p\nenvironment:\n  sdk: ^3.0.0\n");
         write(QStringLiteral("p/lib/other.dart"), "/// Says **hi**.\nvoid greet(String name, int times) {}\n");
@@ -559,12 +835,16 @@ private slots:
         QTest::addColumn<QByteArray>("content");
         QTest::addColumn<QString>("kind");
         QTest::addColumn<QStringList>("runs");
-        QTest::newRow("flutter") << "pubspec.yaml" << QByteArray("dependencies:\n  flutter:\n    sdk: flutter\n") << "Flutter" << QStringList();
+        QTest::newRow("flutter") << "pubspec.yaml" << QByteArray("dependencies:\n  flutter:\n    sdk: flutter\n") << "Flutter" << QStringList({"Flutter App"});
         QTest::newRow("dart") << "pubspec.yaml" << QByteArray("name: x\nenvironment:\n  sdk: ^3.0.0\n") << "Dart" << QStringList();
         QTest::newRow("next") << "package.json" << QByteArray("{\"scripts\":{\"build\":\"b\",\"dev\":\"d\",\"start\":\"s\"},\"dependencies\":{\"react\":\"1\",\"next\":\"1\"}}")
                               << "Next.js" << QStringList({"dev", "start"});
         QTest::newRow("broken json") << "package.json" << QByteArray("{") << "Node.js" << QStringList();
         QTest::newRow("rust") << "Cargo.toml" << QByteArray() << "Rust" << QStringList({"cargo run", "cargo run (release)"});
+        QTest::newRow("cmd folders") << "cmd/x/../../go.mod" << QByteArray() << "Go" << QStringList({"cmd/x"});
+        QTest::newRow("tauri") << "src-tauri/Cargo.toml" << QByteArray() << "Tauri" << QStringList();
+        QTest::newRow("fastapi") << "requirements.txt" << QByteArray("FastAPI==1\n") << "FastAPI" << QStringList();
+        QTest::newRow("spring") << "build.gradle" << QByteArray("id 'org.springframework.boot'") << "Spring Boot" << QStringList({"bootRun"});
         QTest::newRow("django") << "manage.py" << QByteArray() << "Django" << QStringList({"runserver"});
         QTest::newRow("dotnet") << "a.csproj" << QByteArray() << ".NET" << QStringList({"dotnet run", "dotnet watch"});
         QTest::newRow("make") << "Makefile" << QByteArray("X := 1\nall: a\n\tb: c\nrun:\n") << "Make" << QStringList({"make run"});
@@ -580,21 +860,25 @@ private slots:
         const Project project = Project::detect(path(QStringLiteral("p")));
         QTEST(project.kinds.value(0), "kind");
         QTEST(names(project.runs), "runs");
-        QCOMPARE(project.flutterRoot.isEmpty(), project.kinds.value(0) != u"Flutter");
+        QCOMPARE(project.servers.contains(QStringLiteral("dart")), file == u"pubspec.yaml");
         if (file == u".fide.json")
             QCOMPARE(project.runs[0].arguments, QStringList({QStringLiteral("b c")}));
     }
 
     void flutterDevices()
     {
-        const auto devices = FlutterDevices::parseDevices(
+        QJsonObject source;
+        for (const Plugin &plugin : Plugins::all())
+            if (plugin.id == u"flutter")
+                source = plugin.data[u"projects"][0][u"run"][0][u"devices"].toObject();
+        const auto devices = Devices::parseDevices(source,
             "A new version is available [x]\n[\n{\"name\":\"Pixel\",\"id\":\"emulator-5554\",\"emulator\":true},"
             "{\"id\":\"old\",\"isSupported\":false}\n]\n");
         QCOMPARE(devices.size(), 1);
         QCOMPARE(devices[0].id, QStringLiteral("emulator-5554"));
         QVERIFY(devices[0].emulator);
-        QVERIFY(FlutterDevices::parseDevices("error").isEmpty());
-        const auto emulators = FlutterDevices::parseEmulators(
+        QVERIFY(Devices::parseDevices(source, "error").isEmpty());
+        const auto emulators = Devices::parseEmulators(source,
             QStringLiteral("1 available emulator:\n\nId • Name • Manufacturer • Platform\n\nPixel_8 • Pixel 8 • Google • android\n").toUtf8());
         QCOMPARE(emulators.size(), 1);
         QCOMPARE(emulators[0].name, QStringLiteral("Pixel 8"));
@@ -772,24 +1056,29 @@ private slots:
         if (Tools::find(QStringLiteral("flutter")).isEmpty())
             QSKIP("needs Flutter");
         NewProjectDialog dialog;
-        const QList<QLineEdit *> edits = dialog.findChildren<QLineEdit *>();
+        auto *kinds = dialog.findChild<QComboBox *>();
+        kinds->setCurrentText(QStringLiteral("Flutter"));
         QPushButton *create = nullptr;
         for (QPushButton *button : dialog.findChildren<QPushButton *>())
             if (button->text() == u"Create")
                 create = button;
-        QLineEdit *name = edits[0], *location = edits[1];
-        for (QLineEdit *edit : edits) // found by content: the order depends on the layout
-            if (edit->text() == QDir::toNativeSeparators(QDir::homePath()))
-                location = edit;
-            else if (edit->text().isEmpty())
-                name = edit;
+        auto *name = dialog.findChild<QLineEdit *>(QStringLiteral("name"));
+        auto *location = dialog.findChild<QLineEdit *>(QStringLiteral("location"));
         location->setText(m_dir->path());
         name->setText(QStringLiteral("My-App"));
         QVERIFY(!create->isEnabled());
         name->setText(QStringLiteral("my_app"));
         QVERIFY(create->isEnabled());
         QCOMPARE(dialog.command().program, QStringLiteral("flutter"));
-        QCOMPARE(dialog.command().arguments.last(), QStringLiteral("my_app"));
+        QCOMPARE(dialog.command().arguments,
+                 QStringList({"create", "--org=com.example", "--template=app",
+                              "--platforms=android,ios,web,linux,macos,windows", "my_app"}));
+        for (QComboBox *box : dialog.findChildren<QComboBox *>())
+            box->setCurrentText(QStringLiteral("package")); // has no platforms
+        QCOMPARE(dialog.command().arguments,
+                 QStringList({"create", "--org=com.example", "--template=package", "my_app"}));
+        kinds->setCurrentText(QStringLiteral("Dart command line"));
+        QCOMPARE(dialog.command().arguments, QStringList({"create", "my_app"}));
         QCOMPARE(dialog.projectFolder(), path(QStringLiteral("my_app")));
     }
 

@@ -12,6 +12,7 @@ class FindBar;
 class GitPanel;
 class Intellisense;
 class OutputView;
+class QFrame;
 class QLabel;
 class QMenu;
 class QSplitter;
@@ -38,6 +39,8 @@ public:
     QString project() const { return m_project; }
 
     static void applySettingsToAll();
+    // Applies newly installed or removed plugins to all windows.
+    static void pluginsChanged();
     // Turned off by tests that do not need them.
     static inline bool languageServersEnabled = true;
 
@@ -49,6 +52,10 @@ private:
     void createMenus();
     void fillRecentMenu();
     void applySettings();
+    void reloadPlugins();
+    // Offers plugins for the project or the current file, if there are any.
+    void suggestPlugins();
+    void setUpIntellisense(CodeEditor *editor);
     void updateActions();
     void updateTab(CodeEditor *editor);
 
@@ -71,6 +78,8 @@ private:
     // The server for a file, started on first use. May be null.
     LspClient *clientFor(const CodeEditor *editor);
     LspClient *startServer(const QString &key, int candidate = 0);
+    // Starts those that work without an open file, and connects the open ones.
+    void startServers();
     void restartServers();
     void stopServers();
     void setServerStatus(const QString &key, const QString &status);
@@ -88,6 +97,10 @@ private:
     void showError(const QString &title, const QString &text);
 
     QString m_project;
+    QStringList m_projectServers;
+    QFrame *m_suggestion;
+    QLabel *m_suggestionText;
+    QStringList m_suggested; // plugin ids
     FileTree *m_tree;
     QTabWidget *m_tabs;
     QTabWidget *m_sidebar;

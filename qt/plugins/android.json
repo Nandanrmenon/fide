@@ -1,0 +1,29 @@
+{
+  "id": "android",
+  "name": "Android",
+  "version": "1.0.0",
+  "description": "Build and install native Android apps",
+  "category": "Frameworks",
+  "requires": ["java", "kotlin"],
+  "projects": [
+    {
+      "name": "Android",
+      "when": [
+        {"contains": {"files": ["build.gradle", "build.gradle.kts"], "pattern": "com\\.android\\."}},
+        {"files": ["app/src/main/AndroidManifest.xml"]}
+      ],
+      "variables": {
+        "gradle": [
+          {"value": ".\\gradlew.bat", "when": {"os": "windows", "files": ["gradlew.bat"]}},
+          {"value": "./gradlew", "when": {"files": ["gradlew"], "not": {"os": "windows"}}},
+          {"value": "gradle"}
+        ]
+      },
+      "tasks": [
+        {"name": "Install Debug on Device", "command": "${gradle} installDebug"},
+        {"name": "Assemble Release", "command": "${gradle} assembleRelease"},
+        {"name": "Lint", "command": "${gradle} lint"}
+      ]
+    }
+  ]
+}

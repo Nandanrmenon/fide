@@ -1,0 +1,37 @@
+{
+  "id": "dotnet",
+  "name": "C# and .NET",
+  "version": "1.0.0",
+  "description": ".NET projects and C# files",
+  "category": "Languages",
+  "languages": [
+    {
+      "id": "csharp",
+      "name": "C#",
+      "suffixes": ["cs"],
+      "lineComment": "//",
+      "blockComment": ["/*", "*/"],
+      "server": "csharp",
+      "keywords": "abstract as async await base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach get if implicit in init int interface internal is lock long namespace new null object operator out override params private protected public readonly record ref required return sbyte sealed set short sizeof static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using var virtual void volatile when where while yield"
+    }
+  ],
+  "servers": [{"commands": ["csharp-ls"], "id": "csharp", "install": "dotnet tool install -g csharp-ls", "name": "C#"}],
+  "paths": ["~/.dotnet", "~/.dotnet/tools"],
+  "projects": [
+    {
+      "name": ".NET",
+      "when": {"files": ["*.csproj", "*.fsproj", "*.sln", "*.slnx"]},
+      "run": [{"name": "dotnet run", "command": "dotnet run"}, {"name": "dotnet watch", "command": "dotnet watch"}],
+      "tasks": [
+        {"name": "Restore", "command": "dotnet restore"},
+        {"name": "Build", "command": "dotnet build"},
+        {"name": "Test", "command": "dotnet test"},
+        {"name": "Clean", "command": "dotnet clean"}
+      ]
+    }
+  ],
+  "templates": [
+    {"name": ".NET console", "command": "dotnet new console -o ${name}"},
+    {"name": "ASP.NET web API", "command": "dotnet new webapi -o ${name}"}
+  ]
+}

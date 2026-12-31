@@ -1,0 +1,17 @@
+{
+  "id": "laravel",
+  "name": "Laravel",
+  "version": "1.0.0",
+  "description": "Laravel server, migrations and tests",
+  "category": "Frameworks",
+  "requires": ["php"],
+  "projects": [
+    {
+      "name": "Laravel",
+      "when": {"files": ["artisan"]},
+      "run": [{"name": "artisan serve", "command": "php artisan serve"}],
+      "tasks": [{"name": "Migrate", "command": "php artisan migrate"}, {"name": "Test", "command": "php artisan test"}]
+    }
+  ],
+  "templates": [{"name": "Laravel", "command": "composer create-project laravel/laravel ${name}"}]
+}

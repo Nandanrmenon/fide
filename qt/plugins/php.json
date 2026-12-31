@@ -1,0 +1,34 @@
+{
+  "id": "php",
+  "name": "PHP",
+  "version": "1.0.0",
+  "description": "PHP files and Composer",
+  "category": "Languages",
+  "languages": [
+    {
+      "id": "php",
+      "name": "PHP",
+      "suffixes": ["php"],
+      "lineComment": "//",
+      "blockComment": ["/*", "*/"],
+      "server": "php",
+      "interpreter": "php",
+      "keywords": "abstract and array as break callable case catch class clone const continue declare default do echo else elseif empty enum extends false final finally fn for foreach function global if implements include instanceof interface isset match namespace new null or print private protected public readonly require require_once return static switch this throw trait true try unset use var while yield"
+    }
+  ],
+  "servers": [
+    {
+      "commands": ["intelephense --stdio", "phpactor language-server"],
+      "id": "php",
+      "install": "npm install -g intelephense",
+      "name": "PHP"
+    }
+  ],
+  "projects": [
+    {
+      "name": "PHP",
+      "when": {"files": ["composer.json"]},
+      "tasks": [{"name": "Composer Install", "command": "composer install"}]
+    }
+  ]
+}

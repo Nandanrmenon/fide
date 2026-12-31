@@ -1,0 +1,37 @@
+{
+  "id": "go",
+  "name": "Go",
+  "version": "1.0.0",
+  "description": "Go modules and files",
+  "category": "Languages",
+  "languages": [
+    {
+      "id": "go",
+      "name": "Go",
+      "suffixes": ["go"],
+      "lineComment": "//",
+      "blockComment": ["/*", "*/"],
+      "multilineQuotes": "`",
+      "server": "go",
+      "keywords": "any bool break byte case chan complex128 complex64 const continue default defer else error fallthrough false float32 float64 for func go goto if import int int16 int32 int64 int8 interface iota map nil package range return rune select string struct switch true type uint uint16 uint32 uint64 uint8 uintptr var"
+    }
+  ],
+  "servers": [{"commands": ["gopls"], "id": "go", "install": "go install golang.org/x/tools/gopls@latest", "name": "Go"}],
+  "paths": ["~/go/bin", "/usr/local/go/bin"],
+  "projects": [
+    {
+      "name": "Go",
+      "when": {"files": ["go.mod"]},
+      "run": [
+        {"name": "go run", "command": "go run .", "when": {"files": ["main.go"]}},
+        {"name": "cmd/${item}", "command": "go run ./cmd/${item}", "each": {"folders": "cmd"}}
+      ],
+      "tasks": [
+        {"name": "Build", "command": "go build ./..."},
+        {"name": "Test", "command": "go test ./..."},
+        {"name": "Vet", "command": "go vet ./..."},
+        {"name": "Tidy Modules", "command": "go mod tidy"}
+      ]
+    }
+  ]
+}

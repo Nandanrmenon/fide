@@ -1,0 +1,22 @@
+{
+  "id": "nextjs",
+  "name": "Next.js",
+  "version": "1.0.0",
+  "description": "Next.js apps",
+  "category": "Frameworks",
+  "requires": ["javascript"],
+  "projects": [
+    {
+      "name": "Next.js",
+      "when": {"jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "next"}}
+    }
+  ],
+  "templates": [
+    {
+      "name": "Next.js",
+      "command": "npx --yes create-next-app@latest ${name} --yes",
+      "namePattern": "^[a-z][a-z0-9_-]*$",
+      "nameHint": "Use lower case letters, digits, dashes and underscores."
+    }
+  ]
+}

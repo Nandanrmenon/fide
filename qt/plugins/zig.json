@@ -1,0 +1,26 @@
+{
+  "id": "zig",
+  "name": "Zig",
+  "version": "1.0.0",
+  "description": "Zig projects and files",
+  "category": "Languages",
+  "languages": [
+    {
+      "id": "zig",
+      "name": "Zig",
+      "suffixes": ["zig", "zon"],
+      "lineComment": "//",
+      "server": "zig",
+      "keywords": "align allowzero and anyerror anytype asm bool break catch comptime const continue defer else enum errdefer error export extern false fn for if inline noreturn null or orelse packed pub return struct switch test threadlocal true try type undefined union unreachable usize var void volatile while"
+    }
+  ],
+  "servers": [{"commands": ["zls"], "id": "zig", "install": "Install zls", "name": "Zig"}],
+  "projects": [
+    {
+      "name": "Zig",
+      "when": {"files": ["build.zig"]},
+      "run": [{"name": "zig build run", "command": "zig build run"}],
+      "tasks": [{"name": "Build", "command": "zig build"}, {"name": "Test", "command": "zig build test"}]
+    }
+  ]
+}

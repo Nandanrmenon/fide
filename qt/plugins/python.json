@@ -1,0 +1,57 @@
+{
+  "id": "python",
+  "name": "Python",
+  "version": "1.0.0",
+  "description": "Python projects, virtual environments and tests",
+  "category": "Languages",
+  "languages": [
+    {
+      "id": "python",
+      "name": "Python",
+      "suffixes": ["py", "pyi", "pyw"],
+      "lineComment": "#",
+      "tripleSingleQuotes": true,
+      "server": "python",
+      "interpreter": "python",
+      "keywords": "False None True and as assert async await break case class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return self try while with yield"
+    }
+  ],
+  "servers": [
+    {
+      "commands": ["basedpyright-langserver --stdio", "pyright-langserver --stdio", "pylsp", "jedi-language-server"],
+      "id": "python",
+      "install": "npm install -g pyright",
+      "name": "Python"
+    }
+  ],
+  "tools": [
+    {
+      "name": "python",
+      "projectFolders": [".venv/bin", "venv/bin", ".venv/Scripts", "venv/Scripts"],
+      "aliases": ["python3"]
+    }
+  ],
+  "paths": ["~/.local/bin"],
+  "environment": {"PYTHONUNBUFFERED": "1"},
+  "projects": [
+    {
+      "name": "Python",
+      "when": {"files": ["requirements.txt", "pyproject.toml", "setup.py", "manage.py"]},
+      "run": [{"name": "${item}", "command": "python ${item}", "each": {"files": ["main.py", "app.py"]}}],
+      "tasks": [
+        {"name": "Create Virtual Environment", "command": "python -m venv .venv"},
+        {
+          "name": "Install Requirements",
+          "command": "python -m pip install -r requirements.txt",
+          "when": {"files": ["requirements.txt"]}
+        },
+        {
+          "name": "Install Project",
+          "command": "python -m pip install -e .",
+          "when": {"files": ["pyproject.toml"], "not": {"files": ["requirements.txt"]}}
+        },
+        {"name": "Test (pytest)", "command": "python -m pytest", "when": {"not": {"files": ["manage.py"]}}}
+      ]
+    }
+  ]
+}

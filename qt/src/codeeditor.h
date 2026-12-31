@@ -17,7 +17,9 @@ public:
     explicit CodeEditor(const QString &path, QWidget *parent = nullptr);
 
     QString path() const { return m_path; }
-    const LanguageInfo *language() const { return m_language; }
+    Language language() const { return m_language; }
+    // After plugins were installed or removed.
+    void reloadLanguage();
     bool load(QString *error);
     bool save(QString *error);
 
@@ -70,7 +72,7 @@ private:
     int leadingColumns(const QString &text) const;
 
     const QString m_path;
-    const LanguageInfo *const m_language;
+    Language m_language;
     TextFile m_file;
     Settings::Editor m_settings;
     Highlighter *m_highlighter;

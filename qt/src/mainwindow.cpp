@@ -8,6 +8,8 @@
 #include "languages.h"
 #include "newprojectdialog.h"
 #include "outputview.h"
+#include "plugins.h"
+#include "pluginsdialog.h"
 #include "preferencesdialog.h"
 #include "project.h"
 #include "runcontroller.h"
@@ -24,6 +26,7 @@
 #include <QLabel>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTabWidget>
@@ -53,7 +56,7 @@ QList<MainWindow *> mainWindows()
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
-    : QMainWindow(parent), m_tree(new FileTree), m_tabs(new QTabWidget), m_sidebar(new QTabWidget),
+    : QMainWindow(parent), m_suggestion(new QFrame), m_suggestionText(new QLabel), m_tree(new FileTree), m_tabs(new QTabWidget), m_sidebar(new QTabWidget),
       m_git(new GitPanel), m_search(new SearchPanel), m_findBar(new FindBar), m_run(new RunController(this)),
       m_console(new OutputView(true)), m_output(new OutputView(false)), m_position(new QLabel),
       m_serverStatus(new QLabel), m_problemsButton(new QToolButton), m_problems(new QTreeWidget),
@@ -74,6 +77,31 @@ MainWindow::MainWindow(QWidget *parent)
         m_findBar->setEditor(currentEditor());
         if (CodeEditor *editor = currentEditor())
             editor->setFocus();
+        suggestPlugins();
+    });
+
+    m_suggestion->setObjectName(QStringLiteral("suggestion"));
+    m_suggestion->setAutoFillBackground(true);
+    m_suggestion->setBackgroundRole(QPalette::AlternateBase);
+    auto *suggestionRow = new QHBoxLayout(m_suggestion);
+    suggestionRow->setContentsMargins(12, 6, 12, 6);
+    m_suggestionText->setWordWrap(true);
+    m_suggestionText->setTextFormat(Qt::PlainText);
+    auto *install = new QPushButton(tr("Install"));
+    auto *noThanks = new QPushButton(tr("No Thanks"));
+    noThanks->setToolTip(tr("Edit > Plugins has them if you change your mind"));
+    suggestionRow->addWidget(m_suggestionText, 1);
+    suggestionRow->addWidget(install);
+    suggestionRow->addWidget(noThanks);
+    m_suggestion->hide();
+    connect(install, &QPushButton::clicked, this, [this] {
+        Plugins::install(m_suggested);
+        pluginsChanged();
+    });
+    connect(noThanks, &QPushButton::clicked, this, [this] {
+        Plugins::turnDown(m_suggested);
+        for (MainWindow *window : mainWindows())
+            window->suggestPlugins();
     });
 
     m_problems->setObjectName(QStringLiteral("problems"));
@@ -98,6 +126,7 @@ MainWindow::MainWindow(QWidget *parent)
     auto *column = new QVBoxLayout(editorColumn);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(0);
+    column->addWidget(m_suggestion);
     column->addWidget(m_findBar);
     column->addWidget(m_tabs);
     auto *editorArea = new QSplitter(Qt::Vertical);
@@ -250,6 +279,7 @@ void MainWindow::createMenus()
         m_search->activate(selected.contains(QChar::ParagraphSeparator) ? QString() : selected);
     });
     edit->addSeparator();
+    add(edit, tr("Plugins…"), {}, [this] { PluginsDialog::manage(this); });
     add(edit, tr("Preferences…"), key(Qt::Key_Comma), [this] {
         PreferencesDialog dialog(this);
         const auto servers = [] {
@@ -338,6 +368,50 @@ void MainWindow::applySettings()
         m_autoSave.start();
 }
 
+// ---- Plugins ----
+
+void MainWindow::pluginsChanged()
+{
+    for (MainWindow *window : mainWindows())
+        window->reloadPlugins();
+}
+
+void MainWindow::reloadPlugins()
+{
+    stopServers();
+    for (CodeEditor *editor : editors()) {
+        editor->reloadLanguage();
+        setUpIntellisense(editor);
+    }
+    if (!m_project.isEmpty()) {
+        const Project details = Project::detect(m_project);
+        m_projectServers = details.servers;
+        m_run->setProject(details);
+        startServers();
+    }
+    updateActions();
+    suggestPlugins();
+}
+
+void MainWindow::suggestPlugins()
+{
+    m_suggested.clear();
+    QStringList names;
+    const CodeEditor *editor = currentEditor();
+    QList<Plugin> plugins = m_project.isEmpty() ? QList<Plugin>() : Plugins::suggestedForProject(m_project);
+    const bool forProject = !plugins.isEmpty();
+    if (!forProject && editor)
+        plugins = Plugins::suggestedForFile(editor->path());
+    for (const Plugin &plugin : std::as_const(plugins)) {
+        m_suggested << plugin.id;
+        names << plugin.name;
+    }
+    const QString list = names.join(QStringLiteral(", "));
+    m_suggestionText->setText(forProject ? tr("Fide has plugins for this project: %1", nullptr, int(names.size())).arg(list)
+                                         : tr("Fide has a plugin for this file: %1").arg(list));
+    m_suggestion->setHidden(names.isEmpty());
+}
+
 // ---- Project ----
 
 bool MainWindow::openProject(const QString &path)
@@ -374,9 +448,9 @@ bool MainWindow::openProject(const QString &path)
     m_search->setRoot(project);
     const Project details = Project::detect(project);
     m_run->setProject(details);
-    // These servers report problems for the whole project, so start before a file is opened.
-    if (details.kinds.contains(QStringLiteral("Flutter")) || details.kinds.contains(QStringLiteral("Dart")))
-        startServer(QStringLiteral("dart"));
+    m_projectServers = details.servers;
+    startServers();
+    suggestPlugins();
     return true;
 }
 
@@ -387,6 +461,7 @@ void MainWindow::refreshProject()
     m_tree->refresh();
     m_git->refresh();
     m_run->setProject(Project::detect(m_project));
+    suggestPlugins();
 }
 
 void MainWindow::newProject()
@@ -512,10 +587,8 @@ CodeEditor *MainWindow::openFile(const QString &path)
         if (editor == currentEditor())
             updateActions();
     });
-    if (!editor->language()->server.isEmpty()) {
-        auto *service = new Intellisense(editor);
-        connect(service, &Intellisense::locationRequested, this, &MainWindow::openLocation);
-        connect(service, &Intellisense::editRequested, this, &MainWindow::applyWorkspaceEdit);
+    setUpIntellisense(editor);
+    if (Intellisense *service = intellisense(editor)) {
         service->setClient(clientFor(editor));
         editor->setDiagnostics(m_diagnostics.value(path));
     }
@@ -524,6 +597,16 @@ CodeEditor *MainWindow::openFile(const QString &path)
     updateTab(editor);
     m_tabs->setCurrentIndex(index);
     return editor;
+}
+
+void MainWindow::setUpIntellisense(CodeEditor *editor)
+{
+    delete intellisense(editor);
+    if (editor->language()->server.isEmpty())
+        return;
+    auto *service = new Intellisense(editor);
+    connect(service, &Intellisense::locationRequested, this, &MainWindow::openLocation);
+    connect(service, &Intellisense::editRequested, this, &MainWindow::applyWorkspaceEdit);
 }
 
 void MainWindow::updateTab(CodeEditor *editor)
@@ -718,10 +801,16 @@ void MainWindow::stopServers()
 
 void MainWindow::restartServers()
 {
-    const bool dart = m_clients.contains(QStringLiteral("dart"));
     stopServers();
-    if (dart)
-        startServer(QStringLiteral("dart"));
+    startServers();
+}
+
+void MainWindow::startServers()
+{
+    // Some servers report problems for the whole project, so they start before a file is opened.
+    for (const QString &key : std::as_const(m_projectServers))
+        if (!m_clients.contains(key))
+            startServer(key);
     for (CodeEditor *editor : editors())
         if (Intellisense *service = intellisense(editor))
             service->setClient(clientFor(editor));
@@ -752,8 +841,8 @@ void MainWindow::updateServerStatus()
     // Shows the server of the current file.
     const CodeEditor *editor = currentEditor();
     QString key = editor ? editor->language()->server : QString();
-    if (!m_serverStatuses.contains(key) && m_serverStatuses.contains(QStringLiteral("dart")) && !editor)
-        key = QStringLiteral("dart");
+    if (!editor && !m_projectServers.isEmpty())
+        key = m_projectServers.first();
     QString text = editor ? editor->language()->name : QString();
     if (m_serverStatuses.contains(key))
         for (const ServerInfo &server : Languages::servers())

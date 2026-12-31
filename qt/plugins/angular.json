@@ -1,0 +1,29 @@
+{
+  "id": "angular",
+  "name": "Angular",
+  "version": "1.0.0",
+  "description": "Angular apps",
+  "category": "Frameworks",
+  "requires": ["javascript"],
+  "projects": [
+    {
+      "name": "Angular",
+      "when": {"jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "@angular/core"}},
+      "tasks": [
+        {
+          "name": "Generate Component…",
+          "command": "npx ng generate component ${component}",
+          "ask": [{"id": "component", "name": "Component name:"}]
+        }
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "name": "Angular",
+      "command": "npx --yes @angular/cli@latest new ${name} --defaults --interactive=false --skip-git",
+      "namePattern": "^[a-z][a-z0-9_-]*$",
+      "nameHint": "Use lower case letters, digits, dashes and underscores."
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "id": "nestjs",
+  "name": "NestJS",
+  "version": "1.0.0",
+  "description": "NestJS servers",
+  "category": "Frameworks",
+  "requires": ["javascript"],
+  "projects": [
+    {
+      "name": "NestJS",
+      "when": {"jsonKey": {"file": "package.json", "in": ["dependencies", "devDependencies"], "key": "@nestjs/core"}}
+    }
+  ],
+  "templates": [
+    {
+      "name": "NestJS",
+      "command": "npx --yes @nestjs/cli@latest new ${name} --package-manager npm --skip-git",
+      "namePattern": "^[a-z][a-z0-9_-]*$",
+      "nameHint": "Use lower case letters, digits, dashes and underscores."
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "id": "base",
+  "name": "Base",
+  "version": "1.0.0",
+  "description": "File types that are always available",
+  "languages": [
+    {
+      "id": "properties",
+      "name": "Properties",
+      "suffixes": ["properties", "ini", "cfg", "conf", "env"],
+      "lineComment": "#",
+      "keywords": "true false"
+    },
+    {
+      "id": "toml",
+      "name": "TOML",
+      "suffixes": ["toml"],
+      "fileNames": ["Cargo.lock"],
+      "lineComment": "#",
+      "tripleSingleQuotes": true,
+      "keywords": "true false"
+    },
+    {
+      "id": "yaml",
+      "name": "YAML",
+      "grammar": "yaml",
+      "suffixes": ["yaml", "yml"],
+      "fileNames": ["pubspec.lock"],
+      "lineComment": "#"
+    },
+    {"id": "json", "name": "JSON", "grammar": "json", "suffixes": ["json", "arb", "webmanifest"]},
+    {
+      "id": "jsonc",
+      "name": "JSON with comments",
+      "grammar": "json",
+      "suffixes": ["jsonc"],
+      "fileNames": ["tsconfig.json", "jsconfig.json"],
+      "lineComment": "//"
+    },
+    {
+      "id": "xml",
+      "name": "XML",
+      "grammar": "xml",
+      "suffixes": ["xml", "plist", "svg", "xaml", "csproj", "ui", "qrc"]
+    },
+    {"id": "markdown", "name": "Markdown", "grammar": "markdown", "suffixes": ["md", "markdown"]}
+  ]
+}

@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "Configure, build and test CMake projects",
   "category": "Tools",
+  "tools": [{"name": "cmake"}, {"name": "ctest"}],
   "languages": [
     {
       "id": "cmake",

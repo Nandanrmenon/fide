@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "Go modules and files",
   "category": "Languages",
+  "tools": [{"name": "go"}],
   "languages": [
     {
       "id": "go",

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <functional>
 
 // Changes are saved and announced as they are made.
 class PreferencesDialog : public QDialog
@@ -19,4 +20,6 @@ private:
     QWidget *editorPage();
     QWidget *programsPage();
     QWidget *languagesPage();
+
+    QList<std::function<void()>> m_programs; // update the rows of the programs
 };

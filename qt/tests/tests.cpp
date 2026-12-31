@@ -23,6 +23,7 @@
 #include "textfile.h"
 #include "textsearch.h"
 #include "tools.h"
+#include "welcomewindow.h"
 
 #include <QApplication>
 #include <QHelpEvent>
@@ -361,6 +362,149 @@ private slots:
         QCOMPARE(QFileInfo(Tools::find(name)), QFileInfo(path(flutter)));
     }
 
+    void chosenProgramBringsItsNeighbours()
+    {
+#ifdef Q_OS_WIN
+        const QString end = QStringLiteral(".exe");
+#else
+        const QString end;
+#endif
+        const QString node = QStringLiteral("node"), npm = QStringLiteral("npm");
+        for (const char *name : {"old/node", "old/npm", "new/bin/node", "new/bin/npm", "other/npm"})
+            makeProgram(QString::fromLatin1(name) + end);
+        const QByteArray oldPath = qgetenv("PATH");
+        const auto restore = qScopeGuard([&] { qputenv("PATH", oldPath); });
+        qputenv("PATH", QDir::toNativeSeparators(path(QStringLiteral("old"))).toUtf8());
+        const auto is = [&](const QString &program, const QString &file) {
+            return QFileInfo(Tools::find(program)) == QFileInfo(path(file + end));
+        };
+        const auto first = [] {
+            return QDir::fromNativeSeparators(Tools::environment().value(QStringLiteral("PATH")).section(QDir::listSeparator(), 0, 0));
+        };
+        QVERIFY(is(npm, QStringLiteral("old/npm")));
+        QCOMPARE(first(), path(QStringLiteral("old")));
+        QVERIFY(Tools::setConfiguredPath(node, path(QStringLiteral("new"))));
+        QVERIFY(is(node, QStringLiteral("new/bin/node")));
+        QVERIFY(is(npm, QStringLiteral("new/bin/npm")));
+        QCOMPARE(first(), path(QStringLiteral("new/bin")));
+        // An own choice counts more than a neighbour.
+        QVERIFY(Tools::setConfiguredPath(npm, path(QStringLiteral("other"))));
+        QVERIFY(is(npm, QStringLiteral("other/npm")));
+        QVERIFY(is(node, QStringLiteral("new/bin/node")));
+    }
+
+    void pluginAndroidSdk()
+    {
+#ifdef Q_OS_WIN
+        const QString end = QStringLiteral(".exe");
+#else
+        const QString end;
+#endif
+        const QByteArray oldHome = qgetenv("ANDROID_HOME");
+        const auto restore = qScopeGuard([&] { qputenv("ANDROID_HOME", oldHome); });
+        qputenv("ANDROID_HOME", path(QStringLiteral("given")).toUtf8());
+        Plugins::install({QStringLiteral("android"), QStringLiteral("android-emulator")});
+        const QString adb = QStringLiteral("adb");
+        makeProgram(QStringLiteral("sdk/platform-tools/adb") + end);
+        QJsonObject sdk;
+        for (const QJsonObject &setting : Tools::settings())
+            if (setting[u"key"].toString() == u"androidSdk")
+                sdk = setting;
+        QCOMPARE(Tools::settings().size(), 2); // the SDK once, and the JDK
+        QCOMPARE(Tools::setting(sdk), path(QStringLiteral("given")));
+        QVERIFY(!Tools::setSetting(sdk, m_dir->path()));
+        QVERIFY(Tools::setSetting(sdk, path(QStringLiteral("sdk"))));
+        QCOMPARE(QFileInfo(Tools::find(adb)), QFileInfo(path(QStringLiteral("sdk/platform-tools/adb") + end)));
+        QCOMPARE(QDir::fromNativeSeparators(Tools::environment().value(QStringLiteral("ANDROID_HOME"))), path(QStringLiteral("sdk")));
+        QVERIFY(Tools::setSetting(sdk, {}));
+        QCOMPARE(Tools::setting(sdk), path(QStringLiteral("given")));
+    }
+
+    void pluginAndroidRuns()
+    {
+        Plugins::install({QStringLiteral("android")});
+        QCOMPARE(ids(Plugins::companions(QStringLiteral("android"))), QStringList({"android-emulator"}));
+        write(QStringLiteral("p/app/src/main/AndroidManifest.xml"));
+        write(QStringLiteral("p/app/build.gradle.kts"));
+        QCOMPARE(ids(Plugins::suggestedForProject(path(QStringLiteral("p")))), QStringList({"android-emulator"}));
+        const Project project = Project::detect(path(QStringLiteral("p")));
+        QCOMPARE(names(project.runs), QStringList({"Android App"}));
+        QCOMPARE(project.runs[0].folder, path(QStringLiteral("p/app"))); // the tool runs the module it is started in
+        const QJsonObject source = project.runs[0].details[u"devices"].toObject();
+        const QList<Device> devices = Devices::parseDevices(source,
+            "List of devices attached\r\n"
+            "emulator-5554          device product:sdk model:sdk_gphone64 device:emu transport_id:1\r\n"
+            "R58M         device usb:1-1 product:x model:SM_G973F device:beyond1 transport_id:2\r\n"
+            "X1           unauthorized usb:1-2 transport_id:3\r\n"
+            "emulator-5556          offline transport_id:4\r\n\r\n");
+        QCOMPARE(devices.size(), 2);
+        QCOMPARE(devices[0].id, QStringLiteral("emulator-5554"));
+        QVERIFY(devices[0].emulator && !devices[1].emulator);
+        QCOMPARE(devices[1].name, QStringLiteral("SM G973F"));
+        const QList<Device> emulators = Devices::parseEmulators(source, "INFO    | Storing crashdata in: /tmp\nPixel_7a\r\nTV.1\n");
+        QCOMPARE(emulators.size(), 2);
+        QCOMPARE(emulators[0].id, QStringLiteral("Pixel_7a"));
+
+        Plugins::turnDown({QStringLiteral("android-emulator")});
+        QVERIFY(Plugins::suggestedForProject(path(QStringLiteral("p"))).isEmpty());
+    }
+
+    void preferencesFromTheWelcomeWindow()
+    {
+        WelcomeWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.show();
+        bool found = false;
+        QTimer::singleShot(100, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            found = dialog->findChild<QLineEdit *>(QStringLiteral("androidSdk")) && dialog->findChild<QLineEdit *>(QStringLiteral("git"));
+            dialog->close();
+        });
+        window.findChild<QPushButton *>(QStringLiteral("preferences"))->click();
+        QVERIFY(found);
+    }
+
+    // Everything a plugin starts can be set in the preferences.
+    void pluginProgramsCanBeChosen()
+    {
+        const QList<Plugin> all = Plugins::all(); // a copy, as installing reads the plugins again
+        for (const Plugin &plugin : all) {
+            QVERIFY(Plugins::installed().isEmpty());
+            Plugins::install({plugin.id});
+            const QStringList known = Tools::names();
+            QVERIFY(known.contains(QStringLiteral("git")));
+            const std::function<void(const QJsonValue &, QJsonObject)> check = [&](const QJsonValue &value, QJsonObject variables) {
+                if (value.isArray())
+                    for (const QJsonValue &item : value.toArray())
+                        check(item, variables);
+                const QJsonObject object = value.toObject();
+                if (object.contains(u"variables"))
+                    variables = object[u"variables"].toObject();
+                for (auto it = object.begin(); it != object.end(); ++it) {
+                    check(it.value(), variables);
+                    if (!it->isString() || !QStringList{"command", "list", "emulators", "startEmulator"}.contains(it.key()))
+                        continue;
+                    const QString word = it->toString().section(u' ', 0, 0);
+                    QStringList programs = {word};
+                    if (word.startsWith(u"${")) {
+                        programs.clear();
+                        for (const QJsonValue &choice : variables[word.mid(2).chopped(1)].toArray())
+                            programs << choice[u"value"].toString();
+                        QVERIFY2(!programs.isEmpty(), qPrintable(plugin.id + u' ' + word));
+                    }
+                    for (const QString &program : std::as_const(programs))
+                        if (!program.contains(u'/') && !program.contains(u'\\')) // the project's own
+                            QVERIFY2(known.contains(program), qPrintable(plugin.id + u' ' + program));
+                }
+            };
+            for (const QString &key : {QStringLiteral("projects"), QStringLiteral("templates"), QStringLiteral("panels")})
+                check(plugin.data[key], {});
+            for (const QString &id : ids(Plugins::installed()))
+                Plugins::remove(id);
+        }
+    }
+
     void projectPythonWins()
     {
 #ifdef Q_OS_WIN
@@ -377,7 +521,7 @@ private slots:
 
     void pluginFilesAreValid()
     {
-        const QStringList keys = {"id", "name", "version", "description", "category", "requires", "languages", "servers",
+        const QStringList keys = {"id", "name", "version", "description", "category", "requires", "suggests", "languages", "servers",
                                   "tools", "paths", "environment", "settings", "projects", "templates", "panels"};
         const QStringList commandKeys = {"name", "command", "folder", "when", "each", "options", "devices", "controls", "ask", "preview"};
         static const QRegularExpression placeholder(QStringLiteral("\\$\\{(\\w+)\\}"));

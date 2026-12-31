@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "Swift files and packages",
   "category": "Languages",
+  "tools": [{"name": "swift"}],
   "languages": [
     {
       "id": "swift",

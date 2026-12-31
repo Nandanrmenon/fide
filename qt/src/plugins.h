@@ -33,6 +33,8 @@ void install(const QStringList &ids);
 // Also removes the plugins that need this one, which dependents() lists.
 void remove(const QString &id);
 QList<Plugin> dependents(const QString &id);
+// What the plugin suggests to install with it and is not installed.
+QList<Plugin> companions(const QString &id);
 // Adds and installs a plugin file. Returns an error message, or an empty string.
 QString addFile(const QString &path);
 

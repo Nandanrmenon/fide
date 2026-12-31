@@ -100,7 +100,15 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
     layout->addLayout(buttons);
     auto *plugins = new QPushButton(tr("Plugins…"));
     connect(plugins, &QPushButton::clicked, this, [this] { PluginsDialog::manage(this); });
-    layout->addWidget(plugins);
+    auto *preferences = new QPushButton(tr("Preferences…"));
+    preferences->setObjectName(QStringLiteral("preferences"));
+    connect(preferences, &QPushButton::clicked, this, [this] { MainWindow::showPreferences(this); });
+    connect(new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma), this), &QShortcut::activated, preferences,
+            &QPushButton::click);
+    auto *more = new QHBoxLayout;
+    more->addWidget(plugins);
+    more->addWidget(preferences);
+    layout->addLayout(more);
     layout->addSpacing(12);
     layout->addWidget(new QLabel(tr("Recent projects")));
     layout->addWidget(m_recent, 1);

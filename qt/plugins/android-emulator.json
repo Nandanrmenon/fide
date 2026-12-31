@@ -5,23 +5,22 @@
   "description": "Shows Android virtual devices next to the editor instead of in their own window",
   "category": "Panels",
   "tools": [
+    {"name": "adb", "folders": ["${androidSdk}/platform-tools"]},
+    {"name": "emulator", "folders": ["${androidSdk}/emulator"]}
+  ],
+  "settings": [
     {
-      "name": "emulator",
+      "key": "androidSdk",
+      "name": "Android SDK",
+      "environment": "ANDROID_HOME",
       "folders": [
-        "~/Android/Sdk/emulator",
-        "~/Library/Android/sdk/emulator",
-        "~/AppData/Local/Android/Sdk/emulator",
-        "/opt/android-sdk/emulator"
-      ]
-    },
-    {
-      "name": "adb",
-      "folders": [
-        "~/Android/Sdk/platform-tools",
-        "~/Library/Android/sdk/platform-tools",
-        "~/AppData/Local/Android/Sdk/platform-tools",
-        "/opt/android-sdk/platform-tools"
-      ]
+        "~/Android/Sdk",
+        "~/Library/Android/sdk",
+        "~/AppData/Local/Android/Sdk",
+        "/opt/android-sdk",
+        "/usr/lib/android-sdk"
+      ],
+      "has": ["platform-tools", "cmdline-tools", "platforms"]
     }
   ],
   "panels": [{"id": "android-emulator", "name": "Emulator", "type": "android-emulator"}]

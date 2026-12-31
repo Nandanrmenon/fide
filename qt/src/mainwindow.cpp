@@ -307,23 +307,7 @@ void MainWindow::createMenus()
     });
     edit->addSeparator();
     add(edit, tr("Plugins…"), {}, [this] { PluginsDialog::manage(this); });
-    add(edit, tr("Preferences…"), key(Qt::Key_Comma), [this] {
-        PreferencesDialog dialog(this);
-        const auto servers = [] {
-            QList<QList<QStringList>> commands;
-            for (const ServerInfo &server : Languages::servers())
-                commands << Languages::serverCommands(server.key);
-            return commands;
-        };
-        const auto before = servers();
-        connect(&dialog, &PreferencesDialog::changed, &MainWindow::applySettingsToAll);
-        dialog.exec();
-        const bool serversChanged = servers() != before;
-        for (MainWindow *window : mainWindows()) {
-            if (serversChanged)
-                window->restartServers();
-        }
-    })->setMenuRole(QAction::PreferencesRole);
+    add(edit, tr("Preferences…"), key(Qt::Key_Comma), [this] { showPreferences(this);})->setMenuRole(QAction::PreferencesRole);
 
     QMenu *code = menuBar()->addMenu(tr("&Code"));
     const auto service = [&](const QString &text, const QKeySequence &shortcut, void (Intellisense::*slot)()) {
@@ -389,6 +373,29 @@ void MainWindow::fillRecentMenu()
 }
 
 // ---- Settings ----
+
+void MainWindow::showPreferences(QWidget *parent)
+{
+    PreferencesDialog dialog(parent);
+    const auto servers = [] {
+        QList<QList<QStringList>> commands;
+        for (const ServerInfo &server : Languages::servers())
+            commands << Languages::serverCommands(server.key);
+        return commands;
+    };
+    const auto before = servers();
+    const QJsonObject programs = Settings::pluginState();
+    connect(&dialog, &PreferencesDialog::changed, &MainWindow::applySettingsToAll);
+    dialog.exec();
+    const bool serversChanged = servers() != before;
+    const bool programsChanged = Settings::pluginState() != programs;
+    for (MainWindow *window : mainWindows()) {
+        if (serversChanged)
+            window->restartServers();
+        if (programsChanged)
+            window->m_run->refreshDevices();
+    }
+}
 
 void MainWindow::applySettingsToAll()
 {

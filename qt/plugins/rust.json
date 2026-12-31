@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "Cargo projects and Rust files",
   "category": "Languages",
+  "tools": [{"name": "cargo"}],
   "languages": [
     {
       "id": "rust",

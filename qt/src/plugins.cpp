@@ -115,8 +115,14 @@ QList<Plugin> suggest(const std::function<bool(const Plugin &)> &fits)
     const QStringList turnedDown = savedList(kTurnedDown);
     QList<Plugin> out;
     QStringList brought;
+    QStringList companions;
     for (const Plugin &plugin : Plugins::all()) {
-        if (Plugins::isInstalled(plugin.id) || !fits(plugin))
+        if (!fits(plugin))
+            continue;
+        if (!turnedDown.contains(plugin.id))
+            for (const Plugin &companion : Plugins::companions(plugin.id))
+                companions << companion.id;
+        if (Plugins::isInstalled(plugin.id))
             continue;
         QStringList needs = withNeeds(Plugins::all(), plugin.needs);
         needs.removeAll(plugin.id);
@@ -125,6 +131,12 @@ QList<Plugin> suggest(const std::function<bool(const Plugin &)> &fits)
             out << plugin;
     }
     out.removeIf([&](const Plugin &plugin) { return brought.contains(plugin.id); });
+    for (const Plugin &plugin : Plugins::all()) {
+        const auto same = [&](const Plugin &other) { return other.id == plugin.id; };
+        if (companions.contains(plugin.id) && !brought.contains(plugin.id) && !turnedDown.contains(plugin.id)
+            && std::none_of(out.begin(), out.end(), same))
+            out << plugin;
+    }
     return out;
 }
 
@@ -180,6 +192,19 @@ QList<Plugin> dependents(const QString &id)
     QList<Plugin> out;
     for (const Plugin &plugin : installed())
         if (plugin.id != id && withNeeds(all(), {plugin.id}).contains(id))
+            out << plugin;
+    return out;
+}
+
+QList<Plugin> companions(const QString &id)
+{
+    QStringList ids;
+    for (const Plugin &plugin : all())
+        if (plugin.id == id)
+            ids = QVariant(plugin.data[u"suggests"].toArray().toVariantList()).toStringList();
+    QList<Plugin> out;
+    for (const Plugin &plugin : all())
+        if (ids.contains(plugin.id) && !isInstalled(plugin.id))
             out << plugin;
     return out;
 }

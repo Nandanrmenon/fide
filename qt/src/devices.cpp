@@ -11,6 +11,16 @@
 
 QList<Device> Devices::parseDevices(const QJsonObject &source, const QByteArray &output)
 {
+    if (source.contains(u"pattern")) {
+        QList<Device> out;
+        const QRegularExpression pattern(source[u"pattern"].toString(), QRegularExpression::MultilineOption);
+        for (auto it = pattern.globalMatch(QString::fromUtf8(output)); it.hasNext();) {
+            const auto m = it.next();
+            const QString id = m.captured(u"id"), name = m.captured(u"name");
+            out << Device{id, name.isEmpty() ? id : QString(name).replace(u'_', u' '), !m.captured(u"emulator").isEmpty(), false};
+        }
+        return out;
+    }
     // The program may print notices, such as an available upgrade, around the JSON.
     const qsizetype start = output.startsWith('[') ? 0 : output.indexOf("\n[") + 1;
     const qsizetype end = output.lastIndexOf(']');

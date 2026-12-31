@@ -45,6 +45,7 @@
     },
     {"id": "markdown", "name": "Markdown", "grammar": "markdown", "suffixes": ["md", "markdown"]}
   ],
+  "tools": [{"name": "git", "folders": ["C:/Program Files/Git/cmd"]}],
   "panels": [
     {
       "id": "browser",

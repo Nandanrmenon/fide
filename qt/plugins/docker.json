@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "Dockerfiles, images and Compose",
   "category": "Tools",
+  "tools": [{"name": "docker"}],
   "languages": [
     {
       "id": "dockerfile",

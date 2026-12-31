@@ -241,7 +241,8 @@ void NewProjectDialog::updateState()
     if (entry.isEmpty())
         problem = tr("Choose a template.");
     else if (!program.isEmpty() && !isAvailable(program))
-        problem = tr("This needs %1, which was not found. Is it installed?").arg(program);
+        problem = tr("This needs %1, which was not found.").arg(program) + u' '
+            + (Tools::hint(program).isEmpty() ? tr("Is it installed?") : Tools::hint(program));
     else if (name.isEmpty())
         problem = tr("Enter a name.");
     else if (!pattern.isEmpty() && !QRegularExpression(pattern).match(name).hasMatch())
@@ -279,7 +280,9 @@ NewProject NewProjectDialog::project() const
     QStringList options;
     for (const Option &option : m_options)
         if (isUsed(option))
-            options << option.json[u"argument"].toString().replace(QStringLiteral("${value}"), option.value());
+            for (const QVariant &argument : option.json[u"argument"].isArray() ? option.json[u"argument"].toArray().toVariantList()
+                                                                              : QVariantList{option.json[u"argument"].toString()})
+                options << argument.toString().replace(QStringLiteral("${value}"), option.value());
     NewProject out;
     out.folder = QDir::cleanPath(projectFolder());
     out.plugin = chosen.plugin;

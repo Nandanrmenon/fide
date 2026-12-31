@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "Node.js projects, package scripts, JavaScript and TypeScript",
   "category": "Languages",
+  "tools": [{"name": "node"}, {"name": "npm"}, {"name": "npx"}, {"name": "pnpm"}, {"name": "yarn"}, {"name": "bun"}],
   "languages": [
     {
       "id": "javascript",

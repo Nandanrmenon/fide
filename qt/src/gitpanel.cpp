@@ -9,6 +9,7 @@
 #include <QLineEdit>
 #include <QProcess>
 #include <QPushButton>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -105,6 +106,11 @@ void GitPanel::setRoot(const QString &path)
 
 void GitPanel::git(const QStringList &arguments, Callback callback, bool mergeErrors)
 {
+    const QString program = Tools::find(QStringLiteral("git"));
+    if (program.isEmpty()) {
+        QTimer::singleShot(0, this, [callback] { callback(false, "git was not found\n"); });
+        return;
+    }
     auto *process = new QProcess(this);
     process->setWorkingDirectory(m_root);
     process->setProcessEnvironment(Tools::environment());
@@ -121,7 +127,7 @@ void GitPanel::git(const QStringList &arguments, Callback callback, bool mergeEr
         callback(false, "git could not be started\n");
     });
     // fsmonitor is turned off because a repository's own settings could name a program to run.
-    process->start(QStringLiteral("git"),
+    process->start(program,
                    QStringList{QStringLiteral("--no-optional-locks"), QStringLiteral("-c"),
                                QStringLiteral("core.fsmonitor=false")} + arguments);
     process->closeWriteChannel();

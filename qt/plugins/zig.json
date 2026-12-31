@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "Zig projects and files",
   "category": "Languages",
+  "tools": [{"name": "zig"}],
   "languages": [
     {
       "id": "zig",

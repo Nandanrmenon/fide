@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "PHP files and Composer",
   "category": "Languages",
+  "tools": [{"name": "php"}, {"name": "composer"}],
   "languages": [
     {
       "id": "php",

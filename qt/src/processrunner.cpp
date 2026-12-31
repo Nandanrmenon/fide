@@ -59,7 +59,9 @@ QString ProcessRunner::start(const QString &program, const QStringList &argument
         return tr("Another program is still running.");
     const QString path = Tools::find(program, folder);
     if (path.isEmpty())
-        return tr("%1 was not found. Is it installed and on your PATH?").arg(program);
+        return tr("%1 was not found.").arg(program) + u' '
+            + (Tools::hint(program).isEmpty() ? tr("Is it installed? You can choose its folder in Preferences > Programs.")
+                                              : Tools::hint(program));
     if (!QFileInfo(folder).isDir())
         return tr("The folder %1 does not exist.").arg(folder);
     m_partial.clear();

@@ -5,6 +5,7 @@
   "description": "Rails server, migrations and tests",
   "category": "Frameworks",
   "requires": ["ruby"],
+  "tools": [{"name": "rails"}],
   "projects": [
     {
       "name": "Rails",

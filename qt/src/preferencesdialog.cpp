@@ -18,6 +18,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTreeWidget>
@@ -154,6 +155,58 @@ QWidget *PreferencesDialog::programsPage()
     auto *label = new QLabel(tr("The programs your plugins use are found automatically. Choose a folder to use another copy."));
     label->setWordWrap(true);
     form->addRow(label);
+    for (const QJsonObject &setting : Tools::settings()) {
+        const QString key = setting[u"key"].toString();
+        const QString name = setting[u"name"].toString();
+        const bool folder = setting.contains(u"folders");
+        auto *edit = new QLineEdit;
+        edit->setObjectName(key);
+        auto *row = new QHBoxLayout;
+        row->addWidget(edit, 1);
+        if (!folder) {
+            edit->setText(Tools::configuredSetting(key));
+            edit->setPlaceholderText(tr("Automatic"));
+            connect(edit, &QLineEdit::editingFinished, this, [this, setting, edit] {
+                Tools::setSetting(setting, edit->text().trimmed());
+                emit changed();
+            });
+            form->addRow(name + u':', row);
+            continue;
+        }
+        edit->setReadOnly(true);
+        edit->setPlaceholderText(tr("Not found"));
+        auto *choose = new QPushButton(tr("Choose…"));
+        auto *automatic = new QPushButton(tr("Automatic"));
+        const auto update = [this, setting, key, edit, automatic] {
+            edit->setText(QDir::toNativeSeparators(Tools::setting(setting)));
+            if (edit->text().isEmpty() && setting.contains(u"unlessFound"))
+                edit->setPlaceholderText(tr("The one on your PATH"));
+            automatic->setEnabled(!Tools::configuredSetting(key).isEmpty());
+            for (const auto &refresh : std::as_const(m_programs)) // they may be inside that folder
+                refresh();
+        };
+        update();
+        connect(choose, &QPushButton::clicked, this, [this, setting, name, update, edit] {
+            const QString path = QFileDialog::getExistingDirectory(this, tr("Choose the Folder of %1").arg(name), edit->text());
+            if (path.isEmpty())
+                return;
+            if (!Tools::setSetting(setting, path)) {
+                QMessageBox::warning(this, tr("Not found"), tr("%1 does not look like this: %2")
+                                                                .arg(QDir::toNativeSeparators(path), name));
+                return;
+            }
+            update();
+            emit changed();
+        });
+        connect(automatic, &QPushButton::clicked, this, [this, setting, update] {
+            Tools::setSetting(setting, {});
+            update();
+            emit changed();
+        });
+        row->addWidget(choose);
+        row->addWidget(automatic);
+        form->addRow(name + u':', row);
+    }
     const QStringList names = Tools::names();
     for (const QString &name : names) {
         auto *path = new QLineEdit;
@@ -162,6 +215,7 @@ QWidget *PreferencesDialog::programsPage()
         path->setPlaceholderText(tr("Not found"));
         const auto update = [path, name] { path->setText(QDir::toNativeSeparators(Tools::find(name))); };
         update();
+        m_programs << update;
         auto *choose = new QPushButton(tr("Choose…"));
         auto *automatic = new QPushButton(tr("Automatic"));
         automatic->setEnabled(!Tools::configuredPath(name).isEmpty());
@@ -190,12 +244,9 @@ QWidget *PreferencesDialog::programsPage()
         row->addWidget(automatic);
         form->addRow(name + u':', row);
     }
-    for (const QJsonObject &setting : Plugins::entries(QStringLiteral("settings"))) {
-        const QString key = setting[u"key"].toString();
-        auto *edit = new QLineEdit(Settings::config()[key].toString());
-        edit->setPlaceholderText(tr("Automatic"));
-        connect(edit, &QLineEdit::editingFinished, this, [this, key, edit] { set(key, edit->text().trimmed()); });
-        form->addRow(setting[u"name"].toString() + u':', edit);
-    }
-    return page;
+    auto *area = new QScrollArea; // many plugins bring many programs
+    area->setWidget(page);
+    area->setWidgetResizable(true);
+    area->setFrameShape(QFrame::NoFrame);
+    return area;
 }

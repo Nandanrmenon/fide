@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "Ruby files and Bundler",
   "category": "Languages",
+  "tools": [{"name": "ruby"}, {"name": "bundle"}],
   "languages": [
     {
       "id": "ruby",

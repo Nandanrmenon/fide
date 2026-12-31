@@ -4,6 +4,25 @@
   "version": "1.0.0",
   "description": "Java files, Gradle and Maven projects",
   "category": "Languages",
+  "tools": [{"name": "gradle"}, {"name": "mvn"}],
+  "settings": [
+    {
+      "key": "javaHome",
+      "name": "Java Development Kit",
+      "environment": "JAVA_HOME",
+      "unlessFound": "javac",
+      "folders": [
+        "~/android-studio/jbr",
+        "~/Applications/android-studio/jbr",
+        "/opt/android-studio/jbr",
+        "/usr/local/android-studio/jbr",
+        "/snap/android-studio/current/jbr",
+        "/Applications/Android Studio.app/Contents/jbr/Contents/Home",
+        "C:/Program Files/Android/Android Studio/jbr"
+      ],
+      "has": ["bin/javac", "bin/javac.exe"]
+    }
+  ],
   "languages": [
     {
       "id": "java",

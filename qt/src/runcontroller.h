@@ -29,6 +29,7 @@ public:
 
     void setProject(const Project &project);
     void run();
+    void refreshDevices() { m_devices.refresh(); }
     void stop();
     // Stops everything without waiting.
     void stopAll();

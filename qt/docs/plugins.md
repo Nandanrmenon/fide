@@ -69,7 +69,7 @@ A command has a `name` and a `command`, and optionally:
 - `each`: repeats the command, with `${item}` standing for each `{"files": ["main.py"]}` that exists, each folder in `{"folders": "cmd"}`, each key in `{"file": "package.json", "keys": "scripts"}`, or the first group of each match in `{"file": "Makefile", "lines": "^(\\w+):"}`. `matching` and `excluding` filter the items.
 - `ask` (tasks): questions whose answers replace `${id}`. Add `choices` for a list, and `split` if the answer is several arguments.
 - `options` (run): lists next to the Run button, such as a build mode. The choice replaces `${id}`.
-- `devices` (run): a `list` command that prints a JSON array, and the names of its `id`, `name`, `supported` and `emulator` fields. The device replaces `${device}`. `emulators`, `emulatorPattern` (a regular expression with groups `id` and `name`) and `startEmulator` add emulators that can be started. `extra` lists more devices, each with an `id`, a `name` and an optional `when`. `hint` is shown if there is no device.
+- `devices` (run): a `list` command that prints a JSON array, and the names of its `id`, `name`, `supported` and `emulator` fields. Instead of JSON, `pattern` can be a regular expression that matches each device, with the groups `id`, `name` and `emulator` (not empty for an emulator). The device replaces `${device}`. `emulators`, `emulatorPattern` (a regular expression with groups `id` and `name`) and `startEmulator` add emulators that can be started. `extra` lists more devices, each with an `id`, a `name` and an optional `when`. `hint` is shown if there is no device.
 - `preview` (run): a regular expression that finds the address of the running web app in the output. Without it, Fide uses the first local address the program prints.
 - `controls` (run): the keys to send for `reload` and `restart`, the `ready` text the program prints once it accepts them, and `reloadOnSave` with file suffixes.
 
@@ -123,7 +123,7 @@ There are two kinds. With `files`, Fide writes the files itself, and then runs `
  "files": {"main.py": ["print('Hello from ${name}')"], "README.md": "# ${name}\n"}}
 ```
 
-A file is text or a list of lines, and `${name}` is replaced in names and contents. Without `files`, `command` creates a folder called `${name}`. `namePattern` and `nameHint` restrict the name. `options` adds fields: text (`value` is the default, `pattern` and `hint` check it), `choices` or `flags`. Each contributes its `argument`, with `${value}` filled in, at `${options}`. `unless` turns an option off for a value of another one.
+A file is text or a list of lines, and `${name}` is replaced in names and contents. Without `files`, `command` creates a folder called `${name}`. `namePattern` and `nameHint` restrict the name. `options` adds fields: text (`value` is the default, `pattern` and `hint` check it), `choices` or `flags`. Each contributes its `argument` (or a list of them), with `${value}` filled in, at `${options}`. `unless` turns an option off for a value of another one.
 
 ## Programs
 
@@ -132,7 +132,10 @@ A file is text or a list of lines, and `${name}` is replaced in names and conten
           {"name": "dart", "inside": "flutter", "folders": ["cache/dart-sdk/bin"]}],
 "paths": ["~/.cargo/bin", "~/.nvm/versions/node/*/bin"],
 "environment": {"PYTHONUNBUFFERED": "1"},
-"settings": [{"key": "chromePath", "name": "Chrome program for web apps", "environment": "CHROME_EXECUTABLE"}]
+"settings": [{"key": "androidSdk", "name": "Android SDK", "environment": "ANDROID_HOME",
+              "folders": ["~/Android/Sdk", "/opt/android-sdk"], "has": ["platform-tools", "platforms"]}]
 ```
 
-Programs in `tools` appear in **Preferences > Programs**, where the user can choose another copy. `folders` and `paths` are searched after the PATH; `/*/` stands for the newest version. `projectFolders` are inside the project. `inside` looks next to another tool. `settings` adds a text field whose value becomes an environment variable.
+List every program your commands start in `tools`, unless a required plugin already does; a name is enough. They appear in **Preferences > Programs**, where the user can choose another copy. The folder of a chosen program comes first on the PATH. `folders` and `paths` are searched after the PATH; `/*/` stands for the newest version. `projectFolders` are inside the project. `inside` looks next to another tool. A tool's `hint` tells the user how to get it if it is missing.
+
+`settings` adds a field whose value becomes an environment variable. With `folders`, it is a folder: the first of them that contains something from `has` is used until the user chooses another one. `unlessFound` leaves the variable alone if that program is on the PATH. Tools can be inside it: `"folders": ["${androidSdk}/platform-tools"]`.

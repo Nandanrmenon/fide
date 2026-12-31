@@ -2,9 +2,34 @@
   "id": "android",
   "name": "Android",
   "version": "1.0.0",
-  "description": "Build and install native Android apps",
+  "description": "Create, run and build native Android apps",
   "category": "Frameworks",
   "requires": ["java", "kotlin"],
+  "suggests": ["android-emulator"],
+  "tools": [
+    {
+      "name": "android",
+      "folders": ["${androidSdk}/cmdline-tools/latest/bin"],
+      "hint": "Install \"Android SDK Command-line Tools (latest)\" in Android Studio under Tools > SDK Manager > SDK Tools. If you have it, choose your Android SDK in Preferences > Programs."
+    },
+    {"name": "adb", "folders": ["${androidSdk}/platform-tools"]},
+    {"name": "emulator", "folders": ["${androidSdk}/emulator"]}
+  ],
+  "settings": [
+    {
+      "key": "androidSdk",
+      "name": "Android SDK",
+      "environment": "ANDROID_HOME",
+      "folders": [
+        "~/Android/Sdk",
+        "~/Library/Android/sdk",
+        "~/AppData/Local/Android/Sdk",
+        "/opt/android-sdk",
+        "/usr/lib/android-sdk"
+      ],
+      "has": ["platform-tools", "cmdline-tools", "platforms"]
+    }
+  ],
   "projects": [
     {
       "name": "Android",
@@ -17,12 +42,59 @@
           {"value": ".\\gradlew.bat", "when": {"os": "windows", "files": ["gradlew.bat"]}},
           {"value": "./gradlew", "when": {"files": ["gradlew"], "not": {"os": "windows"}}},
           {"value": "gradle"}
+        ],
+        "module": [
+          {"value": "app", "when": {"files": ["app/build.gradle", "app/build.gradle.kts"]}},
+          {"value": "mobile", "when": {"files": ["mobile/build.gradle", "mobile/build.gradle.kts"]}},
+          {"value": "."}
         ]
       },
+      "run": [
+        {
+          "name": "Android App",
+          "command": "android run --device=${device}",
+          "folder": "${module}",
+          "devices": {
+            "list": "adb devices -l",
+            "pattern": "^(?<id>(?<emulator>emulator-)?\\S+)\\s+device\\b(?:.*\\bmodel:(?<name>\\S+))?",
+            "emulators": "emulator -list-avds",
+            "emulatorPattern": "^(?<id>(?<name>[\\w.-]+))\\r?$",
+            "startEmulator": "emulator -avd ${device}",
+            "hint": "Connect a phone with USB debugging, or create a virtual device in Android Studio."
+          }
+        }
+      ],
       "tasks": [
         {"name": "Install Debug on Device", "command": "${gradle} installDebug"},
         {"name": "Assemble Release", "command": "${gradle} assembleRelease"},
-        {"name": "Lint", "command": "${gradle} lint"}
+        {"name": "Test", "command": "${gradle} testDebugUnitTest"},
+        {"name": "Lint", "command": "${gradle} lint"},
+        {"name": "Clean", "command": "${gradle} clean"}
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "name": "Android App",
+      "description": "An app in Kotlin with Jetpack Compose. The first build downloads Gradle and the libraries, which takes a few minutes.",
+      "command": "android create --name=${name} --output=${name} ${options} empty-activity",
+      "options": [
+        {
+          "id": "package",
+          "name": "Application ID",
+          "value": "com.example.app",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+          "hint": "The application ID looks like com.example.app, in small letters.",
+          "argument": ["--application-id=${value}", "--namespace=${value}"]
+        },
+        {
+          "id": "minSdk",
+          "name": "Oldest Android version (API level)",
+          "value": "24",
+          "pattern": "^\\d{2}$",
+          "hint": "The API level is a number, such as 24 for Android 7.",
+          "argument": "--min-sdk=${value}"
+        }
       ]
     }
   ]

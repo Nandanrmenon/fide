@@ -118,6 +118,13 @@ void PluginsDialog::toggle(const QString &id)
 {
     if (!Plugins::isInstalled(id)) {
         Plugins::install({id});
+        const QList<Plugin> companions = Plugins::companions(id);
+        for (const Plugin &plugin : companions)
+            if (QMessageBox::question(this, tr("Install Plugin"),
+                                      tr("The plugin %1 goes well with this one.\n\n%2.\n\nInstall it too?")
+                                          .arg(plugin.name, plugin.description))
+                == QMessageBox::Yes)
+                Plugins::install({plugin.id});
     } else {
         QStringList names;
         for (const Plugin &plugin : Plugins::dependents(id))

@@ -40,6 +40,7 @@ public:
     QString project() const { return m_project; }
 
     static void applySettingsToAll();
+    static void showPreferences(QWidget *parent);
     // Applies newly installed or removed plugins to all windows.
     static void pluginsChanged();
     // Turned off by tests that do not need them.

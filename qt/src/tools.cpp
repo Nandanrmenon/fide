@@ -34,6 +34,12 @@ QStringList expandFolders(const QStringList &patterns)
 {
     QStringList out;
     for (QString pattern : patterns) {
+        if (pattern.startsWith(u"${")) { // inside the folder of a setting
+            const QString key = pattern.section(u'}', 0, 0).mid(2);
+            for (const QJsonObject &setting : Tools::settings())
+                if (setting[u"key"].toString() == key)
+                    pattern = Tools::setting(setting) + pattern.section(u'}', 1);
+        }
         if (pattern.startsWith(u"~/"))
             pattern.replace(0, 1, QDir::homePath());
         if (QDir::isRelativePath(pattern))
@@ -76,17 +82,55 @@ QList<QJsonObject> definitions(const QString &program)
 
 const QString kTools = QStringLiteral("tools");
 
+QString chosenPath(const QJsonObject &saved, const QString &program)
+{
+    if (const QString own = saved[program].toString(); !own.isEmpty())
+        return own;
+    // The GTK version keeps its choice in a file, called flutter-sdk for Flutter.
+    QFile file(Settings::dir() + u'/' + program + QStringLiteral("-sdk"));
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).trimmed() : QString();
+}
+
+// Folders of the programs the user chose instead of those on the PATH. They come before the
+// PATH, so that choosing another node also brings its npm, and npm in turn starts that node.
+QStringList chosenFolders()
+{
+    QStringList out;
+    const QJsonObject saved = Settings::pluginState()[kTools].toObject();
+    for (const QString &name : Tools::names()) {
+        const QString path = executable(chosenPath(saved, name));
+        if (!path.isEmpty() && QFileInfo(path) != QFileInfo(QStandardPaths::findExecutable(name)))
+            out << QFileInfo(path).path();
+    }
+    // The same goes for the programs of a chosen folder, such as an Android SDK.
+    for (const QJsonObject &tool : Plugins::entries(kTools))
+        for (const QString &folder : strings(tool[u"folders"]))
+            if (folder.startsWith(u"${") && !Tools::configuredSetting(folder.section(u'}', 0, 0).mid(2)).isEmpty())
+                out << expandFolders({folder});
+    out.removeDuplicates();
+    return out;
+}
+
+bool fits(const QJsonObject &setting, const QString &folder)
+{
+    const QStringList has = strings(setting[u"has"]);
+    return QFileInfo(folder).isDir() && (has.isEmpty() || std::any_of(has.begin(), has.end(), [&](const QString &name) {
+        return QFileInfo::exists(folder + u'/' + name);
+    }));
+}
+
+const QString kSettings = QStringLiteral("settings");
+// The GTK version has this setting too, so both use config.json for it. That version drops
+// keys it does not know, so all others are kept with the plugins.
+const QString kShared = QStringLiteral("chromePath");
+
 } // namespace
 
 namespace Tools {
 
 QString configuredPath(const QString &program)
 {
-    if (const QString own = Settings::pluginState()[kTools][program].toString(); !own.isEmpty())
-        return own;
-    // The GTK version keeps its choice in a file, called flutter-sdk for Flutter.
-    QFile file(Settings::dir() + u'/' + program + QStringLiteral("-sdk"));
-    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).trimmed() : QString();
+    return chosenPath(Settings::pluginState()[kTools].toObject(), program);
 }
 
 bool setConfiguredPath(const QString &program, const QString &path)
@@ -96,8 +140,13 @@ bool setConfiguredPath(const QString &program, const QString &path)
         paths.remove(program);
     } else {
         const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
-        const QString found = QFileInfo(clean).isDir() ? searchIn(program, {clean + QStringLiteral("/bin"), clean})
-                                                       : executable(clean);
+        QStringList names = {program};
+        for (const QJsonObject &tool : definitions(program))
+            names << strings(tool[u"aliases"]);
+        QString found = executable(clean);
+        for (const QString &name : std::as_const(names))
+            if (found.isEmpty() && QFileInfo(clean).isDir())
+                found = searchIn(name, {clean + QStringLiteral("/bin"), clean});
         if (found.isEmpty())
             return false;
         paths[program] = found;
@@ -151,6 +200,10 @@ QString find(const QString &program, const QString &folder)
         folders << expandFolders(places);
     }
     folders << extraFolders();
+    const QStringList chosen = chosenFolders();
+    for (const QString &name : std::as_const(names))
+        if (const QString found = searchIn(name, chosen); !found.isEmpty())
+            return found;
     for (const QString &name : std::as_const(names))
         if (const QString found = QStandardPaths::findExecutable(name); !found.isEmpty())
             return found;
@@ -165,12 +218,18 @@ QProcessEnvironment environment()
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     QStringList path = env.value(QStringLiteral("PATH")).split(QDir::listSeparator(), Qt::SkipEmptyParts);
     QStringList extra = extraFolders();
-    for (const QString &tool : names())
-        if (const QString found = find(tool); !found.isEmpty())
-            extra << QFileInfo(found).path();
+    for (const QJsonObject &tool : Plugins::entries(kTools))
+        if (tool.contains(u"folders")) // others are on the PATH or in the folders above
+            if (const QString found = find(tool[u"name"].toString()); !found.isEmpty())
+                extra << QFileInfo(found).path();
     for (const QString &folder : std::as_const(extra))
         if (QFileInfo(folder).isDir() && !path.contains(QDir::toNativeSeparators(folder)))
             path << QDir::toNativeSeparators(folder);
+    QStringList chosen = chosenFolders();
+    for (QString &folder : chosen)
+        folder = QDir::toNativeSeparators(folder);
+    path = chosen + path;
+    path.removeDuplicates();
     env.insert(QStringLiteral("PATH"), path.join(QDir::listSeparator()));
     env.insert(QStringLiteral("GIT_TERMINAL_PROMPT"), QStringLiteral("0")); // nobody could answer
     for (const Plugin &plugin : Plugins::installed()) {
@@ -178,13 +237,75 @@ QProcessEnvironment environment()
         for (auto it = values.begin(); it != values.end(); ++it)
             env.insert(it.key(), it.value().toString());
     }
-    for (const QJsonObject &setting : Plugins::entries(QStringLiteral("settings"))) {
-        const QString value = Settings::config()[setting[u"key"].toString()].toString();
-        const QString name = setting[u"environment"].toString();
+    for (const QJsonObject &entry : settings()) {
+        const QString value = setting(entry);
+        const QString name = entry[u"environment"].toString();
         if (!value.isEmpty() && !name.isEmpty())
-            env.insert(name, value);
+            env.insert(name, entry.contains(u"folders") ? QDir::toNativeSeparators(value) : value);
     }
     return env;
+}
+
+QString configuredSetting(const QString &key)
+{
+    return key == kShared ? Settings::config()[key].toString() : Settings::pluginState()[kSettings][key].toString();
+}
+
+bool setSetting(const QJsonObject &setting, const QString &value)
+{
+    const QString key = setting[u"key"].toString();
+    const bool folder = setting.contains(u"folders");
+    if (folder && !value.isEmpty() && !fits(setting, value))
+        return false;
+    if (key == kShared) {
+        Settings::setConfigValue(key, value);
+        return true;
+    }
+    QJsonObject all = Settings::pluginState()[kSettings].toObject();
+    all[key] = folder && !value.isEmpty() ? QDir::cleanPath(QDir::fromNativeSeparators(value)) : value;
+    if (value.isEmpty())
+        all.remove(key);
+    Settings::setPluginState(kSettings, all);
+    return true;
+}
+
+QString setting(const QJsonObject &setting)
+{
+    if (const QString own = configuredSetting(setting[u"key"].toString()); !own.isEmpty())
+        return own;
+    if (!setting.contains(u"folders"))
+        return {};
+    if (const QString given = qEnvironmentVariable(setting[u"environment"].toString().toUtf8().constData()); !given.isEmpty())
+        return QDir::fromNativeSeparators(given);
+    // Not needed if what it is for is on the PATH anyway, as with a Java compiler.
+    if (const QString program = setting[u"unlessFound"].toString();
+        !program.isEmpty() && !QStandardPaths::findExecutable(program).isEmpty())
+        return {};
+    for (const QString &folder : expandFolders(strings(setting[u"folders"])))
+        if (fits(setting, folder))
+            return folder;
+    return {};
+}
+
+QList<QJsonObject> settings()
+{
+    QList<QJsonObject> out;
+    QStringList keys;
+    for (const QJsonObject &setting : Plugins::entries(kSettings)) {
+        const QString key = setting[u"key"].toString();
+        if (!key.isEmpty() && !keys.contains(key))
+            out << setting;
+        keys << key;
+    }
+    return out;
+}
+
+QString hint(const QString &program)
+{
+    for (const QJsonObject &tool : definitions(program))
+        if (const QString text = tool[u"hint"].toString(); !text.isEmpty())
+            return text;
+    return {};
 }
 
 } // namespace Tools

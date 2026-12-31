@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "Run the targets of a Makefile",
   "category": "Tools",
+  "tools": [{"name": "make"}],
   "languages": [
     {
       "id": "makefile",

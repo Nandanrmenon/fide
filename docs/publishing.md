@@ -30,7 +30,9 @@ GitHub cannot reach the server, so the server fetches each release from GitHub.
    bash /home/you/fetch-site.sh /home/you/domains/fide.blatfiron.com/public_html
    ```
 
-It does nothing if there is no new version. It needs `bash`, `curl` and `tar`. If the script changes in the repository, copy it again.
+The page itself is [`packaging/website/index.html`](../packaging/website/index.html). Change it there, not on the server, because each release replaces it.
+
+The script does nothing if there is no new version. It needs `bash`, `curl` and `tar`. If the script changes in the repository, copy it again.
 
 The address is saved on the computers of your users, so do not change it later. The server behind it can change. Old files are only removed from the folders `deb`, `rpm` and `windows`.
 
@@ -38,7 +40,7 @@ The address is saved on the computers of your users, so do not change it later. 
 
 In *Settings > Environments*, create the environment `release`. Under *Deployment branches and tags*, choose *Selected branches and tags* and add the branch `main` and the tag `v*`. Then add the **environment secret** `FIDE_SIGNING_KEY`: everything in the file of the [signing key](#the-signing-key), including the `BEGIN` and `END` lines.
 
-To check it, open *Actions > Build > Run workflow*. The job *Ready to publish* looks for the key, and nothing is published.
+To check it, open *Actions > Build > Run workflow*. The job *Ready to publish* compares it with the key that your users have, and nothing is published.
 
 In *Settings > Rules > Rulesets*, protect the tags `v*`, so that only you can create, change or delete them. Everyone who may create them can publish packages signed with your key.
 
@@ -81,6 +83,7 @@ Fide 2.0 came from GitLab, and computers that installed it ask `https://nahnah.g
 | Problem | Cause |
 | --- | --- |
 | *Ready to publish* says that the secret is missing | It is not in the environment `release`. |
+| *Ready to publish* says that it is another key | Add the key that GitLab used. If it is lost, see [the signing key](#the-signing-key) and change `FINGERPRINT` in `build.yml`. |
 | The cron job reports error 404 | There is no release on GitHub yet. |
 | The website stays on the old version | Look at the output of the cron job. After a failure it tries again an hour later. |
 | "The tag is …, but CMakeLists.txt has version …" | Delete the tag, set the version and tag again. |

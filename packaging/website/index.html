@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<!-- The page on fide.blatfiron.com. repository.sh fills in what is between @ signs. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fide – a simple code editor that grows with plugins</title>
+<meta name="description" content="Fide is a free code editor for Linux and Windows. Plugins turn it into an IDE for your language or framework.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="fide.svg" type="image/svg+xml">
+<style>
+:root {
+  --window: #f4f4f6; --base: #fff; --text: #242428; --muted: #65656c; --line: #d9d9de;
+  --accent: #2f74d0; --link: #1a5fb4;
+  --mono: ui-monospace, "Cascadia Code", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --window: #28282c; --base: #1e1e22; --text: #e6e6e8; --muted: #a0a0a8; --line: #414148; --link: #78aeed }
+}
+* { box-sizing: border-box }
+html { scroll-behavior: smooth }
+body { margin: 0; background: var(--base); color: var(--text); font: 17px/1.6 system-ui, "Segoe UI", "Noto Sans", sans-serif }
+.wrap { max-width: 70rem; margin: 0 auto; padding: 0 1.5rem }
+a { color: var(--link); text-underline-offset: .2em }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px }
+h1, h2, h3 { line-height: 1.2; text-wrap: balance; margin: 0 }
+h1 { font-size: clamp(2.1rem, 5.2vw, 3.5rem); letter-spacing: -.025em; max-width: 17ch }
+h2 { font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -.015em }
+h3 { font-size: 1.05rem }
+p { margin: 0; max-width: 62ch; text-wrap: pretty }
+code, pre { font-family: var(--mono); font-size: .88em }
+
+.top { display: flex; align-items: center; gap: 1.5rem; padding-block: 1rem }
+.brand { display: flex; align-items: center; gap: .5rem; margin-right: auto; font-weight: 650; font-size: 1.15rem; color: inherit; text-decoration: none }
+.top nav { display: flex; gap: 1.5rem }
+.top nav a { color: inherit; text-decoration: none }
+.top nav a:hover { text-decoration: underline }
+
+.hero { background: var(--window); border-bottom: 1px solid var(--line) }
+.hero .intro { padding-block: clamp(2rem, 6vw, 4.5rem) clamp(2rem, 4vw, 3rem) }
+.hero .intro > p { margin-top: 1.25rem; font-size: 1.15rem; max-width: 52ch }
+.actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.75rem }
+.button { padding: .65rem 1.2rem; border: 1px solid var(--line); border-radius: 6px; background: var(--base); color: inherit; font-weight: 600; text-decoration: none }
+.button:hover { border-color: var(--accent) }
+.button.main { background: var(--accent); border-color: var(--accent); color: #fff }
+.button.main:hover { background: #2664b8 }
+.hero .note { margin-top: 1rem; font-size: .92rem; color: var(--muted) }
+.shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-bottom: 0; border-radius: 10px 10px 0 0; box-shadow: 0 -4px 40px #0000001f }
+
+section { padding-block: clamp(3rem, 7vw, 5.5rem) }
+section + section { border-top: 1px solid var(--line) }
+.lead { margin-top: .75rem; color: var(--muted) }
+.features { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 2rem 3rem; margin: 2.5rem 0 0 }
+.features p { margin-top: .35rem; color: var(--muted) }
+.plugins { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 2.5rem 4rem }
+.plugins ul { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0 1.75rem; padding: 0; list-style: none }
+.plugins li { padding: .2rem .7rem; border: 1px solid var(--line); border-radius: 6px; background: var(--window); font-size: .95rem }
+.plugins .text p + p { margin-top: 1rem }
+
+/* The tabs look like the ones in Fide. Without scripts, all systems are shown one below the other. */
+.tabs { display: flex; gap: .25rem; margin-top: 2rem; border-bottom: 1px solid var(--line); overflow-x: auto }
+.tabs button { padding: .65rem 1rem; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--muted); font: inherit; white-space: nowrap; cursor: pointer }
+.tabs button:hover { color: var(--text) }
+.tabs button[aria-selected=true] { border-color: var(--accent); color: var(--text) }
+.tabs button:focus-visible { outline-offset: -3px }
+.system { padding-top: 1.75rem }
+.system > * + * { margin-top: 1rem }
+.command { position: relative }
+pre { margin: 0; padding: 1rem 5.5rem 1rem 1rem; overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--window); line-height: 1.7 }
+.copy { position: absolute; top: .55rem; right: .55rem; padding: .3rem .7rem; border: 1px solid var(--line); border-radius: 5px; background: var(--base); color: inherit; font: inherit; font-size: .85rem; cursor: pointer }
+.copy:hover { border-color: var(--accent) }
+[hidden] { display: none !important }
+
+footer { border-top: 1px solid var(--line); background: var(--window); color: var(--muted); font-size: .95rem }
+footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; padding-block: 1.75rem }
+footer p { margin-right: auto }
+@media (max-width: 34rem) { .top nav { gap: 1rem } .top nav .wide { display: none } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto } }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap top">
+    <a class="brand" href="/"><img src="fide.svg" alt="" width="36" height="36">Fide</a>
+    <nav>
+      <a class="wide" href="#features">Features</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/Nandanrmenon/fide">GitHub</a>
+    </nav>
+  </div>
+  <div class="wrap">
+    <div class="intro">
+      <h1>A simple code editor that grows with plugins</h1>
+      <p>Fide starts small. Add the plugin for your language or framework, and it becomes an IDE that runs, tests and debugs your project.</p>
+      <div class="actions">
+        <a class="button main" id="windows-button" href="windows/@INSTALLER@">Download for Windows</a>
+        <a class="button" id="linux-button" href="#install">Install on Linux</a>
+      </div>
+      <p class="note">Version @VERSION@. Free and open source, under the GPL 3.</p>
+    </div>
+    <picture>
+      <source srcset="editor-dark.webp" media="(prefers-color-scheme: dark)">
+      <img class="shot" src="editor-light.webp" width="2400" height="1520" alt="Fide debugging a Python program: it is paused in a loop, with the call stack, variables and breakpoints below the code.">
+    </picture>
+  </div>
+</header>
+
+<main>
+<section id="features">
+  <div class="wrap">
+    <h2>What Fide does</h2>
+    <div class="features">
+      <div><h3>Editing</h3><p>Syntax highlighting, several cursors, folding, and two files side by side, in a light or a dark theme.</p></div>
+      <div><h3>Code help</h3><p>Completion, errors, renaming, formatting and going to definitions. Fide can install some language servers for you.</p></div>
+      <div><h3>Debugger</h3><p>Breakpoints, stepping, variables and watches for Python, Node.js, Dart, Flutter, Go, Rust, C and C++.</p></div>
+      <div><h3>Tests</h3><p>Run or debug a single test with the mark next to it.</p></div>
+      <div><h3>Git</h3><p>Changes next to the code, commits, branches, stashes, history, and help with merge conflicts.</p></div>
+      <div><h3>Terminal</h3><p>Your own shell, already in the project folder.</p></div>
+      <div><h3>Markdown</h3><p>A live preview next to the text, with buttons for formatting.</p></div>
+      <div><h3>Search</h3><p>Go to a file or symbol, and search and replace in the whole project.</p></div>
+      <div><h3>Backups</h3><p>Fide keeps a copy of unsaved text and offers it after a crash.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="plugins">
+  <div class="wrap plugins">
+    <div class="text">
+      <h2>Add only what you need</h2>
+      <p class="lead">When you open a project that a plugin fits, Fide offers to install it.</p>
+      <p>Plugins for frameworks also bring templates for new projects. The one for Flutter adds devices, emulators, hot reload and hot restart.</p>
+      <p>A plugin is a single JSON file, so you can <a href="https://github.com/Nandanrmenon/fide/blob/main/docs/plugins.md">write your own</a>.</p>
+    </div>
+    <div>
+      <h3>Languages</h3>
+      <ul><li>Python</li><li>JavaScript and TypeScript</li><li>Dart</li><li>Go</li><li>Rust</li><li>C and C++</li><li>C#</li><li>Java</li><li>Kotlin</li><li>PHP</li><li>Ruby</li><li>Swift</li><li>Zig</li><li>and more</li></ul>
+      <h3>Frameworks</h3>
+      <ul><li>Flutter</li><li>React</li><li>React Native</li><li>Next.js</li><li>Vue</li><li>Svelte</li><li>Angular</li><li>Django</li><li>FastAPI</li><li>Laravel</li><li>Rails</li><li>Spring Boot</li><li>and more</li></ul>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <h2>Install Fide @VERSION@</h2>
+    <p class="lead">Fide is still experimental, so expect rough edges and please <a href="https://github.com/Nandanrmenon/fide/issues">report</a> what you find.</p>
+    <div class="tabs" role="tablist" aria-label="Your system" hidden></div>
+    <div class="system" id="windows">
+      <h3>Windows</h3>
+      <p>For Windows 10 (1809) or newer. It needs no administrator.</p>
+      <p><a class="button main" href="windows/@INSTALLER@">Download the installer</a></p>
+      <p>Windows may warn about an unknown publisher, because the installer is not signed. Choose <em>More info</em>, then <em>Run anyway</em>. Fide tells you when there is a new version.</p>
+      <p>The built-in browser is large, so it is optional. You can choose it in the installer.</p>
+    </div>
+    <div class="system" id="debian">
+      <h3>Debian and Ubuntu</h3>
+      <p>For Debian 13, Ubuntu 26.04 or newer. This adds the Fide repository, so new versions come with the updates of your system.</p>
+      <div class="command"><pre>sudo apt install curl
+sudo curl -fsSL --create-dirs -o /etc/apt/keyrings/fide.asc @URL@/fide.asc
+sudo curl -fsSL -o /etc/apt/sources.list.d/fide.sources @URL@/fide.sources
+sudo apt update
+sudo apt install fide</pre></div>
+      <p>For the optional built-in browser, install <code>fide-browser</code> too.</p>
+    </div>
+    <div class="system" id="fedora">
+      <h3>Fedora</h3>
+      <p>For Fedora 44 or newer. This adds the Fide repository, so new versions come with the updates of your system. dnf asks whether to trust its key.</p>
+      <div class="command"><pre>sudo curl -fsSL -o /etc/yum.repos.d/fide.repo @URL@/fide.repo
+sudo dnf install fide</pre></div>
+      <p>For the optional built-in browser, install <code>fide-browser</code> too.</p>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Fide @VERSION@</p>
+    <a href="https://github.com/Nandanrmenon/fide">Source code</a>
+    <a href="https://github.com/Nandanrmenon/fide/releases">All versions</a>
+    <a href="https://github.com/Nandanrmenon/fide/issues">Report a problem</a>
+    <a href="SHA256SUMS">Checksums</a>
+  </div>
+</footer>
+
+<script>
+const list = document.querySelector('.tabs'), systems = [...document.querySelectorAll('.system')];
+function show(system, focus) {
+  for (const s of systems) {
+    const tab = document.getElementById(s.id + '-tab'), on = s === system;
+    s.hidden = !on;
+    tab.setAttribute('aria-selected', on);
+    tab.tabIndex = on ? 0 : -1;
+    if (on && focus) tab.focus();
+  }
+}
+for (const s of systems) {
+  const title = s.querySelector('h3'), tab = document.createElement('button');
+  tab.id = s.id + '-tab';
+  tab.type = 'button';
+  tab.textContent = title.textContent;
+  tab.setAttribute('role', 'tab');
+  tab.setAttribute('aria-controls', s.id);
+  tab.onclick = () => show(s);
+  s.setAttribute('role', 'tabpanel');
+  s.setAttribute('aria-labelledby', tab.id);
+  title.hidden = true;
+  list.append(tab);
+}
+list.onkeydown = e => {
+  const step = {ArrowRight: 1, ArrowLeft: -1}[e.key];
+  if (!step) return;
+  e.preventDefault();
+  show(systems[(systems.findIndex(s => !s.hidden) + step + systems.length) % systems.length], true);
+};
+list.hidden = false;
+
+const agent = navigator.userAgent, linux = /Linux|X11/.test(agent) && !/Android/.test(agent);
+const linuxSystem = document.getElementById(/Fedora/.test(agent) ? 'fedora' : 'debian');
+show(linux ? linuxSystem : systems[0]);
+const linuxButton = document.getElementById('linux-button');
+linuxButton.addEventListener('click', () => show(linuxSystem));
+if (linux) {
+  linuxButton.classList.add('main');
+  document.getElementById('windows-button').classList.remove('main');
+  linuxButton.after(document.getElementById('windows-button'));
+}
+
+if (navigator.clipboard)
+  for (const command of document.querySelectorAll('.command')) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'copy';
+    button.textContent = 'Copy';
+    button.onclick = async () => {
+      await navigator.clipboard.writeText(command.querySelector('pre').textContent);
+      button.textContent = 'Copied';
+      setTimeout(() => button.textContent = 'Copy', 2000);
+    };
+    command.append(button);
+  }
+</script>
+</body>
+</html>

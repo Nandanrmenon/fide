@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   # Finds what would stop a release before anything is built. The version is set in
-  # CMakeLists.txt; a tag has to match it. Started by hand, this looks for the signing key.
+  # CMakeLists.txt; a tag has to match it. Started by hand, this checks the signing key.
   check:
     name: Ready to publish
     if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 10
     environment: release
     steps:
-      - run: apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates git
+      - run: apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates git gnupg
       - uses: actions/checkout@v7
       - name: The tag matches the version
         if: github.ref_type == 'tag'
@@ -38,10 +38,12 @@ jobs:
             echo "The tag is $GITHUB_REF_NAME, but CMakeLists.txt has version $version."
             exit 1
           fi
-      - name: The signing key is there
+      # The one that the computers of the users trust. With another one, their updates would stop.
+      - name: The signing key is the right one
         env:
           FIDE_SIGNING_KEY: ${{ secrets.FIDE_SIGNING_KEY }}
-        run: '[ -n "$FIDE_SIGNING_KEY" ] || { echo "The secret FIDE_SIGNING_KEY is missing."; exit 1; }'
+          FINGERPRINT: 9ABB4E288A825C1148858726E90DBFEF92C5AD11
+        run: bash packaging/check-key.sh
 
   linux:
     needs: check

@@ -1074,7 +1074,7 @@ private slots:
         QCOMPARE(e->pausedLine(), 4);
         QTRY_COMPARE_WITH_TIMEOUT(value(QStringLiteral("sum")), QStringLiteral("5"), 10000);
         QString result;
-        d->evaluate(QStringLiteral("a + b"), QStringLiteral("watch"), [&](bool ok, const DebugVariable &v) { result = ok ? v.value : u"error: " + v.value; });
+        d->evaluate(QStringLiteral("a + b"), QStringLiteral("watch"), [&](bool ok, const DebugVariable &v) { result = ok ? v.value : QStringLiteral("error: ") + v.value; });
         if (debugger != u"rust-native")
             QTRY_COMPARE_WITH_TIMEOUT(result, QStringLiteral("5"), 10000);
         d->selectFrame(1);

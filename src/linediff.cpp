@@ -28,7 +28,10 @@ QList<LineChange> compareLines(const QStringList &before, const QStringList &now
 
     // Numbers are compared faster than text.
     QHash<QStringView, int> numbers;
-    const auto number = [&](const QString &line) { return *numbers.tryEmplace(line, int(numbers.size())).iterator; };
+    const auto number = [&](const QString &line) {
+        const auto known = numbers.constFind(line);
+        return known != numbers.constEnd() ? *known : *numbers.insert(line, int(numbers.size()));
+    };
     QList<int> a(n), b(m);
     for (int i = 0; i < n; ++i)
         a[i] = number(before[f + i]);

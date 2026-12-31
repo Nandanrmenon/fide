@@ -120,7 +120,7 @@ You need CMake 3.21+, a C++20 compiler and Qt 6.8+ with the Svg module. Qt WebEn
 # Fedora
 sudo dnf install cmake gcc-c++ qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwebengine-devel
 # Debian and Ubuntu
-sudo apt install cmake g++ qt6-base-dev qt6-svg-dev qt6-webengine-dev
+sudo apt install cmake g++ qt6-base-dev qt6-svg-dev qt6-svg-plugins qt6-webengine-dev
 ```
 
 ```bash

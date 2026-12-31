@@ -90,7 +90,8 @@ QString closeTags(const QString &text)
         out += u'<' + match.captured(2) + match.captured(3) + QStringLiteral(" />");
         done = match.capturedEnd();
     }
-    return out + QStringView(text).sliced(done);
+    out += QStringView(text).sliced(done);
+    return out;
 }
 
 // Changes what Qt would get wrong. The languages of code become numbers, or two snippets in
@@ -271,7 +272,7 @@ bool Markdown::newLine(QPlainTextEdit *editor)
     } else {
         QString next = match.captured();
         if (match.hasCaptured(3))
-            next.replace(u'x', u' ', Qt::CaseInsensitive);
+            next.replace(QChar(u'x'), QChar(u' '), Qt::CaseInsensitive);
         else if (match.hasCaptured(4))
             next = match.captured(1) + QString::number(match.captured(4).toInt() + 1) + match.captured(5) + u' ';
         cursor.insertText(u'\n' + next);

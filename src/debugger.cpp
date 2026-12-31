@@ -174,7 +174,7 @@ void Debugger::open(DapClient *client, const QJsonObject &launch, const QString 
     auto *session = new Session{client, {}, launch, request, false};
     m_sessions << session;
     // Sessions are only deleted along with their client, or after disconnecting it.
-    connect(client, &DapClient::event, this, [this, session](const QString &name, const QJsonObject &body) { handleEvent(session, name, body); });
+    connect(client, &DapClient::eventReceived, this, [this, session](const QString &name, const QJsonObject &body) { handleEvent(session, name, body); });
     connect(client, &DapClient::requested, this, [this, session](const QJsonObject &request) { handleRequest(session, request); });
     connect(client, &DapClient::closed, this, [this, session] { sessionEnded(session); }, Qt::QueuedConnection);
     connect(client, &DapClient::opened, this, [this, session] {
@@ -369,7 +369,7 @@ void Debugger::handleEvent(Session *session, const QString &name, const QJsonObj
         if (changed[u"verified"].toBool() && m_unverified.remove(place))
             emit breakpointsChanged(place.first);
     } else {
-        emit event(name);
+        emit adapterEvent(name);
     }
 }
 

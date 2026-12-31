@@ -5,7 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fide – a simple code editor that grows with plugins</title>
-<meta name="description" content="Fide is a free code editor for Linux and Windows. Plugins turn it into an IDE for your language or framework.">
+<meta name="description" content="Fide is a free code editor for Linux, Windows and macOS. Plugins turn it into an IDE for your language or framework.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="fide.svg" type="image/svg+xml">
 <style>
@@ -94,6 +94,7 @@ footer p { margin-right: auto }
       <p>Fide starts small. Add the plugin for your language or framework, and it becomes an IDE that runs, tests and debugs your project.</p>
       <div class="actions">
         <a class="button main" id="windows-button" href="windows/@INSTALLER@">Download for Windows</a>
+        <a class="button" id="mac-button" href="macos/@IMAGE@">Download for Mac</a>
         <a class="button" id="linux-button" href="#install">Install on Linux</a>
       </div>
       <p class="note">Version @VERSION@. Free and open source, under the GPL 3.</p>
@@ -151,6 +152,13 @@ footer p { margin-right: auto }
       <p><a class="button main" href="windows/@INSTALLER@">Download the installer</a></p>
       <p>Windows may warn about an unknown publisher, because the installer is not signed. Choose <em>More info</em>, then <em>Run anyway</em>. Fide tells you when there is a new version.</p>
       <p>The built-in browser is large, so it is optional. You can choose it in the installer.</p>
+    </div>
+    <div class="system" id="mac">
+      <h3>macOS</h3>
+      <p>For macOS 13 or newer, on Macs with an Apple chip or an Intel one.</p>
+      <p><a class="button main" href="macos/@IMAGE@">Download the disk image</a></p>
+      <p>Open it and drag Fide to <em>Applications</em>. Apple has not checked Fide, so macOS blocks it the first time. After you have tried to open it, go to <em>System Settings &gt; Privacy &amp; Security</em>, scroll down and choose <em>Open Anyway</em>. Fide tells you when there is a new version.</p>
+      <p>Web pages open in your usual browser, as the built-in one is not part of this version.</p>
     </div>
     <div class="system" id="debian">
       <h3>Debian and Ubuntu</h3>
@@ -216,14 +224,15 @@ list.onkeydown = e => {
 list.hidden = false;
 
 const agent = navigator.userAgent, linux = /Linux|X11/.test(agent) && !/Android/.test(agent);
+const mac = /Macintosh/.test(agent) && navigator.maxTouchPoints < 2; // an iPad says so too
 const linuxSystem = document.getElementById(/Fedora/.test(agent) ? 'fedora' : 'debian');
-show(linux ? linuxSystem : systems[0]);
-const linuxButton = document.getElementById('linux-button');
-linuxButton.addEventListener('click', () => show(linuxSystem));
-if (linux) {
-  linuxButton.classList.add('main');
-  document.getElementById('windows-button').classList.remove('main');
-  linuxButton.after(document.getElementById('windows-button'));
+show(linux ? linuxSystem : document.getElementById(mac ? 'mac' : 'windows'));
+document.getElementById('linux-button').addEventListener('click', () => show(linuxSystem));
+if (linux || mac) {
+  const own = document.getElementById(linux ? 'linux-button' : 'mac-button'), other = document.getElementById('windows-button');
+  other.classList.remove('main');
+  own.classList.add('main');
+  own.parentElement.prepend(own);
 }
 
 if (navigator.clipboard)

@@ -1,6 +1,6 @@
 # Fide
 
-Fide is a simple code editor for Linux and Windows that plugins turn into an IDE for your language or framework. It is written in C++ with Qt 6.
+Fide is a simple code editor for Linux, Windows and macOS that plugins turn into an IDE for your language or framework. It is written in C++ with Qt 6.
 
 > [!CAUTION]
 > Fide was built with the help of large language models and is still experimental. Expect rough edges, and please [report](https://github.com/Nandanrmenon/fide/issues) what you find.
@@ -79,9 +79,15 @@ Download `fide-…-setup.exe` from the [download page](https://fide.blatfiron.co
 
 Windows may warn about an unknown publisher, because the installer is not signed. Choose *More info*, then *Run anyway*.
 
+### macOS 13 or newer
+
+Download the `.dmg` from the [download page](https://fide.blatfiron.com), open it and drag Fide to *Applications*. It works on Macs with an Apple chip and with an Intel one.
+
+Apple has not checked Fide, so macOS blocks it the first time. After you have tried to open it, go to *System Settings > Privacy & Security* and choose *Open Anyway*.
+
 ### Built-in browser
 
-It is large, so it is optional: choose it in the Windows installer, or install the package `fide-browser` on Linux.
+It is large, so it is optional: choose it in the Windows installer, or install the package `fide-browser` on Linux. The version for macOS does not have it.
 
 ## Keyboard shortcuts
 
@@ -131,8 +137,6 @@ cmake --build build --parallel 4
 ctest --test-dir build --output-on-failure
 ./build/fide
 ```
-
-The code also has macOS support, but there are no packages for it and it has not been tested there. Its CI job only runs when the *Build* workflow is started by hand.
 
 ## Contributing
 

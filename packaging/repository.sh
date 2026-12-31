@@ -1,6 +1,6 @@
 #!/bin/bash
-# Makes the website: a signed apt and a signed dnf repository, the Windows installer and
-# latest.json, which Fide reads to find new versions:
+# Makes the website: a signed apt and a signed dnf repository, the downloads for
+# Windows and macOS, and latest.json, which Fide reads to find new versions:
 #   repository.sh <folder with the packages> <output folder> <its address> <file with the private key>
 # Runs on Debian with apt-utils, createrepo-c, gnupg and rpm.
 set -euo pipefail
@@ -52,11 +52,13 @@ gpgkey=$url/fide.asc
 metadata_expire=6h
 END
 
-mkdir windows
+mkdir windows macos
 cp "$packages"/*-setup.exe windows/
+cp "$packages"/*.dmg macos/
+image=$(basename macos/*.dmg)
 installer=$(basename windows/*-setup.exe)
 version=${installer#fide-} version=${version%-windows-*}
 echo "{\"version\": \"$version\"}" > latest.json
 
 cp "$source"/website/*.webp "$source/../assets/fide.svg" .
-sed -e "s|@VERSION@|$version|g" -e "s|@INSTALLER@|$installer|g" -e "s|@URL@|$url|g" "$source/website/index.html" > index.html
+sed -e "s|@VERSION@|$version|g" -e "s|@INSTALLER@|$installer|g" -e "s|@IMAGE@|$image|g" -e "s|@URL@|$url|g" "$source/website/index.html" > index.html

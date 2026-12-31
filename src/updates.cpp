@@ -40,7 +40,7 @@ Updates *Updates::instance()
 
 bool Updates::isEnabled()
 {
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     return state()[u"enabled"].toBool(true);
 #else
     return state()[u"enabled"].toBool(false);

@@ -253,8 +253,8 @@ void FlatStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *opti
             painter->drawEllipse(QPointF(7, 7), 2.5, 2.5);
         } else {
             painter->setPen(QPen(Qt::white, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            painter->drawPolyline(option->state & State_NoChange ? QPolygonF({{4, 7}, {10, 7}})
-                                                                 : QPolygonF({{3.7, 7.3}, {6, 9.6}, {10.4, 4.8}}));
+            painter->drawPolyline(option->state & State_NoChange ? QPolygonF(QList<QPointF>{{4, 7}, {10, 7}})
+                                                                 : QPolygonF(QList<QPointF>{{3.7, 7.3}, {6, 9.6}, {10.4, 4.8}}));
         }
         return;
     }

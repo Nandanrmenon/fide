@@ -8,13 +8,13 @@ cd "$(dirname "$0")/.."
 tag=$GITHUB_REF_NAME
 
 shopt -s nullglob
-installers=(dist/*-setup.exe) debs=(dist/*.deb) rpms=(dist/*.rpm)
-if ((${#installers[@]} != 1 || ${#debs[@]} != 2 || ${#rpms[@]} != 2)); then
+installers=(dist/*-setup.exe) debs=(dist/*.deb) rpms=(dist/*.rpm) images=(dist/*.dmg)
+if ((${#installers[@]} != 1 || ${#debs[@]} != 2 || ${#rpms[@]} != 2 || ${#images[@]} != 1)); then
   echo "Some packages are missing:"
   ls dist
   exit 1
 fi
-(cd dist && sha256sum -- *.exe *.deb *.rpm | tee SHA256SUMS)
+(cd dist && sha256sum -- *.exe *.dmg *.deb *.rpm | tee SHA256SUMS)
 
 key=$(mktemp)
 trap 'rm -f "$key"' EXIT
@@ -26,6 +26,6 @@ tar -czf dist/site.tar.gz -C site .
 # A job that failed halfway can be run again.
 gh release view "$tag" > /dev/null 2>&1 ||
   gh release create "$tag" --verify-tag --draft --title "Fide ${tag#v}" --notes-file packaging/release-notes.md
-gh release upload "$tag" --clobber "${installers[@]}" "${debs[@]}" "${rpms[@]}" dist/SHA256SUMS \
+gh release upload "$tag" --clobber "${installers[@]}" "${images[@]}" "${debs[@]}" "${rpms[@]}" dist/SHA256SUMS \
   dist/site.tar.gz site/latest.json
 gh release edit "$tag" --draft=false

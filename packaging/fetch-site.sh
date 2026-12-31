@@ -24,7 +24,7 @@ cd "$work/new"
 find . -type f | sed 's|^\./||' > "$work/files"
 
 # First the packages, then the lists that name them, and what announces the version last.
-is_package='\.(deb|rpm|exe)$' is_list='^deb/(In)?Release|^rpm/repodata/repomd'
+is_package='\.(deb|rpm|exe|dmg)$' is_list='^deb/(In)?Release|^rpm/repodata/repomd'
 {
   grep -E "$is_package" "$work/files"
   grep -Ev "$is_package|$is_list|^latest\.json$" "$work/files"
@@ -39,7 +39,8 @@ done < "$work/order"
 
 # Only the folders of the packages are tidied up, because the server may keep files of its own.
 cd "$site"
-find deb rpm windows -type f | while IFS= read -r file; do
+mkdir -p macos # not in the first releases
+find deb rpm windows macos -type f | while IFS= read -r file; do
   grep -Fxq -- "$file" "$work/files" || rm -f -- "$file"
 done
 echo "Updated to $(cat latest.json)"

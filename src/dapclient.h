@@ -34,7 +34,7 @@ public:
 
 signals:
     void opened();
-    void event(const QString &name, const QJsonObject &body);
+    void eventReceived(const QString &name, const QJsonObject &body);
     // The debugger wants something, and waits for respond().
     void requested(const QJsonObject &request);
     void closed();

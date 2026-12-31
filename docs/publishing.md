@@ -2,7 +2,7 @@
 
 Pushing a version tag to [GitHub](https://github.com/Nandanrmenon/fide) builds, tests and publishes everything:
 
-- **[fide.blatfiron.com](https://fide.blatfiron.com):** the page with the downloads, a signed apt repository, a signed dnf repository, the Windows installer and `latest.json`, which tells Fide that there is a new version. It only has the newest version.
+- **[fide.blatfiron.com](https://fide.blatfiron.com):** the page with the downloads, a signed apt repository, a signed dnf repository, the downloads for Windows and macOS, and `latest.json`, which tells Fide that there is a new version. It only has the newest version.
 - **[Releases on GitHub](https://github.com/Nandanrmenon/fide/releases):** the packages of all versions and their checksums.
 
 ## Publish a version
@@ -34,7 +34,7 @@ The page itself is [`packaging/website/index.html`](../packaging/website/index.h
 
 The script does nothing if there is no new version. It needs `bash`, `curl` and `tar`. If the script changes in the repository, copy it again.
 
-The address is saved on the computers of your users, so do not change it later. The server behind it can change. Old files are only removed from the folders `deb`, `rpm` and `windows`.
+The address is saved on the computers of your users, so do not change it later. The server behind it can change. Old files are only removed from the folders `deb`, `rpm`, `windows` and `macos`.
 
 ## Set up GitHub once
 
@@ -88,4 +88,5 @@ Fide 2.0 came from GitLab, and computers that installed it ask `https://nahnah.g
 | The website stays on the old version | Look at the output of the cron job. After a failure it tries again an hour later. |
 | "The tag is …, but CMakeLists.txt has version …" | Delete the tag, set the version and tag again. |
 | The exported key file is empty | The key was created in another terminal. Repeat all commands of step 1 in one terminal. |
+| macOS blocks the app | It is not signed by an Apple developer account, which costs money every year. |
 | Windows warns about an unknown publisher | The installer has no code-signing certificate. The key above is only for the Linux repositories. |

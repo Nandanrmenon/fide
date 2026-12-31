@@ -82,7 +82,7 @@ void DapClient::read()
         const QJsonObject message = QJsonDocument::fromJson(body).object();
         const QString type = message[u"type"].toString();
         if (type == u"event") {
-            emit event(message[u"event"].toString(), message[u"body"].toObject());
+            emit eventReceived(message[u"event"].toString(), message[u"body"].toObject());
         } else if (type == u"request") {
             emit requested(message);
         } else if (const Callback callback = m_pending.take(message[u"request_seq"].toInt())) {

@@ -115,7 +115,7 @@ signals:
     void frameChanged();
     void breakpointsChanged(const QString &path);
     void filtersChanged();
-    void event(const QString &name);
+    void adapterEvent(const QString &name);
 
 private:
     struct Session {

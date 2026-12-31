@@ -95,6 +95,16 @@ if(WIN32)
   configure_file(packaging/fide.rc.in fide.rc @ONLY)
   target_sources(fide PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/fide.rc)
 endif()
+if(APPLE)
+  target_sources(fide PRIVATE packaging/fide.icns)
+  set_source_files_properties(packaging/fide.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  set_target_properties(fide PROPERTIES
+    MACOSX_BUNDLE_BUNDLE_NAME Fide
+    MACOSX_BUNDLE_GUI_IDENTIFIER io.github.nahnah.Fide
+    MACOSX_BUNDLE_ICON_FILE fide.icns
+    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
+endif()
 
 include(GNUInstallDirs)
 # Where the program looks for the browser module, seen from its own folder.

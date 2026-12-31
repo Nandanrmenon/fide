@@ -97,7 +97,7 @@ RunController::RunController(Debugger *debugger, QWidget *window)
         if (std::exchange(active, m_debugger->isActive()) != m_debugger->isActive())
             emit runningChanged(m_debugger->isActive());
     });
-    connect(m_debugger, &Debugger::event, this, [this](const QString &name) {
+    connect(m_debugger, &Debugger::adapterEvent, this, [this](const QString &name) {
         if (m_debugger->isActive() && name == m_controls[u"ready"].toString()) {
             m_reloadReady = true;
             updateActions();

@@ -20,6 +20,8 @@
 #include "searchpanel.h"
 #include "settings.h"
 #include "sidepanel.h"
+#include "terminalpanel.h"
+#include "terminalview.h"
 #include "textfile.h"
 #include "welcomewindow.h"
 
@@ -67,7 +69,7 @@ MainWindow::MainWindow(QWidget *parent)
       m_noticeReload(new QPushButton), m_noticeKeep(new QPushButton), m_watcher(new QFileSystemWatcher(this)), m_tree(new FileTree), m_tabs(new QTabWidget), m_sidebar(new QTabWidget),
       m_git(new GitPanel), m_diff(new DiffView(this)), m_search(new SearchPanel), m_findBar(new FindBar), m_run(new RunController(this)),
       m_side(new SidePanel),
-      m_console(new OutputView(true)), m_output(new OutputView(false)), m_position(new QLabel),
+      m_console(new OutputView(true)), m_output(new OutputView(false)), m_terminals(new TerminalPanel), m_position(new QLabel),
       m_serverStatus(new QLabel), m_problemsButton(new QToolButton), m_problems(new QTreeWidget),
       m_references(new QTreeWidget), m_quickOpen(new QuickOpen(this)),
       m_panel(new QTabWidget)
@@ -190,7 +192,24 @@ MainWindow::MainWindow(QWidget *parent)
     m_panel->addTab(m_output, tr("Output"));
     m_panel->addTab(m_problems, tr("Problems"));
     m_panel->addTab(m_references, tr("References"));
+    m_panel->addTab(m_terminals, tr("Terminal"));
     m_panel->hide();
+    connect(m_panel, &QTabWidget::currentChanged, this, [this] {
+        if (m_terminals->isVisible())
+            m_terminals->activate();
+    });
+    connect(m_terminals, &TerminalPanel::emptied, this, [this] {
+        if (m_terminals->isVisible())
+            togglePanel();
+    });
+    connect(m_terminals, &TerminalPanel::settled, this, [this] {
+        // Commands there change files and branches without the window losing the focus.
+        if (m_project.isEmpty())
+            return;
+        m_tree->refresh();
+        m_git->refresh();
+        m_checkFiles.start();
+    });
 
     auto *editorColumn = new QWidget;
     auto *column = new QVBoxLayout(editorColumn);
@@ -424,6 +443,19 @@ void MainWindow::createMenus()
     QMenu *view = menuBar()->addMenu(tr("&View"));
     add(view, tr("Toggle Sidebar"), key(Qt::Key_B), [this] { m_sidebar->setVisible(m_sidebar->isHidden()); });
     add(view, tr("Toggle Bottom Panel"), key(Qt::Key_J), [this] { togglePanel(); });
+#ifdef Q_OS_MACOS
+    const auto terminalKey = Qt::META; // Cmd+` goes to the next window
+#else
+    const auto terminalKey = Qt::CTRL;
+#endif
+    add(view, tr("Terminal"), QKeySequence(terminalKey | Qt::Key_QuoteLeft), [this] { toggleTerminal(); });
+    add(view, tr("New Terminal"), QKeySequence(terminalKey | Qt::SHIFT | Qt::Key_QuoteLeft), [this] {
+        const bool first = !m_terminals->current();
+        showPanel(m_terminals); // this opens the first one
+        if (!first)
+            m_terminals->open();
+        m_terminals->activate();
+    });
     QMenu *panels = view->addMenu(tr("Side Panel"));
     connect(panels, &QMenu::aboutToShow, this, [this, panels] {
         panels->clear();
@@ -496,6 +528,7 @@ void MainWindow::applySettings()
     const Settings::Editor settings = Settings::editor();
     for (CodeEditor *editor : editors())
         editor->applySettings(settings);
+    m_terminals->setTerminalFont(settings.font);
     if (!Settings::autoSave())
         m_autoSave.stop();
     else if (!m_autoSave.isActive())
@@ -564,6 +597,10 @@ bool MainWindow::openProject(const QString &path)
 
     stopServers();
     m_run->stopAll();
+    m_terminals->closeAll();
+    m_terminals->setFolder(project);
+    if (m_panel->currentWidget() == m_terminals)
+        m_panel->hide();
     m_console->clear();
     m_output->clear();
     m_project = project;
@@ -673,6 +710,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     saveWorkspace();
     stopServers();
     m_run->stopAll();
+    m_terminals->closeAll();
     if (mainWindows().size() == 1)
         EmulatorPanel::stopStarted();
     if (m_showWelcomeOnClose && mainWindows().size() == 1)
@@ -1266,6 +1304,18 @@ void MainWindow::togglePanel()
         splitter->setSizes({qMax(200, splitter->height() - 220), 220});
     if (m_panel->isHidden() && currentEditor())
         currentEditor()->setFocus();
+    else if (m_terminals->isVisible())
+        m_terminals->activate();
+}
+
+void MainWindow::toggleTerminal()
+{
+    if (m_terminals->isVisible() && m_terminals->isAncestorOf(QApplication::focusWidget())) {
+        togglePanel();
+        return;
+    }
+    showPanel(m_terminals);
+    m_terminals->activate();
 }
 
 // ---- File operations ----

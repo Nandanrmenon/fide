@@ -24,12 +24,16 @@
 #include "preferencesdialog.h"
 #include "settings.h"
 #include "sidepanel.h"
+#include "terminalpanel.h"
+#include "terminalscreen.h"
+#include "terminalview.h"
 #include "textfile.h"
 #include "textsearch.h"
 #include "tools.h"
 #include "welcomewindow.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QProcess>
@@ -51,6 +55,18 @@
 #include <QToolBar>
 #include <QToolTip>
 #include <QTreeWidget>
+
+#ifdef Q_OS_UNIX
+#include <csignal>
+#endif
+
+#ifdef Q_OS_MACOS
+constexpr Qt::KeyboardModifiers kTerminalControl = Qt::MetaModifier;
+constexpr Qt::KeyboardModifiers kTerminalCopy = Qt::ControlModifier;
+#else
+[[maybe_unused]] constexpr Qt::KeyboardModifiers kTerminalControl = Qt::ControlModifier;
+[[maybe_unused]] constexpr Qt::KeyboardModifiers kTerminalCopy = Qt::ControlModifier | Qt::ShiftModifier;
+#endif
 
 class Tests : public QObject
 {
@@ -1914,6 +1930,291 @@ private slots:
         QCOMPARE(window.currentEditor()->cursorPosition(), QPoint(2, 1));
         QCOMPARE(Settings::recentProjects(), QStringList({project}));
     }
+
+    // The text of a terminal without the empty end of the screen.
+    static QString shown(const TerminalScreen &screen)
+    {
+        QStringList lines = screen.text().split(u'\n');
+        while (!lines.isEmpty() && lines.last().trimmed().isEmpty())
+            lines.removeLast();
+        for (QString &line : lines)
+            while (line.endsWith(u' '))
+                line.chop(1);
+        return lines.join(u'|');
+    }
+
+    void terminalScreen_data()
+    {
+        QTest::addColumn<QString>("output");
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QPoint>("cursor"); // counted from the first line, including the history
+        const auto row = [](const char *name, const char *output, const char *text, QPoint cursor) {
+            QTest::newRow(name) << QString::fromUtf8(output) << QString::fromUtf8(text) << cursor;
+        };
+        row("lines", "one\r\ntwo", "one|two", {3, 1});
+        row("line feed only", "one\ntwo", "one|   two", {6, 1});
+        row("wrapped line", "0123456789ab", "0123456789ab", {2, 1});
+        row("wrap waits", "0123456789\r\nx", "0123456789|x", {1, 1});
+        row("overwrite", "hello\rJ", "Jello", {1, 0});
+        row("backspace", "abc\b\bX", "aXc", {2, 0});
+        row("tab", "a\tb", "a       b", {9, 0});
+        row("position", "\x1b[2;3Hx\x1b[Hy", "y|  x", {1, 0});
+        row("erase line", "hello\x1b[3D\x1b[K", "he", {2, 0});
+        row("erase screen", "a\r\nb\x1b[2J\x1b[Hc", "c", {1, 0});
+        row("history", "1\r\n2\r\n3\r\n4\r\n5\r\n6", "1|2|3|4|5|6", {1, 5});
+        row("scroll region", "a\r\nb\r\nc\r\nd\x1b[2;3r\x1b[3;1H\nX", "a|c|X|d", {1, 2});
+        row("insert and delete characters", "abcd\r\x1b[2@xy\x1b[1P", "xybcd", {2, 0});
+        row("insert line", "a\r\nb\x1b[1;1H\x1b[Lz", "z|a|b", {1, 0});
+        row("delete line", "a\r\nb\r\nc\x1b[1;1H\x1b[M", "b|c", {0, 0});
+        row("wide", "中x", "中x", {3, 0});
+        row("wide at the edge", "012345678中", "012345678中", {2, 1});
+        row("combining", "e\xcc\x81x", "e\xcc\x81x", {2, 0});
+        row("title is not text", "\x1b]0;title\x07x\x1b]2;other\x1b\\y", "xy", {2, 0});
+        row("clipboard is ignored", "\x1b]52;c;aGk=\x07x", "x", {1, 0});
+        row("unknown sequences", "\x1b[>4;2m\x1b[?9999h\x1bPq#0\x1b\\x\x1b(By", "xy", {2, 0});
+        row("line drawing", "\x1b(0qx\x1b(Bq", "─│q", {3, 0});
+        row("save cursor", "ab\x1b""7\r\ncd\x1b""8x", "abx|cd", {3, 0});
+        row("huge numbers", "\x1b[99999999999;99999999999Hx", "|||         x", {9, 3});
+    }
+
+    void terminalScreen()
+    {
+        QFETCH(QString, output);
+        QFETCH(QString, text);
+        QFETCH(QPoint, cursor);
+        TerminalScreen screen;
+        screen.resize({10, 4});
+        screen.write(output);
+        QCOMPARE(shown(screen), text);
+        QCOMPARE(screen.cursor(), cursor);
+        // Output arrives in pieces of any size.
+        TerminalScreen slow;
+        slow.resize({10, 4});
+        for (const QChar c : output)
+            slow.write(QString(c));
+        QCOMPARE(shown(slow), text);
+        QCOMPARE(slow.cursor(), cursor);
+    }
+
+    void terminalModes()
+    {
+        TerminalScreen screen;
+        screen.resize({20, 4});
+        screen.write(QStringLiteral("shell\x1b[?1049h\x1b[Hvim\x1b[?1h\x1b[?2004h\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?25l"));
+        QVERIFY(screen.alternate());
+        QCOMPARE(shown(screen), QStringLiteral("vim"));
+        QVERIFY(screen.applicationCursor() && screen.bracketedPaste() && screen.sgrMouse() && screen.reportsFocus());
+        QCOMPARE(screen.mouse(), TerminalScreen::Mouse::Drags);
+        QVERIFY(!screen.cursorVisible());
+        screen.write(QStringLiteral("\x1b[?1049l\x1b[?1l\x1b[?2004l\x1b[?1002l\x1b[?25h"));
+        QVERIFY(!screen.alternate());
+        QCOMPARE(shown(screen), QStringLiteral("shell"));
+        QVERIFY(!screen.applicationCursor() && !screen.bracketedPaste() && screen.cursorVisible());
+        QCOMPARE(screen.mouse(), TerminalScreen::Mouse::None);
+
+        // Questions are answered, but never with text that a program chose.
+        screen.write(QStringLiteral("\x1b[6n"));
+        QCOMPARE(screen.takeReplies(), QByteArray("\x1b[1;6R"));
+        screen.write(QStringLiteral("\x1b]0;rm -rf\x07\x1b[21t"));
+        QVERIFY(!screen.takeReplies().contains("rm"));
+        QCOMPARE(screen.title(), QStringLiteral("rm -rf"));
+
+        screen.write(QStringLiteral("\r\x1b[1;31ma\x1b[0;38;5;200mb\x1b[38;2;1;2;3;44mc\x1b[md"));
+        const auto &cells = screen.line(0).cells;
+        QCOMPARE(cells[0].style.foreground, TerminalScreen::kPalette + 1);
+        QVERIFY(cells[0].style.flags & TerminalScreen::Bold);
+        QCOMPARE(cells[1].style.foreground, TerminalScreen::kPalette + 200);
+        QVERIFY(!cells[1].style.flags);
+        QCOMPARE(cells[2].style.foreground, TerminalScreen::kRgb + 0x010203);
+        QCOMPARE(cells[2].style.background, TerminalScreen::kPalette + 4);
+        QCOMPARE(cells[3].style.foreground, quint32(0));
+    }
+
+    void terminalResizeAndHistory()
+    {
+        TerminalScreen screen;
+        screen.resize({10, 4});
+        screen.write(QStringLiteral("1\r\n2\r\n3\r\n4\r\n5"));
+        screen.resize({10, 2});
+        QCOMPARE(shown(screen), QStringLiteral("1|2|3|4|5"));
+        QCOMPARE(screen.cursor(), QPoint(1, 4));
+        screen.resize({6, 5});
+        QCOMPARE(shown(screen), QStringLiteral("1|2|3|4|5"));
+        QCOMPARE(screen.cursor(), QPoint(1, 4));
+        screen.resize({1, 1});
+        screen.write(QStringLiteral("中x"));
+
+        TerminalScreen full;
+        full.resize({10, 4});
+        for (int i = 0; i < 10100; ++i)
+            full.write(QString::number(i) + QStringLiteral("\r\n"));
+        QCOMPARE(full.historySize(), 10000);
+        QCOMPARE(full.lostLines(), qint64(97));
+        QVERIFY(full.text({0, 0}, {10, 0}).startsWith(QStringLiteral("97")));
+    }
+
+    void terminalKeys()
+    {
+        const auto keys = [](int key, Qt::KeyboardModifiers modifiers, const char *text = "", bool application = false) {
+            const QKeyEvent event(QEvent::KeyPress, key, modifiers, QString::fromUtf8(text));
+            return TerminalView::encode(&event, application);
+        };
+        QCOMPARE(keys(Qt::Key_A, Qt::NoModifier, "a"), QByteArray("a"));
+        QCOMPARE(keys(Qt::Key_Return, Qt::NoModifier, "\r"), QByteArray("\r"));
+        QCOMPARE(keys(Qt::Key_Backspace, Qt::NoModifier, "\b"), QByteArray("\x7f"));
+        QCOMPARE(keys(Qt::Key_Up, Qt::NoModifier), QByteArray("\x1b[A"));
+        QCOMPARE(keys(Qt::Key_Up, Qt::NoModifier, "", true), QByteArray("\x1bOA"));
+        QCOMPARE(keys(Qt::Key_Backtab, Qt::ShiftModifier), QByteArray("\x1b[Z"));
+        QCOMPARE(keys(Qt::Key_Delete, Qt::NoModifier, "\x7f"), QByteArray("\x1b[3~"));
+        QCOMPARE(keys(Qt::Key_F1, Qt::NoModifier), QByteArray("\x1bOP"));
+        QCOMPARE(keys(Qt::Key_F5, Qt::ShiftModifier), QByteArray("\x1b[15;2~"));
+        QCOMPARE(keys(Qt::Key_Shift, Qt::ShiftModifier), QByteArray());
+#ifndef Q_OS_MACOS
+        QCOMPARE(keys(Qt::Key_C, Qt::ControlModifier, "\x03"), QByteArray("\x03"));
+        QCOMPARE(keys(Qt::Key_Space, Qt::ControlModifier, " "), QByteArray(1, '\0'));
+        QCOMPARE(keys(Qt::Key_Right, Qt::ControlModifier), QByteArray("\x1b[1;5C"));
+        QCOMPARE(keys(Qt::Key_B, Qt::AltModifier, "b"), QByteArray("\x1b" "b"));
+        // AltGr on Windows, with which many keyboards type these.
+        QCOMPARE(keys(Qt::Key_At, Qt::ControlModifier | Qt::AltModifier, "@"), QByteArray("@"));
+
+        const auto forWindow = [](int key, Qt::KeyboardModifiers modifiers) {
+            const QKeyEvent event(QEvent::KeyPress, key, modifiers);
+            return TerminalView::isWindowShortcut(&event);
+        };
+        QVERIFY(!forWindow(Qt::Key_W, Qt::ControlModifier));
+        QVERIFY(!forWindow(Qt::Key_F5, Qt::NoModifier));
+        QVERIFY(!forWindow(Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier));
+        QVERIFY(forWindow(Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier));
+        QVERIFY(forWindow(Qt::Key_QuoteLeft, Qt::ControlModifier));
+#endif
+    }
+
+    void terminalRunsPrograms()
+    {
+        TerminalView view;
+        view.resize(700, 300);
+        view.show();
+        QSignalSpy finished(&view, &TerminalView::finished);
+        const QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+#ifdef Q_OS_WIN
+        view.start(qEnvironmentVariable("COMSPEC"), {QStringLiteral("/d"), QStringLiteral("/c"), QStringLiteral("echo hello& cd")},
+                   m_dir->path(), environment);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 15000);
+        QTRY_VERIFY(view.text().contains(QStringLiteral("hello")));
+#else
+        view.start(QStringLiteral("/bin/sh"),
+                   {QStringLiteral("-c"), QStringLiteral("test -t 0 && test -t 1 && echo terminal; stty size; pwd -P; cat; echo end")},
+                   m_dir->path(), environment);
+        QTRY_VERIFY(view.text().contains(QStringLiteral("terminal")));
+        QTRY_VERIFY(view.text().contains(QFileInfo(m_dir->path()).canonicalFilePath().right(8)));
+        // Control characters in copied text do not reach the program.
+        view.paste(QStringLiteral("gr\u00fc\u00df \x1b[201~\x03 \U0001F600\r\nnext\n"));
+        QTRY_COMPARE(view.text().count(QStringLiteral("gr\u00fc\u00df [201~ \U0001F600")), 2); // the echo and cat
+        QTRY_COMPARE(view.text().count(QStringLiteral("next")), 2);
+        QCOMPARE(finished.count(), 0);
+        QTest::keyClick(&view, Qt::Key_D, kTerminalControl);
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(view.text().contains(QStringLiteral("end")));
+
+        TerminalView other;
+        QSignalSpy interrupted(&other, &TerminalView::finished);
+        other.start(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), QStringLiteral("echo ready; sleep 60")}, m_dir->path(), environment);
+        QTRY_VERIFY(other.text().contains(QStringLiteral("ready")));
+        QTest::keyClick(&other, Qt::Key_C, kTerminalControl);
+        QTRY_COMPARE(interrupted.count(), 1);
+#endif
+        QCOMPARE(finished.at(0).at(0).toBool(), false);
+
+        TerminalView missing;
+        QSignalSpy failed(&missing, &TerminalView::finished);
+        missing.start(path(QStringLiteral("nothing here")), {}, m_dir->path(), environment);
+        QTRY_COMPARE(failed.count(), 1);
+        QCOMPARE(failed.at(0).at(0).toBool(), true);
+        QVERIFY(!missing.text().trimmed().isEmpty());
+    }
+
+#ifdef Q_OS_UNIX
+    void terminalEndsItsPrograms()
+    {
+        auto view = std::make_unique<TerminalView>();
+        view->start(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), QStringLiteral("echo pid=$$.; exec sleep 60")}, m_dir->path(),
+                    QProcessEnvironment::systemEnvironment());
+        const QRegularExpression pattern(QStringLiteral("pid=(\\d+)\\."));
+        QTRY_VERIFY(pattern.match(view->text()).hasMatch());
+        const pid_t pid = pattern.match(view->text()).captured(1).toInt();
+        QCOMPARE(::kill(pid, 0), 0);
+        view.reset();
+        QTRY_VERIFY(::kill(pid, 0) != 0);
+    }
+
+    void terminalSelection()
+    {
+        TerminalView view;
+        view.resize(700, 300);
+        view.show();
+        view.start(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), QStringLiteral("echo lib/main.dart is here; cat")}, m_dir->path(),
+                   QProcessEnvironment::systemEnvironment());
+        QTRY_VERIFY(view.text().contains(QStringLiteral("here")));
+        QTest::mouseDClick(view.viewport(), Qt::LeftButton, {}, {30, 10});
+        QCOMPARE(view.selectedText(), QStringLiteral("lib/main.dart"));
+        QTest::keyClick(&view, Qt::Key_C, kTerminalCopy);
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("lib/main.dart"));
+        QTest::mousePress(view.viewport(), Qt::LeftButton, {}, {0, 10});
+        QTest::mouseMove(view.viewport(), {690, 10});
+        QTest::mouseRelease(view.viewport(), Qt::LeftButton, {}, {690, 10});
+        QCOMPARE(view.selectedText().trimmed(), QStringLiteral("lib/main.dart is here"));
+        QTest::keyClick(&view, Qt::Key_X);
+        QVERIFY(view.selectedText().isEmpty());
+    }
+
+    void terminalPanel()
+    {
+        const QByteArray shell = qgetenv("SHELL");
+        const auto restore = qScopeGuard([&] { qputenv("SHELL", shell); });
+        qputenv("SHELL", "/bin/sh");
+        write(QStringLiteral("p/a.txt"), "x\n");
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        QVERIFY(window.openProject(path(QStringLiteral("p"))));
+        window.show();
+        window.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto *panel = window.findChild<TerminalPanel *>();
+        QCOMPARE(panel->count(), 0); // nothing runs before the user asks for it
+
+        trigger(window, QStringLiteral("Terminal"));
+        QCOMPARE(panel->count(), 1);
+        QVERIFY(panel->isVisible());
+        QTRY_VERIFY(panel->current()->hasFocus());
+        // Files that a command creates show up.
+        panel->current()->send("echo \"in $(basename \"$PWD\")\"; echo hi > made.txt\r");
+        QTRY_VERIFY(panel->current()->text().contains(QStringLiteral("in p")));
+        auto *tree = window.findChild<FileTree *>();
+        QTRY_VERIFY(!tree->findChild<QTreeWidget *>()->findItems(QStringLiteral("made.txt"), Qt::MatchExactly | Qt::MatchRecursive).isEmpty());
+
+        trigger(window, QStringLiteral("New Terminal"));
+        QCOMPARE(panel->count(), 2);
+        panel->current()->send("exit\r");
+        QTRY_COMPARE(panel->count(), 1);
+        QVERIFY(panel->isVisible());
+        QTRY_VERIFY(panel->current()->hasFocus());
+        trigger(window, QStringLiteral("Terminal")); // hides it, and the shell goes on
+        QVERIFY(!panel->isVisible());
+        QCOMPARE(panel->count(), 1);
+        trigger(window, QStringLiteral("Terminal"));
+        QCOMPARE(panel->count(), 1);
+        panel->current()->send("exit\r");
+        QTRY_COMPARE(panel->count(), 0);
+        QVERIFY(!panel->isVisible());
+
+        trigger(window, QStringLiteral("New Terminal"));
+        QCOMPARE(panel->count(), 1);
+        write(QStringLiteral("q/b.txt"), "x\n");
+        QVERIFY(window.openProject(path(QStringLiteral("q"))));
+        QCOMPARE(panel->count(), 0);
+        QVERIFY(!panel->isVisible());
+    }
+#endif
 
     void panelShortcut()
     {

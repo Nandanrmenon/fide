@@ -26,6 +26,7 @@ class QuickOpen;
 class RunController;
 class SearchPanel;
 class SidePanel;
+class TerminalPanel;
 struct NewProject;
 
 class MainWindow : public QMainWindow
@@ -110,6 +111,8 @@ private:
     void showProblems();
     void togglePanel();
     void showPanel(QWidget *page);
+    // Shows the terminal, or hides it if the user is in it.
+    void toggleTerminal();
 
     void createItem(const QString &folder, bool isFolder);
     void renameItem(const QString &path);
@@ -139,6 +142,7 @@ private:
     QList<QAction *> m_linkActions; // to pages of the running program
     OutputView *m_console;
     OutputView *m_output;
+    TerminalPanel *m_terminals;
     QLabel *m_position;
     QLabel *m_serverStatus;
     QToolButton *m_problemsButton;

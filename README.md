@@ -78,7 +78,8 @@ A cross-platform port to C++ and Qt 6 lives in [`qt/`](qt/). The base app is a s
 - **Language servers and SDKs** are installed separately. *Preferences > Languages* and *Preferences > Programs* show what was found.
 - **Your own commands:** *Project > Edit Project Commands* creates a `.fide.json` with extra `run` and `tasks` entries.
 
-The terminal is still only in the GTK version, and there is no debugger yet.
+The Terminal tab at the bottom (Ctrl+`) runs your own shell in the project folder.
+Copy with Ctrl+Shift+C and paste with Ctrl+Shift+V. There is no debugger yet.
 
 It needs CMake 3.21+, a C++20 compiler and Qt 6.8+ with the Svg module (Fedora: `sudo dnf install qt6-qtbase-devel qt6-qtsvg-devel`). The built-in browser is only built if Qt WebEngine is there too (Fedora: `qt6-qtwebengine-devel`); otherwise web pages open in your usual browser.
 

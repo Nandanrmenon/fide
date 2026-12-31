@@ -42,11 +42,23 @@ qt_add_library(fidecore STATIC
   src/searchpanel.cpp src/searchpanel.h
   src/settings.cpp src/settings.h
   src/sidepanel.cpp src/sidepanel.h
+  src/pseudoterminal.h
+  src/terminalpanel.cpp src/terminalpanel.h
+  src/terminalscreen.cpp src/terminalscreen.h
+  src/terminalview.cpp src/terminalview.h
   src/textfile.cpp src/textfile.h
   src/textsearch.cpp src/textsearch.h
   src/tools.cpp src/tools.h
   src/welcomewindow.cpp src/welcomewindow.h
 )
+if(WIN32)
+  target_sources(fidecore PRIVATE src/ptywindows.cpp)
+else()
+  target_sources(fidecore PRIVATE src/ptyunix.cpp)
+endif()
+if(UNIX AND NOT APPLE)
+  target_link_libraries(fidecore PUBLIC util) # openpty, with older C libraries
+endif()
 # The official plugins are part of the program, so installing one needs no network.
 file(GLOB FIDE_PLUGINS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS plugins/*.json)
 qt_add_resources(fidecore "plugins" PREFIX "/" FILES ${FIDE_PLUGINS})

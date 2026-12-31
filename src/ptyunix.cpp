@@ -2,6 +2,7 @@
 
 #include <QProcess>
 #include <QSocketNotifier>
+#include <QTimer>
 
 #include <cerrno>
 #include <cstring>
@@ -22,6 +23,7 @@ struct Pty::Private
     int master = -1;
     std::unique_ptr<QSocketNotifier> readable;
     std::unique_ptr<QSocketNotifier> writable;
+    QTimer again; // reads once more after the terminal seemed closed
     QByteArray pending; // the program does not take input as fast as it is pasted
 
     // Returns false when there is nothing more for now, or ever.
@@ -29,13 +31,18 @@ struct Pty::Private
     {
         char buffer[16384];
         const ssize_t count = ::read(master, buffer, sizeof buffer);
+        const int error = errno;
         if (count > 0) {
             data->append(buffer, count);
             return true;
         }
-        // The program closed the terminal; its end is reported by QProcess.
-        if (count == 0 || (errno != EAGAIN && errno != EINTR))
+        // Either the program closed the terminal, and QProcess reports its end, or nobody has it open just now.
+        if (count == 0 || (error != EAGAIN && error != EINTR)) {
+            if (qEnvironmentVariableIsSet("FIDE_DEBUG_TERMINAL"))
+                qWarning("terminal: read %d, %s", int(count), count ? std::strerror(error) : "end");
             readable->setEnabled(false);
+            again.start();
+        }
         return false;
     }
 
@@ -43,12 +50,15 @@ struct Pty::Private
     {
         while (!pending.isEmpty()) {
             const ssize_t count = ::write(master, pending.constData(), size_t(pending.size()));
+            const int error = errno;
             if (count > 0) {
                 pending.remove(0, count);
-            } else if (count < 0 && errno == EINTR) {
+            } else if (count < 0 && error == EINTR) {
                 continue;
             } else {
-                if (count < 0 && errno != EAGAIN)
+                if (qEnvironmentVariableIsSet("FIDE_DEBUG_TERMINAL"))
+                    qWarning("terminal: wrote %d of %d, %s", int(count), int(pending.size()), std::strerror(error));
+                if (count < 0 && error != EAGAIN)
                     pending.clear();
                 break;
             }
@@ -58,6 +68,7 @@ struct Pty::Private
 
     void close()
     {
+        again.stop();
         readable.reset();
         writable.reset();
         if (master >= 0)
@@ -68,6 +79,12 @@ struct Pty::Private
 
 Pty::Pty(QObject *parent) : QObject(parent), d(std::make_unique<Private>())
 {
+    d->again.setSingleShot(true);
+    d->again.setInterval(200);
+    connect(&d->again, &QTimer::timeout, this, [this] {
+        if (d->readable)
+            d->readable->setEnabled(true);
+    });
     connect(&d->process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         QByteArray rest;
         while (rest.size() < 1 << 20 && d->read(&rest)) { }

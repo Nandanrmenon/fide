@@ -2427,6 +2427,22 @@ private slots:
 #endif
     }
 
+    // What a terminal shows and what runs in it, for the message of a test that fails.
+    static QString terminalState(const QString &text)
+    {
+        QString state = QString::fromLatin1(text.trimmed().toUtf8().toPercentEncoding(" \n$~[]/()\"'"));
+#ifdef Q_OS_UNIX
+        QProcess ps;
+        ps.start(QStringLiteral("ps"), {QStringLiteral("-o"), QStringLiteral("pid,ppid,pgid,stat,tty,command"), QStringLiteral("-ax")});
+        ps.waitForFinished(3000);
+        const QList<QByteArray> lines = ps.readAllStandardOutput().split('\n');
+        for (const QByteArray &line : lines)
+            if (line.contains(" /bin/sh") || line.contains(" -sh") || line.contains(" cat"))
+                state += u'\n' + QString::fromUtf8(line);
+#endif
+        return state;
+    }
+
     void terminalRunsPrograms()
     {
         TerminalView view;
@@ -2447,7 +2463,8 @@ private slots:
         QTRY_VERIFY(view.text().contains(QFileInfo(m_dir->path()).canonicalFilePath().right(8)));
         // Control characters in copied text do not reach the program.
         view.paste(QStringLiteral("gr\u00fc\u00df \x1b[201~\x03 \U0001F600\r\nnext\n"));
-        QTRY_COMPARE(view.text().count(QStringLiteral("gr\u00fc\u00df [201~ \U0001F600")), 2); // the echo and cat
+        QTRY_VERIFY2(view.text().count(QStringLiteral("gr\u00fc\u00df [201~ \U0001F600")) == 2, // the echo and cat
+                     qPrintable(terminalState(view.text())));
         QTRY_COMPARE(view.text().count(QStringLiteral("next")), 2);
         QCOMPARE(finished.count(), 0);
         QTest::keyClick(&view, Qt::Key_D, kTerminalControl);
@@ -2533,7 +2550,7 @@ private slots:
         trigger(window, QStringLiteral("New Terminal"));
         QCOMPARE(panel->count(), 2);
         panel->current()->send("exit\r");
-        QTRY_COMPARE(panel->count(), 1);
+        QTRY_VERIFY2(panel->count() == 1, qPrintable(terminalState(panel->current()->text())));
         QVERIFY(panel->isVisible());
         QTRY_VERIFY(panel->current()->hasFocus());
         trigger(window, QStringLiteral("Terminal")); // hides it, and the shell goes on

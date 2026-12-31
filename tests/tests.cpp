@@ -406,12 +406,12 @@ private slots:
 
     void flatStyleReplacesOnlyFusion()
     {
-#ifndef Q_OS_LINUX
-        QSKIP("only for Linux desktops");
+#ifdef Q_OS_MACOS
+        QSKIP("macOS always has its own style");
 #endif
         const auto isFlat = [] { return qobject_cast<FlatStyle *>(QApplication::style()) != nullptr; };
         Settings::applyColorScheme();
-        QCOMPARE(isFlat(), !Settings::hasSystemStyle());
+        QCOMPARE(isFlat(), !Settings::hasSystemStyle() || Settings::ownStyle());
         PreferencesDialog dialog;
         auto *choice = dialog.findChild<QComboBox *>(QStringLiteral("style"));
         QCOMPARE(choice != nullptr, Settings::hasSystemStyle());

@@ -14,6 +14,9 @@
 #include <QStyle>
 #include <QStyleHints>
 #include <QUrl>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+#include <QAccessibilityHints>
+#endif
 
 namespace {
 
@@ -47,12 +50,27 @@ QString fromUri(const QString &uri)
     return QUrl(uri).toLocalFile();
 }
 
-#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+#ifndef Q_OS_MACOS
 // Read before Fide changes it, because applyColorScheme() asks for it first.
 QString systemStyle()
 {
     static const QString name = QApplication::style()->name();
     return name;
+}
+
+bool ownStyleByDefault()
+{
+#ifdef Q_OS_WIN
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+    // Fide's colors would replace the ones of a contrast theme.
+    if (QGuiApplication::styleHints()->accessibility()->contrastPreference() == Qt::ContrastPreference::HighContrast)
+        return false;
+#endif
+    // Qt has a Fluent style for Windows 11, but only an old one for Windows 10.
+    return systemStyle().compare(u"windows11", Qt::CaseInsensitive) != 0;
+#else
+    return false;
+#endif
 }
 #endif
 
@@ -152,7 +170,7 @@ QString colorScheme()
 
 bool hasSystemStyle()
 {
-#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+#ifndef Q_OS_MACOS
     // Fusion is what Qt uses when the desktop has no style for it.
     return systemStyle().compare(u"fusion", Qt::CaseInsensitive) != 0;
 #else
@@ -162,7 +180,11 @@ bool hasSystemStyle()
 
 bool ownStyle()
 {
-    return pluginState()[u"ownStyle"].toBool();
+#ifdef Q_OS_MACOS
+    return false;
+#else
+    return pluginState()[u"ownStyle"].toBool(ownStyleByDefault());
+#endif
 }
 
 void setOwnStyle(bool on)
@@ -178,7 +200,7 @@ void applyColorScheme()
     const Qt::ColorScheme wanted = light ? Qt::ColorScheme::Light
         : dark                           ? Qt::ColorScheme::Dark
                                          : Qt::ColorScheme::Unknown;
-#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+#ifndef Q_OS_MACOS
     const bool hasSystem = hasSystemStyle();
     static bool flat = false;
     if (flat) {
@@ -189,9 +211,15 @@ void applyColorScheme()
         }
     }
     QGuiApplication::styleHints()->setColorScheme(wanted);
+#ifdef Q_OS_WIN
+    const bool isDark = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+    const bool ignored = false;
+#else
     // Some desktops, KDE among them, ignore the request, so supply the colors ourselves.
     const bool isDark = QGuiApplication::palette().color(QPalette::Base).lightnessF() < 0.5;
-    if (!hasSystem || ownStyle() || (light && isDark) || (dark && !isDark)) {
+    const bool ignored = (light && isDark) || (dark && !isDark);
+#endif
+    if (!hasSystem || ownStyle() || ignored) {
         if (!flat)
             QApplication::setStyle(new FlatStyle);
         QApplication::setPalette(FlatStyle::colors(dark || (isDark && !light)));

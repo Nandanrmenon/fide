@@ -3,7 +3,8 @@
 #include <QProxyStyle>
 
 // The look of Fide on desktops without a Qt style of their own, such as GNOME, Cinnamon and
-// Xfce, where Qt would use plain Fusion. KDE and styles chosen by the user are not affected.
+// Xfce, where Qt would use plain Fusion, and on Windows 10. Elsewhere it is a choice in the
+// preferences.
 class FlatStyle : public QProxyStyle
 {
     Q_OBJECT

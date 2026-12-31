@@ -106,7 +106,7 @@ QWidget *PreferencesDialog::appearancePage()
     });
     form->addRow(tr("Color scheme:"), scheme);
 
-#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+#ifndef Q_OS_MACOS
     if (Settings::hasSystemStyle()) {
         auto *style = new QComboBox;
         style->setObjectName(QStringLiteral("style"));

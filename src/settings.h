@@ -45,8 +45,10 @@ void setFormatOnSave(bool on);
 QString colorScheme();
 // Also applies the style.
 void applyColorScheme();
-// Whether the desktop has a Qt style, as KDE does. Without one Fide always uses its own.
+// Whether Qt has a style for the desktop, as for KDE and Windows. Without one Fide always
+// uses its own.
 bool hasSystemStyle();
+// Fide's own style, which is the default on Windows 10.
 bool ownStyle();
 void setOwnStyle(bool on);
 

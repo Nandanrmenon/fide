@@ -3,7 +3,7 @@
 Fide is a simple code editor for Linux and Windows that plugins turn into an IDE for your language or framework. It is written in C++ with Qt 6.
 
 > [!CAUTION]
-> Fide was built with the help of large language models and is still experimental. Expect rough edges, and please [report](https://gitlab.com/nahnah/fide/-/issues) what you find.
+> Fide was built with the help of large language models and is still experimental. Expect rough edges, and please [report](https://github.com/Nandanrmenon/fide/issues) what you find.
 
 ![The editor with a Python project and the terminal](assets/screenshots/editor.png)
 
@@ -56,8 +56,8 @@ Add the Fide repository once, then install it like any other package:
 
 ```bash
 sudo apt install curl
-sudo curl -fsSL --create-dirs -o /etc/apt/keyrings/fide.asc https://nahnah.gitlab.io/fide/fide.asc
-sudo curl -fsSL -o /etc/apt/sources.list.d/fide.sources https://nahnah.gitlab.io/fide/fide.sources
+sudo curl -fsSL --create-dirs -o /etc/apt/keyrings/fide.asc https://fide.blatfiron.com/fide.asc
+sudo curl -fsSL -o /etc/apt/sources.list.d/fide.sources https://fide.blatfiron.com/fide.sources
 sudo apt update
 sudo apt install fide
 ```
@@ -65,7 +65,7 @@ sudo apt install fide
 ### Fedora 44 or newer
 
 ```bash
-sudo curl -fsSL -o /etc/yum.repos.d/fide.repo https://nahnah.gitlab.io/fide/fide.repo
+sudo curl -fsSL -o /etc/yum.repos.d/fide.repo https://fide.blatfiron.com/fide.repo
 sudo dnf install fide
 ```
 
@@ -75,7 +75,7 @@ On all of them, new versions come with the usual updates of your system. Start F
 
 ### Windows 10 (1809) or newer
 
-Download `fide-…-setup.exe` from the [releases page](https://gitlab.com/nahnah/fide/-/releases) and run it. It needs no administrator. To update, run the installer of the new version; Fide looks for one once a day and tells you. You can turn this off in *Edit > Preferences…*.
+Download `fide-…-setup.exe` from the [download page](https://fide.blatfiron.com) and run it. It needs no administrator. To update, run the installer of the new version; Fide looks for one once a day and tells you. You can turn this off in *Edit > Preferences…*.
 
 Windows may warn about an unknown publisher, because the installer is not signed. Choose *More info*, then *Run anyway*.
 
@@ -124,7 +124,7 @@ sudo apt install cmake g++ qt6-base-dev qt6-svg-dev qt6-svg-plugins qt6-webengin
 ```
 
 ```bash
-git clone https://gitlab.com/nahnah/fide.git
+git clone https://github.com/Nandanrmenon/fide.git
 cd fide
 cmake -S . -B build
 cmake --build build --parallel 4
@@ -132,11 +132,11 @@ ctest --test-dir build --output-on-failure
 ./build/fide
 ```
 
-The code also has macOS support, but there are no packages for it and it has not been tested there. Its CI job needs a GitLab plan with macOS runners; set the CI/CD variable `FIDE_MACOS_CI` to `1` to turn it on.
+The code also has macOS support, but there are no packages for it and it has not been tested there. Its CI job only runs when the *Build* workflow is started by hand.
 
 ## Contributing
 
-Issues and merge requests are welcome on [GitLab](https://gitlab.com/nahnah/fide/-/issues). Maintainers find the steps for a new version in [the publishing guide](docs/publishing.md).
+Issues and pull requests are welcome on [GitHub](https://github.com/Nandanrmenon/fide/issues). Maintainers find the steps for a new version in [the publishing guide](docs/publishing.md).
 
 The first Fide, a GTK 4 app for Flutter written in TypeScript, was replaced by this version. Its code is still in the Git history.
 

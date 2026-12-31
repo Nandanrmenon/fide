@@ -1318,8 +1318,8 @@ private slots:
 
     void newVersions()
     {
-        QCOMPARE(Updates::versionIn("{\"tag_name\": \"v2.10.1\"}"), QStringLiteral("2.10.1"));
-        QCOMPARE(Updates::versionIn("{\"tag_name\": \"v2/../../evil\"}"), QString());
+        QCOMPARE(Updates::versionIn("{\"version\": \"2.10.1\"}"), QStringLiteral("2.10.1"));
+        QCOMPARE(Updates::versionIn("{\"version\": \"2/../../evil\"}"), QString());
         QCOMPARE(Updates::versionIn("<html>"), QString());
         const auto reset = qScopeGuard([] { QCoreApplication::setApplicationVersion({}); });
         const qint64 now = QDateTime::currentSecsSinceEpoch(); // so that nothing is asked for

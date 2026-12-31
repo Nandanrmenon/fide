@@ -6,8 +6,8 @@ Fide is a simple code editor that grows with plugins.
 
 ```bash
 sudo apt install curl
-sudo curl -fsSL --create-dirs -o /etc/apt/keyrings/fide.asc https://nahnah.gitlab.io/fide/fide.asc
-sudo curl -fsSL -o /etc/apt/sources.list.d/fide.sources https://nahnah.gitlab.io/fide/fide.sources
+sudo curl -fsSL --create-dirs -o /etc/apt/keyrings/fide.asc https://fide.blatfiron.com/fide.asc
+sudo curl -fsSL -o /etc/apt/sources.list.d/fide.sources https://fide.blatfiron.com/fide.sources
 sudo apt update
 sudo apt install fide
 ```
@@ -15,7 +15,7 @@ sudo apt install fide
 **Fedora 44 or newer:**
 
 ```bash
-sudo curl -fsSL -o /etc/yum.repos.d/fide.repo https://nahnah.gitlab.io/fide/fide.repo
+sudo curl -fsSL -o /etc/yum.repos.d/fide.repo https://fide.blatfiron.com/fide.repo
 sudo dnf install fide
 ```
 

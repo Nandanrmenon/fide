@@ -57,8 +57,8 @@ void Updates::setEnabled(bool on)
 
 QString Updates::versionIn(const QByteArray &answer)
 {
-    static const QRegularExpression tag(QStringLiteral("^v?(\\d+(\\.\\d+){1,3})$"));
-    return tag.match(QJsonDocument::fromJson(answer)[u"tag_name"].toString()).captured(1);
+    static const QRegularExpression tag(QStringLiteral("^(\\d+(\\.\\d+){1,3})$"));
+    return tag.match(QJsonDocument::fromJson(answer)[u"version"].toString()).captured(1);
 }
 
 QString Updates::available()
@@ -74,9 +74,9 @@ void Updates::skip(const QString &version)
     emit instance()->changed();
 }
 
-QString Updates::page(const QString &version)
+QString Updates::page()
 {
-    return QStringLiteral("https://gitlab.com/nahnah/fide/-/releases/v") + version;
+    return QStringLiteral("https://fide.blatfiron.com/");
 }
 
 void Updates::check()
@@ -86,7 +86,7 @@ void Updates::check()
         return;
     m_busy = true;
     auto *network = new QNetworkAccessManager(this);
-    QNetworkRequest request(QUrl(QStringLiteral("https://gitlab.com/api/v4/projects/nahnah%2Ffide/releases/permalink/latest")));
+    QNetworkRequest request(QUrl(QStringLiteral("https://fide.blatfiron.com/latest.json")));
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Fide"));
     request.setTransferTimeout(30000);
     QNetworkReply *reply = network->get(request);

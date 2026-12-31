@@ -210,7 +210,7 @@ MainWindow::MainWindow(QWidget *parent)
     updateRow->addWidget(m_updateText, 1);
     updateRow->addWidget(download);
     updateRow->addWidget(skip);
-    connect(download, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(QUrl(Updates::page(Updates::available()))); });
+    connect(download, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(QUrl(Updates::page())); });
     connect(skip, &QPushButton::clicked, this, [] { Updates::skip(Updates::available()); });
     connect(Updates::instance(), &Updates::changed, this, &MainWindow::updateUpdate);
     updateUpdate();

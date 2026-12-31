@@ -1,33 +1,29 @@
 #!/bin/bash
-# Publishes the files in dist/ as a GitLab release. Only for the "release" job of the CI,
-# which provides the CI_ variables.
+# Publishes the files in dist/ on the website and as a GitHub release. Only for the "publish"
+# job of .github/workflows/build.yml, which provides the variables.
 set -euo pipefail
 
-cd "$(dirname "$0")/../dist"
-version=${CI_COMMIT_TAG#v}
-packages="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/fide/$version"
+cd "$(dirname "$0")/.."
+tag=$GITHUB_REF_NAME
 
 shopt -s nullglob
-installers=(*-setup.exe) debs=(*.deb) rpms=(*.rpm)
+installers=(dist/*-setup.exe) debs=(dist/*.deb) rpms=(dist/*.rpm)
 if ((${#installers[@]} != 1 || ${#debs[@]} != 2 || ${#rpms[@]} != 2)); then
   echo "Some packages are missing:"
-  ls
+  ls dist
   exit 1
 fi
-files=("${installers[@]}" "${debs[@]}" "${rpms[@]}")
-sha256sum "${files[@]}" | tee SHA256SUMS
+(cd dist && sha256sum -- *.exe *.deb *.rpm | tee SHA256SUMS)
 
-links='[]'
-for file in "${files[@]}" SHA256SUMS; do
-  echo "Uploading $file"
-  curl --fail-with-body -sS --retry 3 --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file "$file" "$packages/$file"
-  echo
-  links=$(jq --arg name "$file" --arg url "$packages/$file" \
-    '. + [{name: $name, url: $url, direct_asset_path: ("/" + $name), link_type: "package"}]' <<< "$links")
-done
+key=$(mktemp)
+trap 'rm -f "$key"' EXIT
+printf '%s\n' "$FIDE_SIGNING_KEY" > "$key"
+bash packaging/repository.sh dist site https://fide.blatfiron.com "$key"
+cp dist/SHA256SUMS site/
 
-jq -n --arg tag "$CI_COMMIT_TAG" --arg name "Fide $version" --argjson links "$links" \
-  --rawfile description ../packaging/release-notes.md \
-  '{tag_name: $tag, name: $name, description: $description, assets: {links: $links}}' |
-  curl --fail-with-body -sS --header "JOB-TOKEN: $CI_JOB_TOKEN" --header "Content-Type: application/json" \
-    --data @- "$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases"
+# A job that failed halfway can be run again.
+gh release view "$tag" > /dev/null 2>&1 ||
+  gh release create "$tag" --verify-tag --draft --title "Fide ${tag#v}" --notes-file packaging/release-notes.md
+gh release upload "$tag" --clobber "${installers[@]}" "${debs[@]}" "${rpms[@]}" dist/SHA256SUMS
+bash packaging/upload.sh site
+gh release edit "$tag" --draft=false

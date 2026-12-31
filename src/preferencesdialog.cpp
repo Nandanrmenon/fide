@@ -96,7 +96,7 @@ QWidget *PreferencesDialog::editorPage()
     auto *updates = new QCheckBox(tr("Look for a new version of Fide once a day"));
     updates->setObjectName(QStringLiteral("updates"));
     updates->setChecked(Updates::isEnabled());
-    updates->setToolTip(tr("Asks gitlab.com, where Fide is published. Nothing about you or your projects is sent."));
+    updates->setToolTip(tr("Asks fide.blatfiron.com, where Fide is published. Nothing about you or your projects is sent."));
     connect(updates, &QCheckBox::toggled, this, [](bool on) { Updates::setEnabled(on); });
     form->addRow(updates);
 

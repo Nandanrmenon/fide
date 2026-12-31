@@ -1,5 +1,6 @@
 #!/bin/bash
-# Makes a signed apt and a signed dnf repository from the packages:
+# Makes the website: a signed apt and a signed dnf repository, the Windows installer and
+# latest.json, which Fide reads to find new versions:
 #   repository.sh <folder with the packages> <output folder> <its address> <file with the private key>
 # Runs on Debian with apt-utils, createrepo-c, gnupg and rpm.
 set -euo pipefail
@@ -50,6 +51,12 @@ gpgkey=$url/fide.asc
 metadata_expire=6h
 END
 
+mkdir windows
+cp "$packages"/*-setup.exe windows/
+installer=$(basename windows/*-setup.exe)
+version=${installer#fide-} version=${version%-windows-*}
+echo "{\"version\": \"$version\"}" > latest.json
+
 cat > index.html <<END
 <!DOCTYPE html>
 <html lang="en">
@@ -57,7 +64,9 @@ cat > index.html <<END
 <meta name="viewport" content="width=device-width">
 <title>Install Fide</title>
 <style>body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 3rem auto; padding: 0 1rem; color-scheme: light dark } pre { overflow: auto; padding: 1rem; border: 1px solid #8886; border-radius: 6px }</style>
-<h1>Install Fide</h1>
+<h1>Install Fide $version</h1>
+<h2>Windows 10 (1809) or newer</h2>
+<p><a href="windows/$installer">Download the installer</a> and run it. It needs no administrator. Windows may warn about an unknown publisher, because the installer is not signed: choose <em>More info</em>, then <em>Run anyway</em>.</p>
 <h2>Debian 13, Ubuntu 26.04 or newer</h2>
 <pre>sudo apt install curl
 sudo curl -fsSL --create-dirs -o /etc/apt/keyrings/fide.asc $url/fide.asc
@@ -68,7 +77,7 @@ sudo apt install fide</pre>
 <pre>sudo curl -fsSL -o /etc/yum.repos.d/fide.repo $url/fide.repo
 sudo dnf install fide</pre>
 <p>Start it with <code>fide</code> or from the applications menu. New versions come with the usual updates of your system.</p>
-<p>The package <code>fide-browser</code> adds the optional built-in browser.</p>
-<p>Other downloads, such as the one for Windows, are on the <a href="https://gitlab.com/nahnah/fide/-/releases">releases page</a>.</p>
+<p>The built-in browser is optional: choose it in the Windows installer, or install the package <code>fide-browser</code> on Linux.</p>
+<p>The <a href="https://github.com/Nandanrmenon/fide">code</a> and <a href="https://github.com/Nandanrmenon/fide/releases">older versions</a> are on GitHub.</p>
 </html>
 END

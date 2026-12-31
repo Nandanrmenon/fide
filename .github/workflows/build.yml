@@ -1,23 +1,60 @@
-# Builds, tests and packages Fide on every push, because GitHub does not limit the minutes of
-# public projects. Releases come from GitLab, see .gitlab-ci.yml; keep the steps the same.
+# Builds, tests and packages Fide on every platform it supports.
+# Pushing a tag such as v2.1.0 also publishes the packages, see docs/publishing.md.
 name: Build
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push makes the older run pointless.
+# A newer push makes the older run pointless, but a release is never interrupted.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
+  # Finds what would stop a release before anything is built. The version is set in
+  # CMakeLists.txt; a tag has to match it. Started by hand, this tries the login of the website.
+  check:
+    name: Ready to publish
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 10
+    environment: release
+    steps:
+      - run: apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates git lftp openssh-client
+      - uses: actions/checkout@v7
+      - name: The tag matches the version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^project(fide VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "The tag is $GITHUB_REF_NAME, but CMakeLists.txt has version $version."
+            exit 1
+          fi
+      - name: The secrets are there and the login works
+        env:
+          FIDE_SIGNING_KEY: ${{ secrets.FIDE_SIGNING_KEY }}
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_PORT: ${{ secrets.SFTP_PORT }}
+          SFTP_USER: ${{ secrets.SFTP_USER }}
+          SFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
+          SFTP_KEY: ${{ secrets.SFTP_KEY }}
+          SFTP_PATH: ${{ secrets.SFTP_PATH }}
+          SFTP_KNOWN_HOSTS: ${{ secrets.SFTP_KNOWN_HOSTS }}
+        run: |
+          [ -n "$FIDE_SIGNING_KEY" ] || { echo "The secret FIDE_SIGNING_KEY is missing."; exit 1; }
+          bash packaging/upload.sh --check
+
   linux:
+    needs: check
+    if: ${{ !cancelled() && needs.check.result != 'failure' }}
     name: ${{ matrix.package }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -57,6 +94,8 @@ jobs:
 
   windows:
     name: Windows
+    needs: check
+    if: ${{ !cancelled() && needs.check.result != 'failure' }}
     runs-on: windows-2022
     timeout-minutes: 60
     env:
@@ -113,3 +152,63 @@ jobs:
           name: Windows
           path: dist/
           retention-days: 7
+
+  # Not tested yet, so it only runs when it is started by hand, and publishes nothing.
+  macos:
+    name: macOS
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      QT_VERSION: "6.10.3"
+      AQT_VERSION: "3.3.0"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Qt
+        run: |
+          python3 -m venv venv && . venv/bin/activate
+          pip install "aqtinstall==$AQT_VERSION" ninja
+          python -m aqt install-qt mac desktop "$QT_VERSION" clang_64 -m qtwebengine qtwebchannel qtpositioning qtimageformats --outputdir "$PWD/qt-sdk"
+          echo "$PWD/venv/bin" >> "$GITHUB_PATH"
+          echo "$PWD/qt-sdk/$QT_VERSION/macos/bin" >> "$GITHUB_PATH"
+      - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/qt-sdk/$QT_VERSION/macos"
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+      - name: Package
+        run: |
+          mkdir dist && cp -R build/fide.app dist/
+          mkdir -p dist/fide.app/Contents/PlugIns/fide && cp build/libfide_browser.* dist/fide.app/Contents/PlugIns/fide/
+          macdeployqt dist/fide.app -executable="$(ls dist/fide.app/Contents/PlugIns/fide/libfide_browser.*)"
+
+  publish:
+    name: Publish
+    needs: [check, linux, windows]
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.check.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - run: >-
+          apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends
+          apt-utils ca-certificates createrepo-c gh git gnupg lftp openssh-client rpm
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FIDE_SIGNING_KEY: ${{ secrets.FIDE_SIGNING_KEY }}
+          SFTP_HOST: ${{ secrets.SFTP_HOST }}
+          SFTP_PORT: ${{ secrets.SFTP_PORT }}
+          SFTP_USER: ${{ secrets.SFTP_USER }}
+          SFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
+          SFTP_KEY: ${{ secrets.SFTP_KEY }}
+          SFTP_PATH: ${{ secrets.SFTP_PATH }}
+          SFTP_KNOWN_HOSTS: ${{ secrets.SFTP_KNOWN_HOSTS }}
+        run: bash packaging/publish.sh

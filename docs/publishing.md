@@ -1,28 +1,51 @@
 # Publishing Fide
 
-Pushing a version tag makes GitLab CI build, test and publish everything:
+Pushing a version tag to [GitHub](https://github.com/Nandanrmenon/fide) builds, tests and publishes everything:
 
-- **Releases page:** the Windows installer, the `.deb` and `.rpm` packages and their checksums. The files are stored in the project's package registry.
-- **GitLab Pages:** a signed apt repository and a signed dnf repository, with a page that tells users how to add them. This needs the [signing key](#set-up-the-signing-key-once).
-
-The GitLab project and its Pages have to be public, or nobody else can download anything.
+- **[fide.blatfiron.com](https://fide.blatfiron.com):** the page with the downloads, a signed apt repository, a signed dnf repository, the Windows installer and `latest.json`, which tells Fide that there is a new version. It only has the newest version.
+- **[Releases on GitHub](https://github.com/Nandanrmenon/fide/releases):** the packages of all versions and their checksums.
 
 ## Publish a version
 
 1. Set the version in `CMakeLists.txt`, in the line `project(fide VERSION …)`. Commit and push.
-2. Wait for the *Build* workflow of this commit on [GitHub](https://github.com/Nandanrmenon/fide/actions). Download the installer from its *Windows* artifact and try it. GitLab only builds tags, because its minutes are limited; one release takes about 35.
+2. Wait for the *Build* workflow of this commit. Download the installer from its *Windows* artifact and try it.
 3. Push a tag with the same version:
 
    ```bash
-   git tag v2.0.0
-   git push origin v2.0.0
+   git tag v2.1.0
+   git push origin v2.1.0
    ```
 
-If the tag and the version differ, the pipeline stops before it builds anything.
+If the tag and the version differ, or the login of the website does not work, it stops before it builds anything. If publishing fails halfway, choose *Re-run failed jobs*.
 
-## Set up the signing key once
+## Set up the website once
 
-apt and dnf use this key to check that packages really come from you. Without it, the releases page still works, but the `pages` job does not run and there are no repositories.
+1. Create the subdomain with a folder of its own, and turn on HTTPS.
+2. Create an SFTP account that can only reach this folder.
+
+The address is saved on the computers of your users, so do not change it later. The server behind it can change. Uploading removes old files only from the folders `deb`, `rpm` and `windows`.
+
+## Set up GitHub once
+
+In *Settings > Environments*, create the environment `release`. Under *Deployment branches and tags*, choose *Selected branches and tags* and add the branch `main` and the tag `v*`. Then add these **environment secrets**:
+
+| Secret | Value |
+| --- | --- |
+| `SFTP_HOST` | The name of the server |
+| `SFTP_PORT` | Only if it is not 22 |
+| `SFTP_USER` | The name of the account |
+| `SFTP_PASSWORD` or `SFTP_KEY` | Its password, or a private key without a passphrase |
+| `SFTP_PATH` | The folder of the website as the account sees it, `.` if it starts there |
+| `SFTP_KNOWN_HOSTS` | Everything that `ssh-keyscan -p 22 <server>` prints. Compare it with what your hosting says: it proves that the upload goes to your server. |
+| `FIDE_SIGNING_KEY` | Everything in the file of the [signing key](#the-signing-key), including the `BEGIN` and `END` lines |
+
+To try the login, open *Actions > Build > Run workflow*. The job *Ready to publish* does it and publishes nothing.
+
+In *Settings > Rules > Rulesets*, protect the tags `v*`, so that only you can create, change or delete them. Everyone who may create them can publish packages signed with your key.
+
+## The signing key
+
+apt and dnf use this key to check that packages really come from you. Always use the same one, or the updates of your users stop.
 
 ### 1. Create the key
 
@@ -38,32 +61,7 @@ unset GNUPGHOME
 
 The empty passphrase is intended: nobody is there to type one when CI signs the packages.
 
-### 2. Add it to GitLab
-
-In *Settings > CI/CD > Variables*, add a variable:
-
-| Field | Value |
-| --- | --- |
-| Type | File |
-| Visibility | Visible |
-| Protect variable | On |
-| Expand variable reference | Off |
-| Key | `FIDE_SIGNING_KEY` |
-| Value | Everything that `cat ~/fide-signing-key.asc` prints, including the `BEGIN` and `END` lines |
-
-*Masked* does not work, because GitLab cannot mask a value with line breaks. *Visible* does not make the key public: maintainers can see it in the settings.
-
-### 3. Protect the version tags
-
-In *Settings > Repository > Protected tags*, add the wildcard `v*` and allow **Maintainers** to create them. A protected variable is only available to protected branches and tags, so without this step the `pages` job does not run.
-
-Everyone who may create these tags can publish packages signed with your key.
-
-### 4. Set the address of the repositories
-
-In *Deploy > Pages*, turn off *Use unique domain*, so that the address is `https://nahnah.gitlab.io/fide`. The README and the release notes use it, and it is saved on the computers of your users, so do not change it later. GitLab may only show this setting after the first `pages` job; turn it off then and run that job again, because the address is written into the files.
-
-### 5. Keep a backup
+### 2. Keep a backup
 
 Store the key somewhere private, such as a password manager, and never in the repository. If you lose it, users have to add a new key before they get updates. If someone else gets it, they can sign packages in your name, so create a new key and tell your users.
 
@@ -73,15 +71,19 @@ For a copy with a passphrase:
 gpg --symmetric ~/fide-signing-key.asc
 ```
 
-This creates `~/fide-signing-key.asc.gpg`. Once the key is in GitLab and you have checked the copy, delete the original.
+This creates `~/fide-signing-key.asc.gpg`. Once the key is on GitHub and you have checked the copy, delete the original.
+
+## The old address
+
+Fide 2.0 came from GitLab, and computers that installed it ask `https://nahnah.gitlab.io/fide` for updates. After the first release on the website, open *Build > Pipelines > New pipeline* in the GitLab project and run it once. From then on, the old address leads to the new one. Keep the GitLab project and its Pages public for that.
 
 ## If something goes wrong
 
 | Problem | Cause |
 | --- | --- |
-| "Unable to create masked variable" | Set the visibility to *Visible*. |
+| *Ready to publish* says that a secret is missing | It is not in the environment `release`. |
+| "Host key verification failed" | `SFTP_KNOWN_HOSTS` does not fit the server or the port. |
+| "Access failed: No such file" | `SFTP_PATH` is wrong. |
+| "The tag is …, but CMakeLists.txt has version …" | Delete the tag, set the version and tag again. |
 | The exported key file is empty | The key was created in another terminal. Repeat all commands of step 1 in one terminal. |
-| `apt install fide` does not find the package | The `pages` job did not run, Pages is not public, or the user has not added the repository. |
-| There is no `pages` job | `FIDE_SIGNING_KEY` is missing, or the tag is not protected. |
-| The `version` job fails | The tag does not match the version in `CMakeLists.txt`. |
 | Windows warns about an unknown publisher | The installer has no code-signing certificate. The key above is only for the Linux repositories. |

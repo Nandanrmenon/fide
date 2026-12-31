@@ -5,9 +5,9 @@ AppId={{6E0D8E4B-52C5-4C0B-9A53-0F6B1D8B7F21}
 AppName=Fide
 AppVersion={#Version}
 AppPublisher=nahnah
-AppPublisherURL=https://gitlab.com/nahnah/fide
-AppSupportURL=https://gitlab.com/nahnah/fide/-/issues
-AppUpdatesURL=https://gitlab.com/nahnah/fide/-/releases
+AppPublisherURL=https://fide.blatfiron.com
+AppSupportURL=https://github.com/Nandanrmenon/fide/issues
+AppUpdatesURL=https://fide.blatfiron.com
 ; For the current user, so no administrator is needed. The installer offers "all users" too.
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog commandline

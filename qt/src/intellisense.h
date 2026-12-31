@@ -37,6 +37,9 @@ public:
 
     void setClient(LspClient *client);
 
+    // Tells the server that the file was written to disk.
+    void saved();
+
     void triggerCompletion();
     void goToDefinition() { goToDefinition(-1); }
     void triggerCodeActions();
@@ -56,7 +59,7 @@ private:
     QJsonObject positionParams(QPoint position) const;
 
     void update(bool manual);
-    void requestCompletion(QPoint position, int startColumn, bool afterDot);
+    void requestCompletion(QPoint position, int startColumn, QChar trigger);
     void showCompletions();
     void completionSelected();
     void accept(QJsonObject item);

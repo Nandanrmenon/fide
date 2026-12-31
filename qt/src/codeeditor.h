@@ -1,5 +1,6 @@
 #pragma once
 
+#include "languages.h"
 #include "lspclient.h"
 #include "settings.h"
 #include "textfile.h"
@@ -16,6 +17,7 @@ public:
     explicit CodeEditor(const QString &path, QWidget *parent = nullptr);
 
     QString path() const { return m_path; }
+    const LanguageInfo *language() const { return m_language; }
     bool load(QString *error);
     bool save(QString *error);
 
@@ -32,6 +34,9 @@ public:
     // Applies LSP text edits, all given in coordinates of the current text, as one undo step.
     void applyEdits(const QJsonArray &edits);
     void toggleComment();
+
+    // Highlights text found by the find bar. Each is a start position and a length.
+    void setSearchMatches(const QList<QPair<int, int>> &matches);
 
     void setDiagnostics(const QList<Diagnostic> &diagnostics);
     QJsonArray diagnosticsAt(int position) const;
@@ -64,7 +69,8 @@ private:
     void drawIndentGuides(QPaintEvent *event);
     int leadingColumns(const QString &text) const;
 
-    QString m_path;
+    const QString m_path;
+    const LanguageInfo *const m_language;
     TextFile m_file;
     Settings::Editor m_settings;
     Highlighter *m_highlighter;
@@ -72,5 +78,6 @@ private:
     // Cursors, so the underlines move with the text while it is edited.
     struct Mark { QTextCursor range; Diagnostic diagnostic; };
     QList<Mark> m_marks;
+    QList<QTextCursor> m_matches;
     bool containsPosition(const Mark &mark, int position) const;
 };

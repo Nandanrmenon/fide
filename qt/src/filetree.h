@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QSet>
 #include <QTimer>
 #include <QWidget>
@@ -22,6 +23,8 @@ public:
     QStringList expandedFolders() const;
     QString selectedPath() const;
     void expandFolder(const QString &path);
+    // A letter for each changed file, by path.
+    void setGitStatus(const QHash<QString, QChar> &status);
 
 signals:
     void fileActivated(const QString &path);
@@ -39,7 +42,11 @@ private:
     bool addMatches(QTreeWidgetItem *parent, const QString &folder, const QString &query);
     QTreeWidgetItem *makeItem(const QString &path, bool isFolder) const;
 
+    void applyGitStatus(QTreeWidgetItem *item) const;
+
     QString m_root;
+    QHash<QString, QChar> m_gitStatus;
+    QSet<QString> m_changedFolders;
     QSet<QString> m_expanded; // absolute paths
     QLineEdit *m_filter;
     QTreeWidget *m_tree;

@@ -1,6 +1,7 @@
 #include "preferencesdialog.h"
 
 #include "fluttersdk.h"
+#include "languages.h"
 #include "settings.h"
 
 #include <QCheckBox>
@@ -11,11 +12,14 @@
 #include <QFontComboBox>
 #include <QFontInfo>
 #include <QFormLayout>
+#include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 PreferencesDialog::PreferencesDialog(QWidget *parent) : QDialog(parent)
@@ -24,13 +28,14 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) : QDialog(parent)
     auto *tabs = new QTabWidget;
     tabs->addTab(editorPage(), tr("Editor"));
     tabs->addTab(appearancePage(), tr("Appearance"));
+    tabs->addTab(languagesPage(), tr("Languages"));
     tabs->addTab(flutterPage(), tr("Flutter SDK"));
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(tabs);
     layout->addWidget(buttons);
-    resize(520, 380);
+    resize(720, 460);
 }
 
 void PreferencesDialog::set(const QString &key, const QJsonValue &value)
@@ -99,6 +104,47 @@ QWidget *PreferencesDialog::appearancePage()
     return page;
 }
 
+QWidget *PreferencesDialog::languagesPage()
+{
+    auto *page = new QWidget;
+    auto *layout = new QVBoxLayout(page);
+    auto *label = new QLabel(tr("Fide uses language servers for completion, errors and navigation. Install the ones you "
+                                "need; double-click a command to use a different one."));
+    label->setWordWrap(true);
+    auto *list = new QTreeWidget;
+    list->setHeaderLabels({tr("Language"), tr("Command"), tr("Status")});
+    list->setRootIsDecorated(false);
+    list->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    const auto update = [](QTreeWidgetItem *item, const ServerInfo &server) {
+        const QList<QStringList> found = Languages::serverCommands(server.key);
+        const QString own = Languages::configuredCommand(server.key);
+        item->setText(1, !own.isEmpty() ? own : found.isEmpty() ? QString() : found.first().join(u' '));
+        item->setText(2, found.isEmpty() ? server.installHint : tr("Installed"));
+        item->setToolTip(1, item->text(1));
+        item->setToolTip(2, item->text(2));
+    };
+    for (const ServerInfo &server : Languages::servers()) {
+        auto *item = new QTreeWidgetItem(list, {server.name});
+        item->setFlags(item->flags() | Qt::ItemIsEditable);
+        update(item, server);
+    }
+    list->header()->resizeSection(0, 170);
+    list->header()->resizeSection(1, 240);
+    connect(list, &QTreeWidget::itemDoubleClicked, this, [list](QTreeWidgetItem *item) { list->editItem(item, 1); });
+    connect(list, &QTreeWidget::itemChanged, this, [this, list, update](QTreeWidgetItem *item, int column) {
+        if (column != 1)
+            return;
+        const QSignalBlocker blocker(list);
+        const ServerInfo &server = Languages::servers()[list->indexOfTopLevelItem(item)];
+        Languages::setConfiguredCommand(server.key, item->text(1));
+        update(item, server);
+        emit changed();
+    });
+    layout->addWidget(label);
+    layout->addWidget(list);
+    return page;
+}
+
 QWidget *PreferencesDialog::flutterPage()
 {
     auto *page = new QWidget;
@@ -132,6 +178,14 @@ QWidget *PreferencesDialog::flutterPage()
     });
     layout->addWidget(label);
     layout->addWidget(browse, 0, Qt::AlignLeft);
+
+    auto *chrome = new QLineEdit(Settings::config()[u"chromePath"].toString());
+    chrome->setPlaceholderText(tr("Found automatically"));
+    connect(chrome, &QLineEdit::editingFinished, this,
+            [this, chrome] { set(QStringLiteral("chromePath"), chrome->text().trimmed()); });
+    layout->addSpacing(12);
+    layout->addWidget(new QLabel(tr("Chrome program for web apps:")));
+    layout->addWidget(chrome);
     layout->addStretch();
     return page;
 }

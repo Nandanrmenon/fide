@@ -1,6 +1,7 @@
 #include "welcomewindow.h"
 
 #include "mainwindow.h"
+#include "newprojectdialog.h"
 #include "settings.h"
 
 #include <QApplication>
@@ -30,13 +31,13 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
     big.setBold(true);
     title->setFont(big);
     title->setAlignment(Qt::AlignCenter);
-    auto *subtitle = new QLabel(tr("IDE for Flutter"));
+    auto *subtitle = new QLabel(tr("A lightweight IDE for Flutter and everything else"));
     subtitle->setAlignment(Qt::AlignCenter);
 
     auto *openButton = new QPushButton(tr("Open Folder…"));
     openButton->setDefault(true);
     connect(openButton, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getExistingDirectory(this, tr("Open Flutter Project"));
+        const QString path = QFileDialog::getExistingDirectory(this, tr("Open Project"));
         if (!path.isEmpty())
             open(path);
     });
@@ -82,7 +83,20 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
     layout->addWidget(icon);
     layout->addWidget(title);
     layout->addWidget(subtitle);
-    layout->addWidget(openButton);
+    auto *newButton = new QPushButton(tr("New Project…"));
+    connect(newButton, &QPushButton::clicked, this, [this] {
+        NewProjectDialog dialog(this);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+        auto *window = new MainWindow;
+        window->show();
+        window->createProject(dialog.command(), dialog.projectFolder());
+        close();
+    });
+    auto *buttons = new QHBoxLayout;
+    buttons->addWidget(newButton);
+    buttons->addWidget(openButton);
+    layout->addLayout(buttons);
     layout->addSpacing(12);
     layout->addWidget(new QLabel(tr("Recent projects")));
     layout->addWidget(m_recent, 1);

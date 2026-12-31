@@ -1,13 +1,24 @@
 #include "codeeditor.h"
 #include "filetree.h"
 #include "fluttersdk.h"
+#include "findbar.h"
+#include "flutterdevices.h"
+#include "gitpanel.h"
 #include "highlighter.h"
 #include "intellisense.h"
 #include "lspclient.h"
 #include "mainwindow.h"
+#include "newprojectdialog.h"
+#include "outputview.h"
 #include "popuplist.h"
+#include "processrunner.h"
+#include "project.h"
+#include "runcontroller.h"
+#include "searchpanel.h"
 #include "settings.h"
 #include "textfile.h"
+#include "textsearch.h"
+#include "tools.h"
 
 #include <QApplication>
 #include <QHelpEvent>
@@ -15,11 +26,14 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QComboBox>
+#include <QSignalSpy>
 #include <QMessageBox>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
+#include <QToolBar>
 #include <QToolTip>
 #include <QTreeWidget>
 
@@ -73,7 +87,7 @@ class Tests : public QObject
     // A window with the project p, connected to the real Dart language server.
     std::unique_ptr<MainWindow> dartWindow()
     {
-        MainWindow::languageServerEnabled = true;
+        MainWindow::languageServersEnabled = true;
         auto window = std::make_unique<MainWindow>();
         window->setAttribute(Qt::WA_DeleteOnClose, false);
         window->show();
@@ -91,12 +105,54 @@ class Tests : public QObject
         return nullptr;
     }
 
+    QString git(const QStringList &arguments) const
+    {
+        QProcess process;
+        process.setWorkingDirectory(path(QStringLiteral("p")));
+        process.start(QStringLiteral("git"), arguments);
+        process.waitForFinished();
+        return QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+    }
+
+    static QStringList names(const QList<Command> &commands)
+    {
+        QStringList out;
+        for (const Command &c : commands)
+            out << c.name;
+        return out;
+    }
+
+    // Opens a file, checks for an error in line 2 and completes a member after a dot.
+    void checkServer(const QString &file, const QByteArray &source, const QString &member, int errorColumn)
+    {
+        write(QStringLiteral("p/") + file, source);
+        MainWindow::languageServersEnabled = true;
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.show();
+        window.activateWindow();
+        window.openProject(path(QStringLiteral("p")));
+        CodeEditor *editor = window.openFile(path(QStringLiteral("p/") + file));
+        editor->setFocus();
+        editor->setCursorPosition({1000, 2});
+        QTest::keyClicks(editor, QStringLiteral("."));
+        // Servers may need a moment before they know the types, so ask again.
+        QTRY_VERIFY_WITH_TIMEOUT([&] {
+            editor->findChild<Intellisense *>()->triggerCompletion();
+            QTest::qWait(400);
+            return visiblePopup(window) && visiblePopup(window)->texts().contains(member);
+        }(), 25000);
+        QTRY_VERIFY_WITH_TIMEOUT(!editor->diagnosticTextAt(editor->positionAt({errorColumn, 1})).isEmpty(), 15000);
+        answer(QMessageBox::Discard);
+        QVERIFY(window.close());
+    }
+
 private slots:
     void init()
     {
         m_dir = std::make_unique<QTemporaryDir>();
         Settings::setDirForTesting(path(QStringLiteral("config")));
-        MainWindow::languageServerEnabled = false;
+        MainWindow::languageServersEnabled = false;
     }
 
     void textFileRoundTrip_data()
@@ -168,7 +224,7 @@ private slots:
             QStringLiteral("var r = r'\\'; int y;"),
         };
         QTextDocument doc(lines.join(u'\n'));
-        Highlighter h(&doc, Highlighter::Language::Dart);
+        Highlighter h(&doc, Languages::forFile(QStringLiteral("a.dart")));
         const auto check = [&](int line, const QString &word, Highlighter::Token token) {
             const QTextBlock block = doc.findBlockByNumber(line);
             const int at = int(block.text().indexOf(word));
@@ -195,9 +251,9 @@ private slots:
     void allLanguagesTerminate()
     {
         const QString text = QStringLiteral("<!-- a\n\n--> <b c=\"d\">\n```\n\nkey: 'v' # c\n{\"a\": -1.5}\n'''\n/*\n\"\\");
-        for (int i = 0; i <= int(Highlighter::Language::Markdown); ++i) {
+        for (const LanguageInfo &language : Languages::all()) {
             QTextDocument doc(text);
-            Highlighter h(&doc, Highlighter::Language(i));
+            Highlighter h(&doc, &language);
             h.setDark(true);
         }
     }
@@ -212,11 +268,11 @@ private slots:
         write(QStringLiteral("p/image.png"));
         FileTree tree;
         tree.setRoot(path(QStringLiteral("p")));
-        QCOMPARE(labels(tree), QStringList({QStringLiteral("lib"), QStringLiteral("pubspec.yaml")}));
+        QCOMPARE(labels(tree), QStringList({QStringLiteral("lib"), QStringLiteral("image.png"), QStringLiteral("pubspec.yaml")}));
 
         tree.setRoot(path(QStringLiteral("p")), {QStringLiteral("lib")});
         QCOMPARE(labels(tree), QStringList({QStringLiteral("lib"), QStringLiteral("src"), QStringLiteral("file9.dart"),
-                                            QStringLiteral("file10.dart"), QStringLiteral("pubspec.yaml")}));
+                                            QStringLiteral("file10.dart"), QStringLiteral("image.png"), QStringLiteral("pubspec.yaml")}));
         QCOMPARE(tree.expandedFolders(), QStringList({QStringLiteral("lib")}));
 
         tree.findChild<QLineEdit *>()->setText(QStringLiteral("B.D"));
@@ -418,6 +474,325 @@ private slots:
         QVERIFY(window->close());
     }
 
+    void typescriptServer()
+    {
+        if (Languages::serverCommands(QStringLiteral("typescript")).isEmpty())
+            QSKIP("needs a TypeScript language server");
+        write(QStringLiteral("p/tsconfig.json"), "{\"compilerOptions\": {\"strict\": true}}");
+        checkServer(QStringLiteral("a.ts"), "const text = 'x';\nconst n: number = 'y';\ntext", QStringLiteral("toUpperCase"), 6);
+    }
+
+    void pythonServer()
+    {
+        if (Languages::serverCommands(QStringLiteral("python")).isEmpty())
+            QSKIP("needs a Python language server");
+        checkServer(QStringLiteral("a.py"), "text = 'x'\nnumber: int = 'y'\ntext", QStringLiteral("upper"), 14);
+    }
+
+    void serverFallsBackToNextCommand()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("uses a shell script");
+#endif
+        // The first candidate, tsc, rejects the option; there must be no crash and no hang.
+        write(QStringLiteral("bin/tsc"), "#!/bin/sh\nexit 1\n");
+        QFile::setPermissions(path(QStringLiteral("bin/tsc")), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        write(QStringLiteral("bin/typescript-language-server"), "#!/bin/sh\ntouch \"$PWD/started\"\nexit 1\n");
+        QFile::setPermissions(path(QStringLiteral("bin/typescript-language-server")),
+                              QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QByteArray oldPath = qgetenv("PATH");
+        qputenv("PATH", path(QStringLiteral("bin")).toUtf8() + ":/usr/bin:/bin");
+        write(QStringLiteral("p/a.ts"), "x\n");
+        MainWindow::languageServersEnabled = true;
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.openProject(path(QStringLiteral("p")));
+        window.openFile(path(QStringLiteral("p/a.ts")));
+        QTRY_VERIFY(QFileInfo::exists(path(QStringLiteral("p/started"))));
+        QTest::qWait(100);
+        window.close();
+        qputenv("PATH", oldPath);
+    }
+
+    void genericHighlighting_data()
+    {
+        QTest::addColumn<QString>("file");
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QString>("word");
+        QTest::addColumn<int>("token");
+        QTest::newRow("python docstring") << "a.py" << "x = \"\"\"a\nstill\n\"\"\"" << "still" << int(Highlighter::String);
+        QTest::newRow("after docstring") << "a.py" << "\"\"\"a\nb\"\"\"; def f(): pass" << "def" << int(Highlighter::Keyword);
+        QTest::newRow("js template") << "a.js" << "`a\nstill` + 1" << "still" << int(Highlighter::String);
+        QTest::newRow("c comment") << "a.c" << "/* a\nstill */ int x;" << "still" << int(Highlighter::Comment);
+        QTest::newRow("c include") << "a.c" << "#include <x.h>" << "#include" << int(Highlighter::Keyword);
+        QTest::newRow("rust lifetime") << "a.rs" << "fn f<'a>(x: &'a str) {}" << "str" << int(Highlighter::Keyword);
+        QTest::newRow("rust char") << "a.rs" << "let c = '\"'; let d = 1;" << "1" << int(Highlighter::Number);
+        QTest::newRow("lua block") << "a.lua" << "--[[ a\nstill ]] local x" << "still" << int(Highlighter::Comment);
+        QTest::newRow("sql case") << "a.sql" << "select 1" << "select" << int(Highlighter::Keyword);
+        QTest::newRow("shell $#") << "a.sh" << "if [ $# -eq 0 ]; then" << "then" << int(Highlighter::Keyword);
+    }
+
+    void genericHighlighting()
+    {
+        QFETCH(QString, file);
+        QFETCH(QString, text);
+        QFETCH(QString, word);
+        QFETCH(int, token);
+        QTextDocument doc(text);
+        Highlighter h(&doc, Languages::forFile(file));
+        for (QTextBlock block = doc.begin(); block.isValid(); block = block.next()) {
+            const int at = int(block.text().indexOf(word));
+            if (at < 0)
+                continue;
+            for (const auto &range : block.layout()->formats())
+                if (at >= range.start && at < range.start + range.length) {
+                    QCOMPARE(range.format.foreground().color(), h.color(Highlighter::Token(token)));
+                    return;
+                }
+        }
+        QFAIL("not highlighted");
+    }
+
+    void projectDetection_data()
+    {
+        QTest::addColumn<QString>("file");
+        QTest::addColumn<QByteArray>("content");
+        QTest::addColumn<QString>("kind");
+        QTest::addColumn<QStringList>("runs");
+        QTest::newRow("flutter") << "pubspec.yaml" << QByteArray("dependencies:\n  flutter:\n    sdk: flutter\n") << "Flutter" << QStringList();
+        QTest::newRow("dart") << "pubspec.yaml" << QByteArray("name: x\nenvironment:\n  sdk: ^3.0.0\n") << "Dart" << QStringList();
+        QTest::newRow("next") << "package.json" << QByteArray("{\"scripts\":{\"build\":\"b\",\"dev\":\"d\",\"start\":\"s\"},\"dependencies\":{\"react\":\"1\",\"next\":\"1\"}}")
+                              << "Next.js" << QStringList({"dev", "start"});
+        QTest::newRow("broken json") << "package.json" << QByteArray("{") << "Node.js" << QStringList();
+        QTest::newRow("rust") << "Cargo.toml" << QByteArray() << "Rust" << QStringList({"cargo run", "cargo run (release)"});
+        QTest::newRow("django") << "manage.py" << QByteArray() << "Django" << QStringList({"runserver"});
+        QTest::newRow("dotnet") << "a.csproj" << QByteArray() << ".NET" << QStringList({"dotnet run", "dotnet watch"});
+        QTest::newRow("make") << "Makefile" << QByteArray("X := 1\nall: a\n\tb: c\nrun:\n") << "Make" << QStringList({"make run"});
+        QTest::newRow("custom") << ".fide.json" << QByteArray("{\"run\":[{\"name\":\"A\",\"command\":\"x \\\"b c\\\"\"}]}") << "" << QStringList({"A"});
+        QTest::newRow("nothing") << "notes.txt" << QByteArray() << "" << QStringList();
+    }
+
+    void projectDetection()
+    {
+        QFETCH(QString, file);
+        QFETCH(QByteArray, content);
+        write(QStringLiteral("p/") + file, content);
+        const Project project = Project::detect(path(QStringLiteral("p")));
+        QTEST(project.kinds.value(0), "kind");
+        QTEST(names(project.runs), "runs");
+        QCOMPARE(project.flutterRoot.isEmpty(), project.kinds.value(0) != u"Flutter");
+        if (file == u".fide.json")
+            QCOMPARE(project.runs[0].arguments, QStringList({QStringLiteral("b c")}));
+    }
+
+    void flutterDevices()
+    {
+        const auto devices = FlutterDevices::parseDevices(
+            "A new version is available [x]\n[\n{\"name\":\"Pixel\",\"id\":\"emulator-5554\",\"emulator\":true},"
+            "{\"id\":\"old\",\"isSupported\":false}\n]\n");
+        QCOMPARE(devices.size(), 1);
+        QCOMPARE(devices[0].id, QStringLiteral("emulator-5554"));
+        QVERIFY(devices[0].emulator);
+        QVERIFY(FlutterDevices::parseDevices("error").isEmpty());
+        const auto emulators = FlutterDevices::parseEmulators(
+            QStringLiteral("1 available emulator:\n\nId • Name • Manufacturer • Platform\n\nPixel_8 • Pixel 8 • Google • android\n").toUtf8());
+        QCOMPARE(emulators.size(), 1);
+        QCOMPARE(emulators[0].name, QStringLiteral("Pixel 8"));
+        QVERIFY(emulators[0].offline);
+    }
+
+    void outputIsCleaned()
+    {
+        QCOMPARE(ProcessRunner::clean(QStringLiteral("\x1b[1;32mok\x1b[0m\r\n10%\r20%\rdone\n")), QStringLiteral("ok\ndone\n"));
+    }
+
+    void processAndItsChildrenAreStopped()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("uses a shell script");
+#else
+        ProcessRunner runner;
+        QString output;
+        connect(&runner, &ProcessRunner::output, this, [&](const QString &text) { output += text; });
+        QSignalSpy finished(&runner, &ProcessRunner::finished);
+        const QStringList script = {QStringLiteral("-c"), QStringLiteral("sleep 60 & echo child $!; read x; echo got $x; wait")};
+        QCOMPARE(runner.start(QStringLiteral("sh"), script, m_dir->path()), QString());
+        QTRY_VERIFY(output.contains(u'\n'));
+        runner.write("hi\n");
+        QTRY_VERIFY(output.contains(QStringLiteral("got hi")));
+        const QString child = output.section(u' ', 1).section(u'\n', 0, 0);
+        QVERIFY(QProcess::execute(QStringLiteral("kill"), {QStringLiteral("-0"), child}) == 0);
+        runner.stop();
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(finished[0][1].toBool(), true);
+        QProcess state;
+        state.start(QStringLiteral("ps"), {QStringLiteral("-o"), QStringLiteral("stat="), QStringLiteral("-p"), child});
+        state.waitForFinished();
+        const QByteArray left = state.readAllStandardOutput().trimmed();
+        QVERIFY2(left.isEmpty() || left.startsWith('Z'), left.constData());
+
+        QVERIFY(!runner.start(QStringLiteral("no-such-program"), {}, m_dir->path()).isEmpty());
+#endif
+    }
+
+    void runningCommands()
+    {
+        write(QStringLiteral("p/.fide.json"), "{\"run\":[{\"name\":\"Hello\",\"command\":\"git --version\"}]}");
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.show();
+        window.openProject(path(QStringLiteral("p")));
+        auto *run = window.findChild<RunController *>();
+        QCOMPARE(run->toolBar()->findChild<QComboBox *>()->currentText(), QStringLiteral("Hello"));
+        run->run();
+        const auto console = [&] {
+            QString all;
+            for (const OutputView *view : window.findChildren<OutputView *>())
+                all += view->text();
+            return all;
+        };
+        QTRY_VERIFY(console().contains(QStringLiteral("git version")));
+        QTRY_VERIFY(console().contains(QStringLiteral("exit code 0")));
+        QTRY_VERIFY(!run->isRunning());
+        window.close();
+    }
+
+    void textSearch()
+    {
+        const QString text = QStringLiteral("Foo foo\nfoobar $1\n");
+        using namespace TextSearch;
+        QCOMPARE(find(text, pattern(QStringLiteral("foo"), {})).size(), 3);
+        QCOMPARE(find(text, pattern(QStringLiteral("foo"), {true, true, false})).size(), 1);
+        QCOMPARE(find(text, pattern(QStringLiteral("$1"), {})).size(), 1);
+        QCOMPARE(find(text, pattern(QStringLiteral("x*"), {false, false, true})).size(), 0);
+        const auto swapped = find(text, pattern(QStringLiteral("(f)(oo)"), {true, false, true}), QStringLiteral("$2$1$$$&"), true);
+        QCOMPARE(replaced(text, swapped), QStringLiteral("Foo oof$foo\noof$foobar $1\n"));
+        const auto plain = find(text, pattern(QStringLiteral("foo"), {true, false, false}), QStringLiteral("$1"));
+        QCOMPARE(replaced(text, plain), QStringLiteral("Foo $1\n$1bar $1\n"));
+    }
+
+    void findBar()
+    {
+        write(QStringLiteral("p/a.txt"), "one two one\none\n");
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.show();
+        window.openProject(path(QStringLiteral("p")));
+        CodeEditor *editor = window.openFile(path(QStringLiteral("p/a.txt")));
+        auto *bar = window.findChild<FindBar *>();
+        bar->open(true);
+        const QList<QLineEdit *> edits = bar->findChildren<QLineEdit *>();
+        QTest::keyClicks(edits[0], QStringLiteral("one"));
+        QCOMPARE(editor->textCursor().selectionStart(), 0);
+        bar->step(1);
+        QCOMPARE(editor->textCursor().selectionStart(), 8);
+        bar->step(1);
+        bar->step(1); // wraps around
+        QCOMPARE(editor->textCursor().selectionStart(), 0);
+        bar->step(-1);
+        QCOMPARE(editor->textCursor().selectionStart(), 12);
+        edits[1]->setText(QStringLiteral("1"));
+        for (QPushButton *button : bar->findChildren<QPushButton *>())
+            if (button->text() == u"Replace All")
+                button->click();
+        QCOMPARE(editor->text(), QStringLiteral("1 two 1\n1\n"));
+        editor->undo();
+        QCOMPARE(editor->text(), QStringLiteral("one two one\none\n"));
+    }
+
+    void replaceInFiles()
+    {
+        write(QStringLiteral("p/open.txt"), "disk\n");
+        write(QStringLiteral("p/closed.txt"), "old\r\nx old\r\n");
+        write(QStringLiteral("p/node_modules/m.js"), "old\n");
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.openProject(path(QStringLiteral("p")));
+        CodeEditor *editor = window.openFile(path(QStringLiteral("p/open.txt")));
+        editor->selectAll();
+        editor->insertPlainText(QStringLiteral("unsaved old"));
+        auto *panel = window.findChild<SearchPanel *>();
+        const QList<QLineEdit *> edits = panel->findChildren<QLineEdit *>();
+        edits[0]->setText(QStringLiteral("old"));
+        auto *results = panel->findChild<QTreeWidget *>();
+        QTRY_COMPARE(results->topLevelItemCount(), 2);
+        edits[1]->setText(QStringLiteral("new"));
+        QCOMPARE(panel->replaceAll(), QStringList());
+        QCOMPARE(read(QStringLiteral("p/closed.txt")), QByteArray("new\r\nx new\r\n"));
+        QCOMPARE(editor->text(), QStringLiteral("unsaved new"));
+        QCOMPARE(read(QStringLiteral("p/open.txt")), QByteArray("disk\n"));
+        QCOMPARE(read(QStringLiteral("p/node_modules/m.js")), QByteArray("old\n"));
+        answer(QMessageBox::Discard);
+        window.close();
+    }
+
+    void gitStatusParsing()
+    {
+        const GitStatus status = GitStatus::parse(QByteArrayLiteral("## main...origin/main [ahead 1]\0 M a b.txt\0R  new\0old\0?? u\0UU c\0"));
+        QCOMPARE(status.branch, QStringLiteral("main → origin/main [ahead 1]"));
+        QCOMPARE(status.changes.size(), 4);
+        QCOMPARE(status.changes[0].path, QStringLiteral("a b.txt"));
+        QCOMPARE(status.changes[1].from, QStringLiteral("old"));
+        QCOMPARE(status.changes[2].letter(), QChar(u'U'));
+        QCOMPARE(status.changes[3].letter(), QChar(u'C'));
+    }
+
+    void gitStageAndCommit()
+    {
+        if (Tools::find(QStringLiteral("git")).isEmpty())
+            QSKIP("needs git");
+        // The project is a folder inside the repository.
+        write(QStringLiteral("p/sub/a b.txt"), "1\n");
+        write(QStringLiteral("p/other.txt"), "1\n");
+        git({QStringLiteral("init"), QStringLiteral("-q")});
+        git({QStringLiteral("config"), QStringLiteral("user.name"), QStringLiteral("T")});
+        git({QStringLiteral("config"), QStringLiteral("user.email"), QStringLiteral("t@example.com")});
+        git({QStringLiteral("config"), QStringLiteral("commit.gpgsign"), QStringLiteral("false")});
+        GitPanel panel;
+        QHash<QString, QChar> letters;
+        connect(&panel, &GitPanel::statusChanged, this, [&](const QHash<QString, QChar> &l) { letters = l; });
+        panel.setRoot(path(QStringLiteral("p/sub")));
+        const QString file = path(QStringLiteral("p/sub/a b.txt"));
+        QTRY_COMPARE(letters, (QHash<QString, QChar>{{file, u'U'}}));
+        auto *list = panel.findChild<QTreeWidget *>();
+        list->topLevelItem(0)->setCheckState(0, Qt::Checked);
+        QTRY_COMPARE(letters.value(file), QChar(u'A'));
+        list->topLevelItem(0)->setCheckState(0, Qt::Unchecked);
+        QTRY_COMPARE(letters.value(file), QChar(u'U'));
+        list->topLevelItem(0)->setCheckState(0, Qt::Checked);
+        QTRY_COMPARE(letters.value(file), QChar(u'A'));
+        panel.commit(QStringLiteral("It's \"quoted\" $HOME"));
+        QTRY_VERIFY(letters.isEmpty());
+        QCOMPARE(git({QStringLiteral("log"), QStringLiteral("--format=%s")}), QStringLiteral("It's \"quoted\" $HOME"));
+        QCOMPARE(git({QStringLiteral("show"), QStringLiteral("--name-only"), QStringLiteral("--format=")}), QStringLiteral("sub/a b.txt"));
+    }
+
+    void newProjectValidation()
+    {
+        if (Tools::find(QStringLiteral("flutter")).isEmpty())
+            QSKIP("needs Flutter");
+        NewProjectDialog dialog;
+        const QList<QLineEdit *> edits = dialog.findChildren<QLineEdit *>();
+        QPushButton *create = nullptr;
+        for (QPushButton *button : dialog.findChildren<QPushButton *>())
+            if (button->text() == u"Create")
+                create = button;
+        QLineEdit *name = edits[0], *location = edits[1];
+        for (QLineEdit *edit : edits) // found by content: the order depends on the layout
+            if (edit->text() == QDir::toNativeSeparators(QDir::homePath()))
+                location = edit;
+            else if (edit->text().isEmpty())
+                name = edit;
+        location->setText(m_dir->path());
+        name->setText(QStringLiteral("My-App"));
+        QVERIFY(!create->isEnabled());
+        name->setText(QStringLiteral("my_app"));
+        QVERIFY(create->isEnabled());
+        QCOMPARE(dialog.command().program, QStringLiteral("flutter"));
+        QCOMPARE(dialog.command().arguments.last(), QStringLiteral("my_app"));
+        QCOMPARE(dialog.projectFolder(), path(QStringLiteral("my_app")));
+    }
+
     void workspaceIsRestored()
     {
         write(QStringLiteral("p/a b.dart"), "one\ntwo\n");
@@ -447,13 +822,13 @@ private slots:
         window.show();
         window.activateWindow();
         QVERIFY(QTest::qWaitForWindowActive(&window));
-        auto *problems = window.findChild<QTreeWidget *>(QStringLiteral("problems"));
-        QVERIFY(!problems->isVisible());
+        auto *console = window.findChild<QWidget *>(QStringLiteral("console"));
+        QVERIFY(!console->isVisible());
         QTest::keyClick(&window, Qt::Key_J, Qt::ControlModifier);
-        QVERIFY(problems->isVisible());
-        QVERIFY(problems->height() > 50);
+        QVERIFY(console->isVisible());
+        QVERIFY(console->height() > 50);
         QTest::keyClick(&window, Qt::Key_J, Qt::ControlModifier);
-        QVERIFY(!problems->isVisible());
+        QVERIFY(!console->isVisible());
     }
 
     void unsavedChangesAreNotLost()

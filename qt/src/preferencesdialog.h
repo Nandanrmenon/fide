@@ -18,4 +18,5 @@ private:
     QWidget *appearancePage();
     QWidget *editorPage();
     QWidget *flutterPage();
+    QWidget *languagesPage();
 };

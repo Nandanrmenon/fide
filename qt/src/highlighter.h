@@ -1,5 +1,8 @@
 #pragma once
 
+#include "languages.h"
+
+#include <QSet>
 #include <QSyntaxHighlighter>
 
 #include <array>
@@ -9,12 +12,10 @@ class Highlighter : public QSyntaxHighlighter
     Q_OBJECT
 
 public:
-    enum class Language { None, Dart, Yaml, Json, Xml, Markdown };
     enum Token { Keyword, Type, String, Number, Comment, Function, Annotation, Property, TokenCount };
 
-    Highlighter(QTextDocument *document, Language language);
+    Highlighter(QTextDocument *document, const LanguageInfo *language);
 
-    static Language languageFor(const QString &fileName);
     void setDark(bool dark);
     QColor color(Token token) const { return m_formats[token].foreground().color(); }
 
@@ -22,6 +23,7 @@ protected:
     void highlightBlock(const QString &text) override;
 
 private:
+    void generic(const QString &text);
     void dart(const QString &text);
     void yaml(const QString &text);
     void json(const QString &text);
@@ -29,6 +31,7 @@ private:
     void markdown(const QString &text);
     void paint(qsizetype start, qsizetype end, Token token);
 
-    Language m_language;
+    const LanguageInfo *m_language;
+    QSet<QString> m_keywords;
     std::array<QTextCharFormat, TokenCount> m_formats;
 };

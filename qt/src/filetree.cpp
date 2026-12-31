@@ -1,6 +1,7 @@
 #include "filetree.h"
 
-#include <QCollator>
+#include "projectfiles.h"
+
 #include <QDir>
 #include <QHeaderView>
 #include <QKeyEvent>
@@ -15,46 +16,6 @@ namespace {
 
 constexpr int kPath = Qt::UserRole;
 constexpr int kIsFolder = Qt::UserRole + 1;
-
-// Generated folders that are large and never edited by hand.
-const QSet<QString> kSkippedFolders = {QStringLiteral(".dart_tool"), QStringLiteral(".git"),
-                                       QStringLiteral("node_modules"), QStringLiteral("build")};
-const QSet<QString> kShownSuffixes = {
-    QStringLiteral("dart"), QStringLiteral("yaml"), QStringLiteral("yml"), QStringLiteral("md"),
-    QStringLiteral("json"), QStringLiteral("arb"), QStringLiteral("lock"),
-    QStringLiteral("properties"), QStringLiteral("xml")};
-
-struct Entry { QString path, name, suffix; bool folder; };
-
-QList<Entry> entriesOf(const QString &folder)
-{
-    QList<Entry> out;
-    const QFileInfoList infos = QDir(folder).entryInfoList(
-        QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot, QDir::NoSort);
-    for (const QFileInfo &info : infos) {
-        const QString name = info.fileName();
-        if (info.isDir()) {
-            // Linked folders can form loops or lead outside the project.
-            if (!info.isSymLink() && !info.isJunction() && !kSkippedFolders.contains(name))
-                out << Entry{info.filePath(), name, {}, true};
-        } else if (info.isFile()) {
-            const QString suffix = info.suffix().toLower();
-            if (name.startsWith(u'.') || kShownSuffixes.contains(suffix))
-                out << Entry{info.filePath(), name, suffix, false};
-        }
-    }
-    QCollator collator;
-    collator.setNumericMode(true);
-    collator.setCaseSensitivity(Qt::CaseInsensitive);
-    std::sort(out.begin(), out.end(), [&](const Entry &a, const Entry &b) {
-        if (a.folder != b.folder)
-            return a.folder;
-        if (a.suffix != b.suffix)
-            return a.suffix < b.suffix;
-        return collator.compare(a.name, b.name) < 0;
-    });
-    return out;
-}
 
 } // namespace
 
@@ -143,15 +104,42 @@ QTreeWidgetItem *FileTree::makeItem(const QString &path, bool isFolder) const
     item->setData(0, kPath, path);
     item->setData(0, kIsFolder, isFolder);
     item->setToolTip(0, QDir::toNativeSeparators(path));
+    applyGitStatus(item);
     if (isFolder)
         item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
     return item;
 }
 
+void FileTree::setGitStatus(const QHash<QString, QChar> &status)
+{
+    if (status == m_gitStatus)
+        return;
+    m_gitStatus = status;
+    m_changedFolders.clear();
+    for (auto it = status.cbegin(); it != status.cend(); ++it)
+        for (QString folder = QFileInfo(it.key()).path(); folder.size() > m_root.size(); folder = QFileInfo(folder).path())
+            m_changedFolders.insert(folder);
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it)
+        applyGitStatus(*it);
+}
+
+void FileTree::applyGitStatus(QTreeWidgetItem *item) const
+{
+    const QString path = item->data(0, kPath).toString();
+    const QChar status = m_gitStatus.value(path);
+    const QString name = QFileInfo(path).fileName();
+    item->setText(0, status.isNull() ? name : name + QStringLiteral("  ") + status);
+    const bool isNew = status == u'U' || status == u'A';
+    if (!status.isNull() || m_changedFolders.contains(path))
+        item->setForeground(0, QColor(isNew ? 0xff2ec27e : 0xffd9930d));
+    else
+        item->setData(0, Qt::ForegroundRole, {});
+}
+
 void FileTree::addChildren(QTreeWidgetItem *parent, const QString &folder)
 {
-    const QList<Entry> entries = entriesOf(folder);
-    for (const Entry &entry : entries) {
+    const QList<ProjectEntry> entries = projectEntries(folder);
+    for (const ProjectEntry &entry : entries) {
         QTreeWidgetItem *item = makeItem(entry.path, entry.folder);
         parent->addChild(item);
         if (entry.folder && m_expanded.contains(entry.path)) {
@@ -164,8 +152,8 @@ void FileTree::addChildren(QTreeWidgetItem *parent, const QString &folder)
 bool FileTree::addMatches(QTreeWidgetItem *parent, const QString &folder, const QString &query)
 {
     bool any = false;
-    const QList<Entry> entries = entriesOf(folder);
-    for (const Entry &entry : entries) {
+    const QList<ProjectEntry> entries = projectEntries(folder);
+    for (const ProjectEntry &entry : entries) {
         QTreeWidgetItem *item = makeItem(entry.path, entry.folder);
         parent->addChild(item);
         const bool below = entry.folder && addMatches(item, entry.path, query);

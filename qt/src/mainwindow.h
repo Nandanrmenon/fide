@@ -8,13 +8,19 @@
 
 class CodeEditor;
 class FileTree;
+class FindBar;
+class GitPanel;
 class Intellisense;
+class OutputView;
 class QLabel;
 class QMenu;
 class QSplitter;
 class QTabWidget;
 class QToolButton;
 class QTreeWidget;
+class RunController;
+class SearchPanel;
+struct Command;
 
 class MainWindow : public QMainWindow
 {
@@ -25,13 +31,15 @@ public:
 
     // Returns false if the user kept the current project because of unsaved changes.
     bool openProject(const QString &path);
+    // Creates a project and opens it if that worked.
+    void createProject(const Command &command, const QString &folder);
     CodeEditor *openFile(const QString &path);
     CodeEditor *currentEditor() const;
     QString project() const { return m_project; }
 
     static void applySettingsToAll();
-    // Turned off by tests that do not need the Dart SDK.
-    static inline bool languageServerEnabled = true;
+    // Turned off by tests that do not need them.
+    static inline bool languageServersEnabled = true;
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -56,12 +64,23 @@ private:
     void saveWorkspace() const;
     void quit();
 
-    void startLanguageServer();
-    void stopLanguageServer();
+    void newProject();
+    void refreshProject();
+    void editProjectCommands();
+
+    // The server for a file, started on first use. May be null.
+    LspClient *clientFor(const CodeEditor *editor);
+    LspClient *startServer(const QString &key, int candidate = 0);
+    void restartServers();
+    void stopServers();
+    void setServerStatus(const QString &key, const QString &status);
+    void updateServerStatus();
+    void clearDiagnostics(const QString &server);
     void openLocation(const QString &path, QPoint position);
     bool applyWorkspaceEdit(const QJsonObject &edit);
     void showProblems();
     void togglePanel();
+    void showPanel(QWidget *page);
 
     void createItem(const QString &folder, bool isFolder);
     void renameItem(const QString &path);
@@ -71,6 +90,13 @@ private:
     QString m_project;
     FileTree *m_tree;
     QTabWidget *m_tabs;
+    QTabWidget *m_sidebar;
+    GitPanel *m_git;
+    SearchPanel *m_search;
+    FindBar *m_findBar;
+    RunController *m_run;
+    OutputView *m_console;
+    OutputView *m_output;
     QLabel *m_position;
     QLabel *m_serverStatus;
     QToolButton *m_problemsButton;
@@ -78,10 +104,11 @@ private:
     QTabWidget *m_panel;
     QMenu *m_recentMenu = nullptr;
     QList<QAction *> m_editorActions;
-    QList<QAction *> m_dartActions;
+    QList<QAction *> m_serverActions;
     QTimer m_autoSave;
     QTimer m_problemsTimer;
-    QPointer<LspClient> m_client;
+    QHash<QString, LspClient *> m_clients; // by server key; null if none could be started
+    QHash<QString, QString> m_serverStatuses;
     QMap<QString, QList<Diagnostic>> m_diagnostics; // by path
     bool m_showWelcomeOnClose = true;
 };

@@ -68,7 +68,15 @@ npm start
 
 ### Qt version (in progress)
 
-A cross-platform port to C++ and Qt 6 lives in [`qt/`](qt/). It currently covers the project tree, tabbed editor, preferences, Flutter SDK detection and Dart code intelligence (diagnostics, completion, signature help, hover, go to definition and code actions). Running apps, git, search and the terminal are still only in the GTK version.
+A cross-platform port to C++ and Qt 6 lives in [`qt/`](qt/). It is not limited to Flutter:
+
+- **Projects:** Fide recognises Flutter, Dart, Node.js (React, Next.js, Vue, Svelte, Angular, …), Python (Django, FastAPI, Flask), Rust, Go, .NET, Java and Kotlin (Gradle, Maven, Spring Boot, Android), PHP (Laravel), Ruby (Rails), CMake and Make, and offers matching run commands and tasks.
+- **Your own commands:** *Project > Edit Project Commands* creates a `.fide.json` with extra `run` and `tasks` entries.
+- **Languages:** completion, errors, hover and navigation come from language servers, which you install separately. *Preferences > Languages* shows which ones were found and how to get the others.
+- **Flutter:** device and emulator selection, build modes, hot reload and hot restart.
+- **Also:** Git staging, commit, pull and push; find and replace in the current file and in the whole project.
+
+The terminal is still only in the GTK version, and there is no debugger yet.
 
 It needs CMake 3.21+, a C++20 compiler and Qt 6.8+ with the Svg module (Fedora: `sudo dnf install qt6-qtbase-devel qt6-qtsvg-devel`).
 

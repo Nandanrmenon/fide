@@ -262,9 +262,10 @@ void Intellisense::open()
     m_client->notify(QStringLiteral("textDocument/didOpen"),
                      {{QStringLiteral("textDocument"),
                        QJsonObject{{QStringLiteral("uri"), m_uri},
-                                   {QStringLiteral("languageId"), QStringLiteral("dart")},
+                                   {QStringLiteral("languageId"), m_editor->language()->id},
                                    {QStringLiteral("version"), m_version},
                                    {QStringLiteral("text"), m_editor->text()}}}});
+    m_client->requestDiagnostics(m_editor->path());
 }
 
 void Intellisense::flush()
@@ -279,6 +280,14 @@ void Intellisense::flush()
                                    {QStringLiteral("version"), ++m_version}}},
                       {QStringLiteral("contentChanges"),
                        QJsonArray{QJsonObject{{QStringLiteral("text"), m_editor->text()}}}}});
+    m_client->requestDiagnostics(m_editor->path());
+}
+
+void Intellisense::saved()
+{
+    flush();
+    if (isReady())
+        m_client->notify(QStringLiteral("textDocument/didSave"), documentParams());
 }
 
 QJsonObject Intellisense::documentParams() const
@@ -309,12 +318,18 @@ void Intellisense::update(bool manual)
     const QString before = m_editor->textCursor().block().text().left(cursor.x());
     const int start = wordStart(before);
     const QString prefix = before.mid(start);
-    const bool afterDot = start > 0 && before[start - 1] == u'.';
+    const QChar previous = start > 0 ? before[start - 1] : QChar();
+    // Spaces and brackets are triggers for some servers, but a list after each is a nuisance.
+    const bool triggered = !previous.isNull() && !previous.isSpace() && !QStringView(u"()[]{},;").contains(previous)
+        && m_client->triggerCharacters(u"completionProvider").contains(previous);
 
-    if (before.endsWith(u'(') || before.endsWith(u',') || m_signature->isVisible())
+    if (m_client->supports(u"signatureHelpProvider")
+        && (before.endsWith(u'(') || before.endsWith(u',') || m_signature->isVisible()))
         requestSignature(cursor, before);
+    if (!m_client->supports(u"completionProvider"))
+        return;
 
-    if (!manual && ((!prefix.isEmpty() && prefix[0].isDigit()) || (prefix.isEmpty() && !afterDot))) {
+    if (!manual && ((!prefix.isEmpty() && prefix[0].isDigit()) || (prefix.isEmpty() && !triggered))) {
         ++m_completionRequest; // ignore an answer that is still on its way
         m_completion->hide();
         m_session.items.clear();
@@ -326,16 +341,16 @@ void Intellisense::update(bool manual)
         if (!m_session.incomplete)
             return;
     }
-    requestCompletion(cursor, start, afterDot && prefix.isEmpty());
+    requestCompletion(cursor, start, triggered && prefix.isEmpty() ? previous : QChar());
 }
 
-void Intellisense::requestCompletion(QPoint position, int startColumn, bool afterDot)
+void Intellisense::requestCompletion(QPoint position, int startColumn, QChar trigger)
 {
     flush();
     QJsonObject params = positionParams(position);
-    params[u"context"] = afterDot ? QJsonObject{{QStringLiteral("triggerKind"), 2},
-                                                {QStringLiteral("triggerCharacter"), QStringLiteral(".")}}
-                                  : QJsonObject{{QStringLiteral("triggerKind"), 1}};
+    params[u"context"] = !trigger.isNull() ? QJsonObject{{QStringLiteral("triggerKind"), 2},
+                                                         {QStringLiteral("triggerCharacter"), QString(trigger)}}
+                                           : QJsonObject{{QStringLiteral("triggerKind"), 1}};
     const int request = ++m_completionRequest;
     m_client->request(QStringLiteral("textDocument/completion"), params, this,
                       [=, this](const QJsonValue &result) {
@@ -562,7 +577,7 @@ void Intellisense::showHover(const QHelpEvent *event)
         else
             QToolTip::showText(global, parts.join(QStringLiteral("<hr>")), m_editor->viewport(), area);
     };
-    if (position < 0 || !isReady() || m_completion->isVisible()) {
+    if (position < 0 || !isReady() || m_completion->isVisible() || !m_client->supports(u"hoverProvider")) {
         show({});
         return;
     }
@@ -576,7 +591,7 @@ void Intellisense::showHover(const QHelpEvent *event)
 
 void Intellisense::goToDefinition(int documentPosition)
 {
-    if (!isReady())
+    if (!isReady() || !m_client->supports(u"definitionProvider"))
         return;
     if (documentPosition < 0)
         documentPosition = m_editor->textCursor().position();
@@ -595,7 +610,7 @@ void Intellisense::goToDefinition(int documentPosition)
 
 void Intellisense::triggerCodeActions()
 {
-    if (!isReady())
+    if (!isReady() || !m_client->supports(u"codeActionProvider"))
         return;
     hidePopups();
     flush();

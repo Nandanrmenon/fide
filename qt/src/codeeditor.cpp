@@ -30,8 +30,8 @@ QColor withAlpha(QColor color, qreal alpha)
 } // namespace
 
 CodeEditor::CodeEditor(const QString &path, QWidget *parent)
-    : QPlainTextEdit(parent), m_path(path),
-      m_highlighter(new Highlighter(document(), Highlighter::languageFor(path))),
+    : QPlainTextEdit(parent), m_path(path), m_language(Languages::forFile(path)),
+      m_highlighter(new Highlighter(document(), m_language)),
       m_gutter(new Gutter(this))
 {
     setFrameShape(QFrame::NoFrame);
@@ -251,10 +251,9 @@ void CodeEditor::applyEdits(const QJsonArray &edits)
 
 void CodeEditor::toggleComment()
 {
-    const Highlighter::Language language = Highlighter::languageFor(m_path);
-    if (language != Highlighter::Language::Dart && language != Highlighter::Language::Yaml)
+    const QString marker = m_language->lineComment;
+    if (marker.isEmpty())
         return;
-    const QString marker = language == Highlighter::Language::Dart ? QStringLiteral("//") : QStringLiteral("#");
 
     QTextCursor cursor = textCursor();
     const QTextBlock first = document()->findBlock(cursor.selectionStart());
@@ -287,6 +286,18 @@ void CodeEditor::toggleComment()
         }
     }
     cursor.endEditBlock();
+}
+
+void CodeEditor::setSearchMatches(const QList<QPair<int, int>> &matches)
+{
+    m_matches.clear();
+    for (const auto &[start, length] : matches) {
+        QTextCursor cursor(document());
+        cursor.setPosition(start);
+        cursor.setPosition(start + length, QTextCursor::KeepAnchor);
+        m_matches << cursor;
+    }
+    updateSelections();
 }
 
 // ---- Diagnostics ----
@@ -358,6 +369,12 @@ void CodeEditor::updateSelections()
         line.cursor = textCursor();
         line.cursor.clearSelection();
         selections << line;
+    }
+    for (const QTextCursor &match : std::as_const(m_matches)) {
+        QTextEdit::ExtraSelection found;
+        found.cursor = match;
+        found.format.setBackground(withAlpha(QColor(0xffe5a50a), 0.35));
+        selections << found;
     }
     for (const Mark &mark : std::as_const(m_marks)) {
         QTextEdit::ExtraSelection underline;

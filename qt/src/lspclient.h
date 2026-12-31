@@ -46,14 +46,22 @@ public:
     explicit LspClient(QObject *parent = nullptr);
     ~LspClient() override;
 
-    void start(const QString &dart, const QString &project);
+    void start(const QStringList &command, const QString &project);
     // Shuts the server down in the background and deletes this object afterwards.
     void stop();
     bool isReady() const { return m_ready; }
 
+    // Whether the server offers a feature, such as "hoverProvider".
+    bool supports(QStringView provider) const;
+    // The characters that make a feature start by itself.
+    QString triggerCharacters(QStringView provider) const;
+
     // The callback is dropped if context is deleted first.
     void request(const QString &method, const QJsonObject &params, QObject *context, Callback callback);
     void notify(const QString &method, const QJsonObject &params);
+
+    // Asks for a file's diagnostics, for servers that do not send them by themselves.
+    void requestDiagnostics(const QString &path);
 
     // Applies an edit requested by the server; returns whether it was applied.
     std::function<bool(const QJsonObject &edit)> applyEdit;
@@ -62,7 +70,7 @@ signals:
     void ready();
     void analyzingChanged(bool analyzing);
     void diagnosticsPublished(const QString &path, const QList<Diagnostic> &diagnostics);
-    // The server could not be started or ended by itself.
+    // The server could not be started or ended by itself. Emitted once.
     void failed(const QString &reason);
 
 private:
@@ -72,12 +80,15 @@ private:
     void read();
     void dispatch(const QJsonObject &message);
     QJsonValue answer(const QString &method, const QJsonObject &params);
+    void publishDiagnostics(const QString &path, const QJsonArray &items);
     void fail(const QString &reason);
 
     QProcess m_process;
     QByteArray m_buffer;
     QHash<int, Pending> m_pending;
     int m_nextId = 1;
+    QJsonObject m_capabilities;
     bool m_ready = false;
     bool m_stopping = false;
+    bool m_failed = false;
 };

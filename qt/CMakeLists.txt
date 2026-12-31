@@ -14,15 +14,28 @@ qt_standard_project_setup()
 qt_add_library(fidecore STATIC
   src/codeeditor.cpp src/codeeditor.h
   src/filetree.cpp src/filetree.h
+  src/findbar.cpp src/findbar.h
+  src/flutterdevices.cpp src/flutterdevices.h
   src/fluttersdk.cpp src/fluttersdk.h
+  src/gitpanel.cpp src/gitpanel.h
   src/highlighter.cpp src/highlighter.h
   src/intellisense.cpp src/intellisense.h
+  src/languages.cpp src/languages.h
   src/lspclient.cpp src/lspclient.h
   src/mainwindow.cpp src/mainwindow.h
+  src/newprojectdialog.cpp src/newprojectdialog.h
+  src/outputview.cpp src/outputview.h
   src/popuplist.cpp src/popuplist.h
   src/preferencesdialog.cpp src/preferencesdialog.h
+  src/processrunner.cpp src/processrunner.h
+  src/project.cpp src/project.h
+  src/projectfiles.cpp src/projectfiles.h
+  src/runcontroller.cpp src/runcontroller.h
+  src/searchpanel.cpp src/searchpanel.h
   src/settings.cpp src/settings.h
   src/textfile.cpp src/textfile.h
+  src/textsearch.cpp src/textsearch.h
+  src/tools.cpp src/tools.h
   src/welcomewindow.cpp src/welcomewindow.h
 )
 target_include_directories(fidecore PUBLIC src)

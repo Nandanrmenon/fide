@@ -2,10 +2,16 @@
 
 #include "codeeditor.h"
 #include "filetree.h"
-#include "fluttersdk.h"
-#include "highlighter.h"
+#include "findbar.h"
+#include "gitpanel.h"
 #include "intellisense.h"
+#include "languages.h"
+#include "newprojectdialog.h"
+#include "outputview.h"
 #include "preferencesdialog.h"
+#include "project.h"
+#include "runcontroller.h"
+#include "searchpanel.h"
 #include "settings.h"
 #include "welcomewindow.h"
 
@@ -21,8 +27,10 @@
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTabWidget>
+#include <QToolBar>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QVBoxLayout>
 
 namespace {
 
@@ -45,7 +53,9 @@ QList<MainWindow *> mainWindows()
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
-    : QMainWindow(parent), m_tree(new FileTree), m_tabs(new QTabWidget), m_position(new QLabel),
+    : QMainWindow(parent), m_tree(new FileTree), m_tabs(new QTabWidget), m_sidebar(new QTabWidget),
+      m_git(new GitPanel), m_search(new SearchPanel), m_findBar(new FindBar), m_run(new RunController(this)),
+      m_console(new OutputView(true)), m_output(new OutputView(false)), m_position(new QLabel),
       m_serverStatus(new QLabel), m_problemsButton(new QToolButton), m_problems(new QTreeWidget),
       m_panel(new QTabWidget)
 {
@@ -61,6 +71,7 @@ MainWindow::MainWindow(QWidget *parent)
             [this](int index) { closeEditor(qobject_cast<CodeEditor *>(m_tabs->widget(index))); });
     connect(m_tabs, &QTabWidget::currentChanged, this, [this] {
         updateActions();
+        m_findBar->setEditor(currentEditor());
         if (CodeEditor *editor = currentEditor())
             editor->setFocus();
     });
@@ -77,18 +88,31 @@ MainWindow::MainWindow(QWidget *parent)
         openLocation(item->data(0, Qt::UserRole).toString(), item->data(1, Qt::UserRole).toPoint());
     });
     m_panel->setDocumentMode(true);
+    m_console->setObjectName(QStringLiteral("console"));
+    m_panel->addTab(m_console, tr("Console"));
+    m_panel->addTab(m_output, tr("Output"));
     m_panel->addTab(m_problems, tr("Problems"));
     m_panel->hide();
 
+    auto *editorColumn = new QWidget;
+    auto *column = new QVBoxLayout(editorColumn);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(0);
+    column->addWidget(m_findBar);
+    column->addWidget(m_tabs);
     auto *editorArea = new QSplitter(Qt::Vertical);
-    editorArea->addWidget(m_tabs);
+    editorArea->addWidget(editorColumn);
     editorArea->addWidget(m_panel);
     editorArea->setStretchFactor(0, 1);
     editorArea->setSizes({650, 220});
     editorArea->setCollapsible(0, false);
 
     auto *splitter = new QSplitter;
-    splitter->addWidget(m_tree);
+    m_sidebar->setDocumentMode(true);
+    m_sidebar->addTab(m_tree, tr("Files"));
+    m_sidebar->addTab(m_git, tr("Git"));
+    m_sidebar->addTab(m_search, tr("Search"));
+    splitter->addWidget(m_sidebar);
     splitter->addWidget(editorArea);
     splitter->setStretchFactor(1, 1);
     splitter->setSizes({280, 1120});
@@ -96,7 +120,12 @@ MainWindow::MainWindow(QWidget *parent)
     setCentralWidget(splitter);
     m_problemsButton->setAutoRaise(true);
     m_problemsButton->setToolTip(tr("Show or hide the problems panel"));
-    connect(m_problemsButton, &QToolButton::clicked, this, &MainWindow::togglePanel);
+    connect(m_problemsButton, &QToolButton::clicked, this, [this] {
+        if (m_problems->isVisible())
+            togglePanel();
+        else
+            showPanel(m_problems);
+    });
     statusBar()->addPermanentWidget(m_serverStatus);
     statusBar()->addPermanentWidget(m_problemsButton);
     statusBar()->addPermanentWidget(m_position);
@@ -109,6 +138,37 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_tree, &FileTree::createRequested, this, &MainWindow::createItem);
     connect(m_tree, &FileTree::renameRequested, this, &MainWindow::renameItem);
     connect(m_tree, &FileTree::deleteRequested, this, &MainWindow::deleteItem);
+
+    connect(m_git, &GitPanel::statusChanged, m_tree, &FileTree::setGitStatus);
+    connect(m_git, &GitPanel::fileActivated, this, &MainWindow::openFile);
+    connect(m_git, &GitPanel::pulled, this, &MainWindow::refreshProject);
+    connect(m_git, &GitPanel::output, this, [this](const QString &text) {
+        showPanel(m_output);
+        m_output->append(text);
+    });
+    m_search->editorFor = [this](const QString &path) { return editorFor(path); };
+    connect(m_search, &SearchPanel::filesChanged, m_git, &GitPanel::refresh);
+    connect(m_search, &SearchPanel::matchActivated, this, [this](const QString &path, QPoint position, int length) {
+        CodeEditor *editor = openFile(path);
+        if (!editor)
+            return;
+        editor->setCursorPosition(position);
+        QTextCursor cursor = editor->textCursor();
+        cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor, length);
+        editor->setTextCursor(cursor);
+    });
+
+    addToolBar(m_run->toolBar());
+    m_run->currentFile = [this] { return currentEditor() ? currentEditor()->path() : QString(); };
+    connect(m_run, &RunController::aboutToRun, this, &MainWindow::saveAll);
+    connect(m_run, &RunController::consoleOutput, m_console, &OutputView::append);
+    connect(m_run, &RunController::taskOutput, m_output, &OutputView::append);
+    connect(m_run, &RunController::consoleRequested, this, [this] { showPanel(m_console); });
+    connect(m_run, &RunController::taskOutputRequested, this, [this] { showPanel(m_output); });
+    connect(m_run, &RunController::runningChanged, m_console, &OutputView::setInputEnabled);
+    connect(m_run, &RunController::taskFinished, this, &MainWindow::refreshProject);
+    connect(m_run, &RunController::editCommandsRequested, this, &MainWindow::editProjectCommands);
+    connect(m_console, &OutputView::inputEntered, m_run, &RunController::sendInput);
 
     m_autoSave.setInterval(5000);
     connect(&m_autoSave, &QTimer::timeout, this, [this] {
@@ -140,8 +200,9 @@ void MainWindow::createMenus()
     add(file, tr("New File…"), key(Qt::Key_N), [newItem] { newItem(false); });
     add(file, tr("New Folder…"), {}, [newItem] { newItem(true); });
     file->addSeparator();
+    add(file, tr("New Project…"), {}, [this] { newProject(); });
     add(file, tr("Open Folder…"), key(Qt::Key_O), [this] {
-        const QString path = QFileDialog::getExistingDirectory(this, tr("Open Flutter Project"));
+        const QString path = QFileDialog::getExistingDirectory(this, tr("Open Project"));
         if (!path.isEmpty())
             openProject(path);
     });
@@ -172,21 +233,46 @@ void MainWindow::createMenus()
     edits(tr("Paste"), QKeySequence::Paste, &QPlainTextEdit::paste);
     edits(tr("Select All"), QKeySequence::SelectAll, &QPlainTextEdit::selectAll);
     edit->addSeparator();
+#ifdef Q_OS_MACOS
+    const QKeySequence replaceKey(Qt::CTRL | Qt::ALT | Qt::Key_F); // Cmd+H hides the app
+#else
+    const QKeySequence replaceKey(Qt::CTRL | Qt::Key_H);
+#endif
+    m_editorActions << add(edit, tr("Find…"), key(Qt::Key_F), [this] { m_findBar->open(false); });
+    m_editorActions << add(edit, tr("Replace…"), replaceKey, [this] { m_findBar->open(true); });
+    m_editorActions << add(edit, tr("Find Next"), QKeySequence(Qt::Key_F3), [this] { m_findBar->step(1); });
+    m_editorActions << add(edit, tr("Find Previous"), QKeySequence(Qt::SHIFT | Qt::Key_F3),
+                           [this] { m_findBar->step(-1); });
+    add(edit, tr("Find in Files…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F), [this] {
+        const QString selected = currentEditor() ? currentEditor()->textCursor().selectedText() : QString();
+        m_sidebar->show();
+        m_sidebar->setCurrentWidget(m_search);
+        m_search->activate(selected.contains(QChar::ParagraphSeparator) ? QString() : selected);
+    });
+    edit->addSeparator();
     add(edit, tr("Preferences…"), key(Qt::Key_Comma), [this] {
         PreferencesDialog dialog(this);
-        const QString dart = FlutterSdk::findDart();
+        const auto servers = [] {
+            QList<QList<QStringList>> commands;
+            for (const ServerInfo &server : Languages::servers())
+                commands << Languages::serverCommands(server.key);
+            return commands;
+        };
+        const auto before = servers();
         connect(&dialog, &PreferencesDialog::changed, &MainWindow::applySettingsToAll);
         dialog.exec();
-        if (FlutterSdk::findDart() != dart)
-            for (MainWindow *window : mainWindows())
-                window->startLanguageServer();
+        const bool serversChanged = servers() != before;
+        for (MainWindow *window : mainWindows()) {
+            if (serversChanged)
+                window->restartServers();
+        }
     })->setMenuRole(QAction::PreferencesRole);
 
     QMenu *code = menuBar()->addMenu(tr("&Code"));
-    const auto dart = [&](const QString &text, const QKeySequence &shortcut, void (Intellisense::*slot)()) {
-        m_dartActions << add(code, text, shortcut, [this, slot] {
-            if (Intellisense *service = intellisense(currentEditor()))
-                (service->*slot)();
+    const auto service = [&](const QString &text, const QKeySequence &shortcut, void (Intellisense::*slot)()) {
+        m_serverActions << add(code, text, shortcut, [this, slot] {
+            if (Intellisense *current = intellisense(currentEditor()))
+                (current->*slot)();
         });
     };
 #ifdef Q_OS_MACOS
@@ -194,18 +280,20 @@ void MainWindow::createMenus()
 #else
     const QKeySequence completionKey(Qt::CTRL | Qt::Key_Space);
 #endif
-    dart(tr("Trigger Completion"), completionKey, &Intellisense::triggerCompletion);
-    dart(tr("Go to Definition"), QKeySequence(Qt::Key_F12), &Intellisense::goToDefinition);
-    dart(tr("Code Actions…"), key(Qt::Key_Period), &Intellisense::triggerCodeActions);
+    service(tr("Trigger Completion"), completionKey, &Intellisense::triggerCompletion);
+    service(tr("Go to Definition"), QKeySequence(Qt::Key_F12), &Intellisense::goToDefinition);
+    service(tr("Code Actions…"), key(Qt::Key_Period), &Intellisense::triggerCodeActions);
     m_editorActions << add(code, tr("Toggle Comment"), key(Qt::Key_Slash), [this] {
         if (CodeEditor *editor = currentEditor())
             editor->toggleComment();
     });
     code->addSeparator();
-    add(code, tr("Restart Language Server"), {}, [this] { startLanguageServer(); });
+    add(code, tr("Restart Language Servers"), {}, [this] { restartServers(); });
+
+    m_run->fillMenu(menuBar()->addMenu(tr("&Project")));
 
     QMenu *view = menuBar()->addMenu(tr("&View"));
-    add(view, tr("Toggle Sidebar"), key(Qt::Key_B), [this] { m_tree->setVisible(m_tree->isHidden()); });
+    add(view, tr("Toggle Sidebar"), key(Qt::Key_B), [this] { m_sidebar->setVisible(m_sidebar->isHidden()); });
     add(view, tr("Toggle Bottom Panel"), key(Qt::Key_J), [this] { togglePanel(); });
 }
 
@@ -264,7 +352,10 @@ bool MainWindow::openProject(const QString &path)
         }
     }
 
-    stopLanguageServer();
+    stopServers();
+    m_run->stopAll();
+    m_console->clear();
+    m_output->clear();
     m_project = project;
     Settings::addRecentProject(project);
     const Settings::Workspace state = Settings::workspace(project);
@@ -279,8 +370,53 @@ bool MainWindow::openProject(const QString &path)
     if (CodeEditor *active = editorFor(state.activeFile))
         m_tabs->setCurrentWidget(active);
     updateActions();
-    startLanguageServer();
+    m_git->setRoot(project);
+    m_search->setRoot(project);
+    const Project details = Project::detect(project);
+    m_run->setProject(details);
+    // These servers report problems for the whole project, so start before a file is opened.
+    if (details.kinds.contains(QStringLiteral("Flutter")) || details.kinds.contains(QStringLiteral("Dart")))
+        startServer(QStringLiteral("dart"));
     return true;
+}
+
+void MainWindow::refreshProject()
+{
+    if (m_project.isEmpty())
+        return;
+    m_tree->refresh();
+    m_git->refresh();
+    m_run->setProject(Project::detect(m_project));
+}
+
+void MainWindow::newProject()
+{
+    NewProjectDialog dialog(this);
+    if (dialog.exec() == QDialog::Accepted)
+        createProject(dialog.command(), dialog.projectFolder());
+}
+
+void MainWindow::createProject(const Command &command, const QString &folder)
+{
+    m_run->runTask(command, [this, folder](bool ok) {
+        if (ok && QFileInfo(folder).isDir())
+            openProject(folder);
+    });
+}
+
+void MainWindow::editProjectCommands()
+{
+    const QString path = Project::commandsFile(m_project);
+    if (!QFileInfo::exists(path)) {
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || file.write(Project::commandsTemplate()) < 0) {
+            showError(tr("Edit Project Commands"), file.errorString());
+            return;
+        }
+        file.close();
+        refreshProject();
+    }
+    openFile(path);
 }
 
 void MainWindow::saveWorkspace() const
@@ -305,7 +441,8 @@ void MainWindow::closeEvent(QCloseEvent *event)
         return;
     }
     saveWorkspace();
-    stopLanguageServer();
+    stopServers();
+    m_run->stopAll();
     if (m_showWelcomeOnClose && mainWindows().size() == 1)
         (new WelcomeWindow)->show();
     event->accept();
@@ -328,8 +465,10 @@ void MainWindow::changeEvent(QEvent *event)
 {
     QMainWindow::changeEvent(event);
     // Pick up files changed by other programs while Fide was in the background.
-    if (event->type() == QEvent::ActivationChange && isActiveWindow() && !m_project.isEmpty())
+    if (event->type() == QEvent::ActivationChange && isActiveWindow() && !m_project.isEmpty()) {
         m_tree->refresh();
+        m_git->refresh();
+    }
 }
 
 // ---- Editors ----
@@ -373,11 +512,11 @@ CodeEditor *MainWindow::openFile(const QString &path)
         if (editor == currentEditor())
             updateActions();
     });
-    if (Highlighter::languageFor(path) == Highlighter::Language::Dart) {
+    if (!editor->language()->server.isEmpty()) {
         auto *service = new Intellisense(editor);
         connect(service, &Intellisense::locationRequested, this, &MainWindow::openLocation);
         connect(service, &Intellisense::editRequested, this, &MainWindow::applyWorkspaceEdit);
-        service->setClient(m_client);
+        service->setClient(clientFor(editor));
         editor->setDiagnostics(m_diagnostics.value(path));
     }
     const int index = m_tabs->addTab(editor, QString());
@@ -401,7 +540,7 @@ void MainWindow::updateActions()
     const CodeEditor *editor = currentEditor();
     for (QAction *action : std::as_const(m_editorActions))
         action->setEnabled(editor);
-    for (QAction *action : std::as_const(m_dartActions))
+    for (QAction *action : std::as_const(m_serverActions))
         action->setEnabled(intellisense(editor));
     QStringList title;
     if (editor)
@@ -411,6 +550,7 @@ void MainWindow::updateActions()
     title << QStringLiteral("Fide");
     setWindowTitle(title.join(QStringLiteral(" — ")));
     setWindowModified(editor && editor->document()->isModified());
+    updateServerStatus();
     const QPoint position = editor ? editor->cursorPosition() : QPoint();
     m_position->setText(editor ? tr("Ln %1, Col %2").arg(position.y() + 1).arg(position.x() + 1) : QString());
 }
@@ -420,8 +560,17 @@ bool MainWindow::save(CodeEditor *editor, bool automatic)
     if (!editor)
         return true;
     QString error;
-    if (editor->save(&error))
+    if (editor->save(&error)) {
+        if (Intellisense *service = intellisense(editor))
+            service->saved();
+        if (!automatic)
+            m_run->fileSaved(editor->path());
+        if (editor->path() == Project::commandsFile(m_project)
+            || QFileInfo(editor->path()).path() == m_project) // a manifest may have changed
+            m_run->setProject(Project::detect(m_project));
+        m_git->refresh();
         return true;
+    }
     const QString title = tr("Could not save %1").arg(QFileInfo(editor->path()).fileName());
     if (automatic) // a dialog every five seconds would be unusable
         statusBar()->showMessage(title + QStringLiteral(": ") + error, 10000);
@@ -489,27 +638,53 @@ Intellisense *MainWindow::intellisense(const CodeEditor *editor)
 
 // ---- Language server ----
 
-void MainWindow::startLanguageServer()
+LspClient *MainWindow::clientFor(const CodeEditor *editor)
 {
-    stopLanguageServer();
-    if (m_project.isEmpty() || !languageServerEnabled)
-        return;
-    const QString dart = FlutterSdk::findDart();
-    if (dart.isEmpty()) {
-        m_serverStatus->setText(tr("Dart SDK not found"));
-        return;
+    const QString key = editor->language()->server;
+    if (key.isEmpty() || m_project.isEmpty())
+        return nullptr;
+    const auto it = m_clients.constFind(key);
+    return it != m_clients.constEnd() ? *it : startServer(key);
+}
+
+LspClient *MainWindow::startServer(const QString &key, int candidate)
+{
+    if (!languageServersEnabled)
+        return nullptr;
+    const QList<QStringList> commands = Languages::serverCommands(key);
+    if (candidate >= commands.size()) {
+        m_clients[key] = nullptr; // do not try again for every file
+        if (candidate == 0)
+            setServerStatus(key, tr("not installed (see Preferences > Languages)"));
+        return nullptr;
     }
-    m_client = new LspClient(this);
-    m_client->applyEdit = [this](const QJsonObject &edit) { return applyWorkspaceEdit(edit); };
-    connect(m_client, &LspClient::ready, this, [this] { m_serverStatus->setText(tr("Dart ready")); });
-    connect(m_client, &LspClient::analyzingChanged, this, [this](bool analyzing) {
-        m_serverStatus->setText(analyzing ? tr("Analyzing…") : tr("Dart ready"));
+    auto *client = new LspClient(this);
+    m_clients[key] = client;
+    client->applyEdit = [this](const QJsonObject &edit) { return applyWorkspaceEdit(edit); };
+    connect(client, &LspClient::ready, this, [this, key] { setServerStatus(key, tr("ready")); });
+    connect(client, &LspClient::analyzingChanged, this, [this, key](bool analyzing) {
+        setServerStatus(key, analyzing ? tr("analyzing…") : tr("ready"));
     });
-    connect(m_client, &LspClient::failed, this, [this](const QString &reason) {
-        m_serverStatus->setText(tr("Dart stopped"));
-        statusBar()->showMessage(reason, 10000);
+    const auto wasReady = std::make_shared<bool>(false);
+    connect(client, &LspClient::ready, this, [wasReady] { *wasReady = true; });
+    connect(client, &LspClient::failed, this, [=, this](const QString &reason) {
+        client->stop();
+        clearDiagnostics(key);
+        LspClient *next = nullptr;
+        if (*wasReady)
+            m_clients[key] = nullptr;
+        else
+            next = startServer(key, candidate + 1);
+        if (next) {
+            for (CodeEditor *editor : editors())
+                if (Intellisense *service = intellisense(editor); service && editor->language()->server == key)
+                    service->setClient(next);
+        } else {
+            setServerStatus(key, tr("stopped"));
+            statusBar()->showMessage(reason, 10000);
+        }
     });
-    connect(m_client, &LspClient::diagnosticsPublished, this,
+    connect(client, &LspClient::diagnosticsPublished, this,
             [this](const QString &path, const QList<Diagnostic> &diagnostics) {
                 if (diagnostics.isEmpty())
                     m_diagnostics.remove(path);
@@ -519,26 +694,72 @@ void MainWindow::startLanguageServer()
                     editor->setDiagnostics(diagnostics);
                 m_problemsTimer.start();
             });
-    m_serverStatus->setText(tr("Starting Dart…"));
-    m_client->start(dart, m_project);
-    for (CodeEditor *editor : editors())
-        if (Intellisense *service = intellisense(editor))
-            service->setClient(m_client);
+    setServerStatus(key, tr("starting…"));
+    client->start(commands[candidate], m_project);
+    return m_clients.value(key); // starting may already have failed and moved on
 }
 
-void MainWindow::stopLanguageServer()
+void MainWindow::stopServers()
 {
     for (CodeEditor *editor : editors()) {
         if (Intellisense *service = intellisense(editor))
             service->setClient(nullptr);
         editor->setDiagnostics({});
     }
-    if (m_client)
-        m_client->stop();
-    m_client = nullptr;
+    for (LspClient *client : std::as_const(m_clients))
+        if (client)
+            client->stop();
+    m_clients.clear();
+    m_serverStatuses.clear();
     m_diagnostics.clear();
-    m_serverStatus->clear();
+    updateServerStatus();
     showProblems();
+}
+
+void MainWindow::restartServers()
+{
+    const bool dart = m_clients.contains(QStringLiteral("dart"));
+    stopServers();
+    if (dart)
+        startServer(QStringLiteral("dart"));
+    for (CodeEditor *editor : editors())
+        if (Intellisense *service = intellisense(editor))
+            service->setClient(clientFor(editor));
+}
+
+void MainWindow::clearDiagnostics(const QString &server)
+{
+    for (auto it = m_diagnostics.begin(); it != m_diagnostics.end();) {
+        if (Languages::forFile(it.key())->server != server) {
+            ++it;
+            continue;
+        }
+        if (CodeEditor *editor = editorFor(it.key()))
+            editor->setDiagnostics({});
+        it = m_diagnostics.erase(it);
+    }
+    m_problemsTimer.start();
+}
+
+void MainWindow::setServerStatus(const QString &key, const QString &status)
+{
+    m_serverStatuses[key] = status;
+    updateServerStatus();
+}
+
+void MainWindow::updateServerStatus()
+{
+    // Shows the server of the current file.
+    const CodeEditor *editor = currentEditor();
+    QString key = editor ? editor->language()->server : QString();
+    if (!m_serverStatuses.contains(key) && m_serverStatuses.contains(QStringLiteral("dart")) && !editor)
+        key = QStringLiteral("dart");
+    QString text = editor ? editor->language()->name : QString();
+    if (m_serverStatuses.contains(key))
+        for (const ServerInfo &server : Languages::servers())
+            if (server.key == key)
+                text = QStringLiteral("%1: %2").arg(editor ? editor->language()->name : server.name, m_serverStatuses[key]);
+    m_serverStatus->setText(text);
 }
 
 void MainWindow::openLocation(const QString &path, QPoint position)
@@ -605,6 +826,13 @@ void MainWindow::showProblems()
     m_problemsButton->setText(items.isEmpty() ? tr("No problems") : tr("Problems: %1").arg(items.size()));
 }
 
+void MainWindow::showPanel(QWidget *page)
+{
+    m_panel->setCurrentWidget(page);
+    if (m_panel->isHidden())
+        togglePanel();
+}
+
 void MainWindow::togglePanel()
 {
     m_panel->setVisible(m_panel->isHidden());
@@ -651,6 +879,7 @@ void MainWindow::createItem(const QString &folder, bool isFolder)
     }
     m_tree->expandFolder(folder);
     m_tree->refresh();
+    m_git->refresh();
     if (!isFolder)
         openFile(path);
 }
@@ -688,6 +917,7 @@ void MainWindow::renameItem(const QString &path)
             reopened->setCursorPosition(cursor);
     }
     m_tree->refresh();
+    m_git->refresh();
 }
 
 void MainWindow::deleteItem(const QString &path)
@@ -708,4 +938,5 @@ void MainWindow::deleteItem(const QString &path)
         }
     }
     m_tree->refresh();
+    m_git->refresh();
 }

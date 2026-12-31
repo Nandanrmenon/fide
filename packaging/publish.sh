@@ -1,6 +1,7 @@
 #!/bin/bash
-# Publishes the files in dist/ on the website and as a GitHub release. Only for the "publish"
-# job of .github/workflows/build.yml, which provides the variables.
+# Publishes the files in dist/ as a GitHub release, with the website that the server fetches from
+# there, see fetch-site.sh. Only for the "publish" job of .github/workflows/build.yml, which
+# provides the variables.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -20,10 +21,11 @@ trap 'rm -f "$key"' EXIT
 printf '%s\n' "$FIDE_SIGNING_KEY" > "$key"
 bash packaging/repository.sh dist site https://fide.blatfiron.com "$key"
 cp dist/SHA256SUMS site/
+tar -czf dist/site.tar.gz -C site .
 
 # A job that failed halfway can be run again.
 gh release view "$tag" > /dev/null 2>&1 ||
   gh release create "$tag" --verify-tag --draft --title "Fide ${tag#v}" --notes-file packaging/release-notes.md
-gh release upload "$tag" --clobber "${installers[@]}" "${debs[@]}" "${rpms[@]}" dist/SHA256SUMS
-bash packaging/upload.sh site
+gh release upload "$tag" --clobber "${installers[@]}" "${debs[@]}" "${rpms[@]}" dist/SHA256SUMS \
+  dist/site.tar.gz site/latest.json
 gh release edit "$tag" --draft=false

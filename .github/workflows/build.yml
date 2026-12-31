@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   # Finds what would stop a release before anything is built. The version is set in
-  # CMakeLists.txt; a tag has to match it. Started by hand, this tries the login of the website.
+  # CMakeLists.txt; a tag has to match it. Started by hand, this looks for the signing key.
   check:
     name: Ready to publish
     if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 10
     environment: release
     steps:
-      - run: apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates git lftp openssh-client
+      - run: apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates git
       - uses: actions/checkout@v7
       - name: The tag matches the version
         if: github.ref_type == 'tag'
@@ -38,19 +38,10 @@ jobs:
             echo "The tag is $GITHUB_REF_NAME, but CMakeLists.txt has version $version."
             exit 1
           fi
-      - name: The secrets are there and the login works
+      - name: The signing key is there
         env:
           FIDE_SIGNING_KEY: ${{ secrets.FIDE_SIGNING_KEY }}
-          SFTP_HOST: ${{ secrets.SFTP_HOST }}
-          SFTP_PORT: ${{ secrets.SFTP_PORT }}
-          SFTP_USER: ${{ secrets.SFTP_USER }}
-          SFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
-          SFTP_KEY: ${{ secrets.SFTP_KEY }}
-          SFTP_PATH: ${{ secrets.SFTP_PATH }}
-          SFTP_KNOWN_HOSTS: ${{ secrets.SFTP_KNOWN_HOSTS }}
-        run: |
-          [ -n "$FIDE_SIGNING_KEY" ] || { echo "The secret FIDE_SIGNING_KEY is missing."; exit 1; }
-          bash packaging/upload.sh --check
+        run: '[ -n "$FIDE_SIGNING_KEY" ] || { echo "The secret FIDE_SIGNING_KEY is missing."; exit 1; }'
 
   linux:
     needs: check
@@ -193,7 +184,7 @@ jobs:
     steps:
       - run: >-
           apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends
-          apt-utils ca-certificates createrepo-c gh git gnupg lftp openssh-client rpm
+          apt-utils ca-certificates createrepo-c gh git gnupg rpm
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
@@ -204,11 +195,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           FIDE_SIGNING_KEY: ${{ secrets.FIDE_SIGNING_KEY }}
-          SFTP_HOST: ${{ secrets.SFTP_HOST }}
-          SFTP_PORT: ${{ secrets.SFTP_PORT }}
-          SFTP_USER: ${{ secrets.SFTP_USER }}
-          SFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
-          SFTP_KEY: ${{ secrets.SFTP_KEY }}
-          SFTP_PATH: ${{ secrets.SFTP_PATH }}
-          SFTP_KNOWN_HOSTS: ${{ secrets.SFTP_KNOWN_HOSTS }}
         run: bash packaging/publish.sh

@@ -16,30 +16,29 @@ Pushing a version tag to [GitHub](https://github.com/Nandanrmenon/fide) builds, 
    git push origin v2.1.0
    ```
 
-If the tag and the version differ, or the login of the website does not work, it stops before it builds anything. If publishing fails halfway, choose *Re-run failed jobs*.
+If the tag and the version differ, or the signing key is missing, it stops before it builds anything. If publishing fails halfway, choose *Re-run failed jobs*. The website follows within an hour.
 
 ## Set up the website once
 
-1. Create the subdomain with a folder of its own, and turn on HTTPS.
-2. Create an SFTP account that can only reach this folder.
+GitHub cannot reach the server, so the server fetches each release from GitHub.
 
-The address is saved on the computers of your users, so do not change it later. The server behind it can change. Uploading removes old files only from the folders `deb`, `rpm` and `windows`.
+1. Create the subdomain with a folder of its own, and turn on HTTPS.
+2. Copy [`packaging/fetch-site.sh`](../packaging/fetch-site.sh) to the server, outside the folder of the website.
+3. Add a cron job that runs once an hour, with the real paths:
+
+   ```bash
+   bash /home/you/fetch-site.sh /home/you/domains/fide.blatfiron.com/public_html
+   ```
+
+It does nothing if there is no new version. It needs `bash`, `curl` and `tar`. If the script changes in the repository, copy it again.
+
+The address is saved on the computers of your users, so do not change it later. The server behind it can change. Old files are only removed from the folders `deb`, `rpm` and `windows`.
 
 ## Set up GitHub once
 
-In *Settings > Environments*, create the environment `release`. Under *Deployment branches and tags*, choose *Selected branches and tags* and add the branch `main` and the tag `v*`. Then add these **environment secrets**:
+In *Settings > Environments*, create the environment `release`. Under *Deployment branches and tags*, choose *Selected branches and tags* and add the branch `main` and the tag `v*`. Then add the **environment secret** `FIDE_SIGNING_KEY`: everything in the file of the [signing key](#the-signing-key), including the `BEGIN` and `END` lines.
 
-| Secret | Value |
-| --- | --- |
-| `SFTP_HOST` | The name of the server |
-| `SFTP_PORT` | Only if it is not 22 |
-| `SFTP_USER` | The name of the account |
-| `SFTP_PASSWORD` or `SFTP_KEY` | Its password, or a private key without a passphrase |
-| `SFTP_PATH` | The folder of the website as the account sees it, `.` if it starts there |
-| `SFTP_KNOWN_HOSTS` | Everything that `ssh-keyscan -p 22 <server>` prints. Compare it with what your hosting says: it proves that the upload goes to your server. |
-| `FIDE_SIGNING_KEY` | Everything in the file of the [signing key](#the-signing-key), including the `BEGIN` and `END` lines |
-
-To try the login, open *Actions > Build > Run workflow*. The job *Ready to publish* does it and publishes nothing.
+To check it, open *Actions > Build > Run workflow*. The job *Ready to publish* looks for the key, and nothing is published.
 
 In *Settings > Rules > Rulesets*, protect the tags `v*`, so that only you can create, change or delete them. Everyone who may create them can publish packages signed with your key.
 
@@ -81,9 +80,9 @@ Fide 2.0 came from GitLab, and computers that installed it ask `https://nahnah.g
 
 | Problem | Cause |
 | --- | --- |
-| *Ready to publish* says that a secret is missing | It is not in the environment `release`. |
-| "Host key verification failed" | `SFTP_KNOWN_HOSTS` does not fit the server or the port. |
-| "Access failed: No such file" | `SFTP_PATH` is wrong. |
+| *Ready to publish* says that the secret is missing | It is not in the environment `release`. |
+| The cron job reports error 404 | There is no release on GitHub yet. |
+| The website stays on the old version | Look at the output of the cron job. After a failure it tries again an hour later. |
 | "The tag is …, but CMakeLists.txt has version …" | Delete the tag, set the version and tag again. |
 | The exported key file is empty | The key was created in another terminal. Repeat all commands of step 1 in one terminal. |
 | Windows warns about an unknown publisher | The installer has no code-signing certificate. The key above is only for the Linux repositories. |

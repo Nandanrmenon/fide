@@ -2466,6 +2466,8 @@ private slots:
         QTRY_VERIFY2(view.text().count(QStringLiteral("gr\u00fc\u00df [201~ \U0001F600")) == 2, // the echo and cat
                      qPrintable(terminalState(view.text())));
         QTRY_COMPARE(view.text().count(QStringLiteral("next")), 2);
+        view.paste(QStringLiteral("abc\r\n")); // a short text once lost letters
+        QTRY_COMPARE(view.text().count(QStringLiteral("abc")), 2);
         QCOMPARE(finished.count(), 0);
         QTest::keyClick(&view, Qt::Key_D, kTerminalControl);
         QTRY_COMPARE(finished.count(), 1);

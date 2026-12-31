@@ -532,8 +532,10 @@ void TerminalView::focusOutEvent(QFocusEvent *event)
 void TerminalView::paste(const QString &text)
 {
     // Copied text may contain control characters, which could run commands or end the paste early.
+    QString lines = text; // not a temporary in the loop, which would be gone before the first round
+    lines.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     QString clean;
-    for (const QChar c : QString(text).replace(QStringLiteral("\r\n"), QStringLiteral("\n")))
+    for (const QChar c : std::as_const(lines))
         if (c == u'\n')
             clean += u'\r';
         else if (c == u'\t' || (c.unicode() >= 0x20 && !(c.unicode() >= 0x7F && c.unicode() < 0xA0)))

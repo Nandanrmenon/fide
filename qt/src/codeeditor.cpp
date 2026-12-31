@@ -37,7 +37,7 @@ CodeEditor::CodeEditor(const QString &path, QWidget *parent)
     setFrameShape(QFrame::NoFrame);
     setLineWrapMode(QPlainTextEdit::NoWrap);
     connect(this, &QPlainTextEdit::blockCountChanged, this, &CodeEditor::layoutGutter);
-    connect(this, &QPlainTextEdit::cursorPositionChanged, this, &CodeEditor::updateCurrentLine);
+    connect(this, &QPlainTextEdit::cursorPositionChanged, this, &CodeEditor::updateSelections);
     connect(this, &QPlainTextEdit::updateRequest, this, [this](const QRect &rect, int dy) {
         if (dy)
             m_gutter->scroll(0, dy);
@@ -84,13 +84,24 @@ QPoint CodeEditor::cursorPosition() const
 
 void CodeEditor::setCursorPosition(QPoint position)
 {
-    QTextBlock block = document()->findBlockByNumber(position.y());
-    if (!block.isValid())
-        block = document()->lastBlock();
-    QTextCursor cursor(block);
-    cursor.setPosition(block.position() + qBound(0, position.x(), block.length() - 1));
+    QTextCursor cursor(document());
+    cursor.setPosition(positionAt(position));
     setTextCursor(cursor);
     centerCursor();
+}
+
+int CodeEditor::positionAt(QPoint point) const
+{
+    const QTextBlock block = document()->findBlockByNumber(point.y());
+    if (!block.isValid())
+        return point.y() < 0 ? 0 : document()->characterCount() - 1;
+    return block.position() + qBound(0, point.x(), block.length() - 1);
+}
+
+QPoint CodeEditor::pointAt(int position) const
+{
+    const QTextBlock block = document()->findBlock(position);
+    return {position - block.position(), block.blockNumber()};
 }
 
 void CodeEditor::applySettings(const Settings::Editor &settings)
@@ -99,7 +110,7 @@ void CodeEditor::applySettings(const Settings::Editor &settings)
     setFont(settings.font);
     setTabStopDistance(QFontMetricsF(settings.font).horizontalAdvance(u' ') * settings.tabWidth);
     layoutGutter();
-    updateCurrentLine();
+    updateSelections();
     viewport()->update();
 }
 
@@ -107,14 +118,30 @@ void CodeEditor::applySettings(const Settings::Editor &settings)
 
 void CodeEditor::keyPressEvent(QKeyEvent *event)
 {
+    const int revision = document()->revision();
+    if (!handleEditingKey(event))
+        QPlainTextEdit::keyPressEvent(event);
+    if (document()->revision() != revision)
+        emit typed();
+}
+
+void CodeEditor::inputMethodEvent(QInputMethodEvent *event)
+{
+    QPlainTextEdit::inputMethodEvent(event);
+    if (!event->commitString().isEmpty())
+        emit typed();
+}
+
+bool CodeEditor::handleEditingKey(QKeyEvent *event)
+{
     const bool plain = !(event->modifiers() & ~(Qt::ShiftModifier | Qt::KeypadModifier));
     if (plain && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
         newLine(); // also for Shift+Enter, which would insert a soft line break
-        return;
+        return true;
     }
     if (plain && event->key() == Qt::Key_Backtab) {
         indentSelection(false);
-        return;
+        return true;
     }
     if (event->modifiers() == Qt::NoModifier && event->key() == Qt::Key_Tab) {
         const QTextCursor c = textCursor();
@@ -123,9 +150,9 @@ void CodeEditor::keyPressEvent(QKeyEvent *event)
             indentSelection(true);
         else
             insertIndent();
-        return;
+        return true;
     }
-    QPlainTextEdit::keyPressEvent(event);
+    return false;
 }
 
 void CodeEditor::newLine()
@@ -200,6 +227,112 @@ void CodeEditor::indentSelection(bool indent)
     cursor.endEditBlock();
 }
 
+void CodeEditor::applyEdits(const QJsonArray &edits)
+{
+    struct Edit { int start, end; QString text; };
+    QList<Edit> list;
+    for (const QJsonValue &edit : edits)
+        list << Edit{positionAt(Lsp::toPoint(edit[u"range"][u"start"])),
+                     positionAt(Lsp::toPoint(edit[u"range"][u"end"])), edit[u"newText"].toString()};
+    // From the bottom up, so earlier positions stay valid. Insertions at the same place
+    // are applied last to first, which leaves them in the order they were given.
+    std::reverse(list.begin(), list.end());
+    std::stable_sort(list.begin(), list.end(), [](const Edit &a, const Edit &b) { return a.start > b.start; });
+
+    QTextCursor cursor(document());
+    cursor.beginEditBlock();
+    for (const Edit &edit : std::as_const(list)) {
+        cursor.setPosition(edit.start);
+        cursor.setPosition(edit.end, QTextCursor::KeepAnchor);
+        cursor.insertText(edit.text);
+    }
+    cursor.endEditBlock();
+}
+
+void CodeEditor::toggleComment()
+{
+    const Highlighter::Language language = Highlighter::languageFor(m_path);
+    if (language != Highlighter::Language::Dart && language != Highlighter::Language::Yaml)
+        return;
+    const QString marker = language == Highlighter::Language::Dart ? QStringLiteral("//") : QStringLiteral("#");
+
+    QTextCursor cursor = textCursor();
+    const QTextBlock first = document()->findBlock(cursor.selectionStart());
+    QTextBlock last = document()->findBlock(cursor.selectionEnd());
+    if (last != first && cursor.selectionEnd() == last.position())
+        last = last.previous();
+
+    QList<QTextBlock> blocks;
+    bool allCommented = true;
+    for (QTextBlock block = first; block.isValid(); block = block.next()) {
+        if (const QString text = block.text().trimmed(); !text.isEmpty()) {
+            blocks << block;
+            allCommented = allCommented && text.startsWith(marker);
+        }
+        if (block == last)
+            break;
+    }
+    cursor.beginEditBlock();
+    for (const QTextBlock &block : std::as_const(blocks)) {
+        QTextCursor edit(block);
+        if (allCommented) {
+            const QString text = block.text();
+            const qsizetype at = text.indexOf(marker);
+            const bool space = text.mid(at + marker.size()).startsWith(u' ');
+            edit.setPosition(block.position() + int(at));
+            edit.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, int(marker.size()) + space);
+            edit.removeSelectedText();
+        } else {
+            edit.insertText(marker + u' ');
+        }
+    }
+    cursor.endEditBlock();
+}
+
+// ---- Diagnostics ----
+
+void CodeEditor::setDiagnostics(const QList<Diagnostic> &diagnostics)
+{
+    m_marks.clear();
+    for (const Diagnostic &diagnostic : diagnostics) {
+        QTextCursor range(document());
+        const int start = positionAt(diagnostic.start);
+        const int end = positionAt(diagnostic.end);
+        range.setPosition(start);
+        range.setPosition(end, QTextCursor::KeepAnchor);
+        if (start == end) { // make empty ranges visible
+            range.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
+            if (!range.hasSelection())
+                range.movePosition(QTextCursor::PreviousCharacter, QTextCursor::KeepAnchor);
+        }
+        m_marks << Mark{range, diagnostic};
+    }
+    updateSelections();
+}
+
+bool CodeEditor::containsPosition(const Mark &mark, int position) const
+{
+    return position >= mark.range.selectionStart() && position <= mark.range.selectionEnd();
+}
+
+QJsonArray CodeEditor::diagnosticsAt(int position) const
+{
+    QJsonArray out;
+    for (const Mark &mark : m_marks)
+        if (containsPosition(mark, position))
+            out << mark.diagnostic.json;
+    return out;
+}
+
+QString CodeEditor::diagnosticTextAt(int position) const
+{
+    QStringList out;
+    for (const Mark &mark : m_marks)
+        if (containsPosition(mark, position))
+            out << mark.diagnostic.message;
+    return out.join(u'\n');
+}
+
 // ---- Painting ----
 
 void CodeEditor::changeEvent(QEvent *event)
@@ -212,10 +345,10 @@ void CodeEditor::changeEvent(QEvent *event)
 void CodeEditor::updateColors()
 {
     m_highlighter->setDark(palette().color(QPalette::Base).lightnessF() < 0.5);
-    updateCurrentLine();
+    updateSelections();
 }
 
-void CodeEditor::updateCurrentLine()
+void CodeEditor::updateSelections()
 {
     QList<QTextEdit::ExtraSelection> selections;
     if (m_settings.highlightLine) {
@@ -225,6 +358,15 @@ void CodeEditor::updateCurrentLine()
         line.cursor = textCursor();
         line.cursor.clearSelection();
         selections << line;
+    }
+    for (const Mark &mark : std::as_const(m_marks)) {
+        QTextEdit::ExtraSelection underline;
+        underline.cursor = mark.range;
+        underline.format.setUnderlineStyle(QTextCharFormat::WaveUnderline);
+        underline.format.setUnderlineColor(mark.diagnostic.severity == Diagnostic::Error     ? QColor(0xffe01b24)
+                                           : mark.diagnostic.severity == Diagnostic::Warning ? QColor(0xffe5a50a)
+                                                                                             : QColor(0xff3584e4));
+        selections << underline;
     }
     setExtraSelections(selections);
     m_gutter->update();

@@ -1,0 +1,70 @@
+# Builds and tests the Qt version (qt/) on every platform it supports.
+stages: [build]
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+variables:
+  QT_VERSION: "6.8.3"
+  AQT_VERSION: "3.3.0"
+
+.build:
+  stage: build
+  timeout: 45 minutes
+  artifacts:
+    expire_in: 1 week
+    paths: [dist/]
+
+linux:
+  extends: .build
+  image: fedora:latest
+  script:
+    - dnf install -y --setopt=install_weak_deps=False cmake ninja-build gcc-c++ git qt6-qtbase-devel qt6-qtsvg-devel dejavu-sans-mono-fonts
+    - cmake -S qt -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+    - cmake --build build
+    - ctest --test-dir build --output-on-failure
+    - cmake --install build --prefix dist
+
+windows:
+  extends: .build
+  tags: [saas-windows-medium-amd64]
+  script:
+    - $ErrorActionPreference = "Stop"
+    - $PSNativeCommandUseErrorActionPreference = $true
+    - python -m pip install "aqtinstall==$env:AQT_VERSION"
+    - python -m aqt install-qt windows desktop $env:QT_VERSION win64_msvc2022_64 --outputdir C:\Qt
+    - if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    - $env:PATH = "C:\Qt\$env:QT_VERSION\msvc2022_64\bin;$env:PATH"
+    - cmake -S qt -B build -A x64 "-DCMAKE_PREFIX_PATH=C:/Qt/$env:QT_VERSION/msvc2022_64"
+    - if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    - cmake --build build --config Release --parallel
+    - if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    - ctest --test-dir build -C Release --output-on-failure
+    - if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    - New-Item -ItemType Directory -Force dist | Out-Null
+    - Copy-Item build\Release\fide.exe dist\
+    - windeployqt --release dist\fide.exe
+    - if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+# GitLab.com only offers macOS runners to Premium, Ultimate and approved open source
+# projects. Set the CI/CD variable FIDE_MACOS_CI to 1 to turn this job on.
+macos:
+  extends: .build
+  tags: [saas-macos-medium-m1]
+  image: macos-27-xcode-27
+  rules:
+    - if: $FIDE_MACOS_CI == "1"
+  script:
+    - python3 -m venv venv && . venv/bin/activate
+    - pip install "aqtinstall==$AQT_VERSION" cmake ninja
+    - python -m aqt install-qt mac desktop "$QT_VERSION" clang_64 --outputdir "$PWD/qt-sdk"
+    - export PATH="$PWD/qt-sdk/$QT_VERSION/macos/bin:$PATH"
+    - cmake -S qt -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/qt-sdk/$QT_VERSION/macos"
+    - cmake --build build
+    - ctest --test-dir build --output-on-failure
+    - mkdir dist && cp -R build/fide.app dist/
+    - macdeployqt dist/fide.app

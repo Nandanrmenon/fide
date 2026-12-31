@@ -68,7 +68,7 @@ npm start
 
 ### Qt version (in progress)
 
-A cross-platform port to C++ and Qt 6 lives in [`qt/`](qt/). It currently covers the project tree, tabbed editor, preferences and Flutter SDK detection. Code intelligence, running apps, git, search and the terminal are still only in the GTK version.
+A cross-platform port to C++ and Qt 6 lives in [`qt/`](qt/). It currently covers the project tree, tabbed editor, preferences, Flutter SDK detection and Dart code intelligence (diagnostics, completion, signature help, hover, go to definition and code actions). Running apps, git, search and the terminal are still only in the GTK version.
 
 It needs CMake 3.21+, a C++20 compiler and Qt 6.8+ with the Svg module (Fedora: `sudo dnf install qt6-qtbase-devel qt6-qtsvg-devel`).
 
@@ -78,6 +78,8 @@ cmake --build qt/build --parallel
 ctest --test-dir qt/build --output-on-failure
 ./qt/build/fide
 ```
+
+GitLab CI builds and tests it on Linux and Windows. The macOS job needs a GitLab plan with macOS runners; set the CI/CD variable `FIDE_MACOS_CI` to `1` to turn it on.
 
 ### Packaging & Installation (Arch Linux)
 Fide includes support for packaging via an Arch Linux `PKGBUILD`.

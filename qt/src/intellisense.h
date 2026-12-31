@@ -1,0 +1,98 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QObject>
+#include <QPointer>
+#include <QTextCursor>
+#include <QTimer>
+
+class CodeEditor;
+class LspClient;
+class PopupList;
+class QHelpEvent;
+class QKeyEvent;
+class QLabel;
+
+// A snippet with its placeholders filled in, and the part to select afterwards.
+struct Snippet {
+    QString text;
+    qsizetype start = -1; // -1: put the cursor at the end
+    qsizetype length = 0;
+
+    static Snippet expand(const QString &source);
+};
+
+// 0: exact prefix, 1: prefix ignoring case, 2: scattered letters, -1: no match.
+int completionScore(const QString &query, const QString &text);
+
+// Keeps one editor's text in sync with the language server, and provides completion,
+// signature help, hover, go to definition and code actions for it.
+class Intellisense : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit Intellisense(CodeEditor *editor);
+    ~Intellisense() override;
+
+    void setClient(LspClient *client);
+
+    void triggerCompletion();
+    void goToDefinition() { goToDefinition(-1); }
+    void triggerCodeActions();
+
+signals:
+    void locationRequested(const QString &path, QPoint position);
+    void editRequested(const QJsonObject &workspaceEdit);
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    bool isReady() const;
+    void open();
+    void flush();
+    QJsonObject documentParams() const;
+    QJsonObject positionParams(QPoint position) const;
+
+    void update(bool manual);
+    void requestCompletion(QPoint position, int startColumn, bool afterDot);
+    void showCompletions();
+    void completionSelected();
+    void accept(QJsonObject item);
+    void applyLateEdits(const QJsonArray &edits, const QTextCursor &inserted, int originalLine);
+    void requestSignature(QPoint position, const QString &before);
+    void showHover(const QHelpEvent *event);
+    void goToDefinition(int documentPosition);
+    void runCodeAction(const QJsonObject &action);
+    int wordPositionAt(QPoint viewportPoint) const;
+
+    bool handleKey(const QKeyEvent *event);
+    void hidePopups();
+    void showPopup(QWidget *popup, int documentPosition, bool above);
+
+    CodeEditor *m_editor;
+    const QString m_uri;
+    QPointer<LspClient> m_client;
+    int m_version = 0; // 0: not open on the server
+    bool m_dirty = false;
+    QTimer m_syncTimer;
+    QTimer m_updateTimer;
+    QTimer m_resolveTimer;
+
+    // Popups are children of the window, which works the same on every platform.
+    QPointer<PopupList> m_completion;
+    QPointer<PopupList> m_actions;
+    QPointer<QLabel> m_signature;
+
+    struct {
+        QPoint start = {-1, -1};
+        QList<QJsonObject> items;
+        bool incomplete = false;
+    } m_session;
+    QHash<int, QJsonObject> m_resolved; // by index in m_session.items
+    int m_completionRequest = 0;
+    int m_signatureRequest = 0;
+    int m_hoverRequest = 0;
+    int m_actionRequest = 0;
+};

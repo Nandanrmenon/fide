@@ -16,7 +16,10 @@ qt_add_library(fidecore STATIC
   src/filetree.cpp src/filetree.h
   src/fluttersdk.cpp src/fluttersdk.h
   src/highlighter.cpp src/highlighter.h
+  src/intellisense.cpp src/intellisense.h
+  src/lspclient.cpp src/lspclient.h
   src/mainwindow.cpp src/mainwindow.h
+  src/popuplist.cpp src/popuplist.h
   src/preferencesdialog.cpp src/preferencesdialog.h
   src/settings.cpp src/settings.h
   src/textfile.cpp src/textfile.h

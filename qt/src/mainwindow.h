@@ -1,14 +1,20 @@
 #pragma once
 
+#include "lspclient.h"
+
 #include <QMainWindow>
+#include <QMap>
 #include <QTimer>
 
 class CodeEditor;
 class FileTree;
+class Intellisense;
 class QLabel;
 class QMenu;
 class QSplitter;
 class QTabWidget;
+class QToolButton;
+class QTreeWidget;
 
 class MainWindow : public QMainWindow
 {
@@ -24,6 +30,8 @@ public:
     QString project() const { return m_project; }
 
     static void applySettingsToAll();
+    // Turned off by tests that do not need the Dart SDK.
+    static inline bool languageServerEnabled = true;
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -41,10 +49,19 @@ private:
     bool save(CodeEditor *editor, bool automatic = false);
     void saveAll();
     bool closeEditor(CodeEditor *editor);
+    void removeEditor(CodeEditor *editor);
+    static Intellisense *intellisense(const CodeEditor *editor);
     // Asks about unsaved changes; false means cancel.
     bool confirmUnsaved(const QList<CodeEditor *> &editors);
     void saveWorkspace() const;
     void quit();
+
+    void startLanguageServer();
+    void stopLanguageServer();
+    void openLocation(const QString &path, QPoint position);
+    bool applyWorkspaceEdit(const QJsonObject &edit);
+    void showProblems();
+    void togglePanel();
 
     void createItem(const QString &folder, bool isFolder);
     void renameItem(const QString &path);
@@ -55,8 +72,16 @@ private:
     FileTree *m_tree;
     QTabWidget *m_tabs;
     QLabel *m_position;
+    QLabel *m_serverStatus;
+    QToolButton *m_problemsButton;
+    QTreeWidget *m_problems;
+    QTabWidget *m_panel;
     QMenu *m_recentMenu = nullptr;
     QList<QAction *> m_editorActions;
+    QList<QAction *> m_dartActions;
     QTimer m_autoSave;
+    QTimer m_problemsTimer;
+    QPointer<LspClient> m_client;
+    QMap<QString, QList<Diagnostic>> m_diagnostics; // by path
     bool m_showWelcomeOnClose = true;
 };

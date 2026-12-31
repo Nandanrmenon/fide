@@ -2,11 +2,17 @@
 #include "filetree.h"
 #include "fluttersdk.h"
 #include "highlighter.h"
+#include "intellisense.h"
+#include "lspclient.h"
 #include "mainwindow.h"
+#include "popuplist.h"
 #include "settings.h"
 #include "textfile.h"
 
 #include <QApplication>
+#include <QHelpEvent>
+#include <QJsonArray>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QMessageBox>
@@ -14,6 +20,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
+#include <QToolTip>
 #include <QTreeWidget>
 
 class Tests : public QObject
@@ -56,11 +63,40 @@ class Tests : public QObject
         });
     }
 
+    static QJsonObject edit(QPoint start, QPoint end, const QString &text)
+    {
+        return {{QStringLiteral("range"), QJsonObject{{QStringLiteral("start"), Lsp::toJson(start)},
+                                                      {QStringLiteral("end"), Lsp::toJson(end)}}},
+                {QStringLiteral("newText"), text}};
+    }
+
+    // A window with the project p, connected to the real Dart language server.
+    std::unique_ptr<MainWindow> dartWindow()
+    {
+        MainWindow::languageServerEnabled = true;
+        auto window = std::make_unique<MainWindow>();
+        window->setAttribute(Qt::WA_DeleteOnClose, false);
+        window->show();
+        window->activateWindow();
+        window->openProject(path(QStringLiteral("p")));
+        return window;
+    }
+
+    static PopupList *visiblePopup(const MainWindow &window)
+    {
+        const QList<PopupList *> popups = window.findChildren<PopupList *>();
+        for (PopupList *popup : popups)
+            if (popup->isVisible())
+                return popup;
+        return nullptr;
+    }
+
 private slots:
     void init()
     {
         m_dir = std::make_unique<QTemporaryDir>();
         Settings::setDirForTesting(path(QStringLiteral("config")));
+        MainWindow::languageServerEnabled = false;
     }
 
     void textFileRoundTrip_data()
@@ -230,6 +266,158 @@ private slots:
         QCOMPARE(QFileInfo(FlutterSdk::findDart()), QFileInfo(path(dart)));
     }
 
+    void messagesAreSplit()
+    {
+        QByteArray buffer = "Content-Length: 2\r\n\r\n{}content-length:4\r\nX: y\r\n\r\n\xC3\xA9";
+        QByteArray body;
+        QVERIFY(Lsp::takeMessage(buffer, &body));
+        QCOMPARE(body, QByteArray("{}"));
+        QVERIFY(!Lsp::takeMessage(buffer, &body));
+        buffer += "ab";
+        QVERIFY(Lsp::takeMessage(buffer, &body));
+        QCOMPARE(body, QByteArray("\xC3\xA9" "ab"));
+        QVERIFY(buffer.isEmpty());
+        buffer = "Bad: 1\r\n\r\nContent-Length: 1\r\n\r\nx";
+        QVERIFY(Lsp::takeMessage(buffer, &body));
+        QCOMPARE(body, QByteArray("x"));
+    }
+
+    void uris()
+    {
+        const QString file = path(QStringLiteral("a b#ü.dart"));
+        QCOMPARE(Lsp::pathFromUri(Lsp::uriFromPath(file)), file);
+#ifdef Q_OS_WIN
+        QCOMPARE(Lsp::pathFromUri(QStringLiteral("file:///c%3A/x/y.dart")), QStringLiteral("C:/x/y.dart"));
+#endif
+    }
+
+    void snippets_data()
+    {
+        QTest::addColumn<QString>("source");
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<int>("start");
+        QTest::addColumn<int>("length");
+        QTest::newRow("plain") << "abc" << "abc" << -1 << 0;
+        QTest::newRow("stops") << "f($2, ${1:x})$0" << "f(, x)" << 4 << 1;
+        QTest::newRow("only end") << "f($0);" << "f();" << 2 << 0;
+        QTest::newRow("nested") << "${1:a ${2:b} c}" << "a b c" << 0 << 5;
+        QTest::newRow("choice") << "${1|one,two|}!" << "one!" << 0 << 3;
+        QTest::newRow("escaped") << "\\$1 \\} $x" << "$1 } $x" << -1 << 0;
+    }
+
+    void snippets()
+    {
+        QFETCH(QString, source);
+        const Snippet snippet = Snippet::expand(source);
+        QTEST(snippet.text, "text");
+        QTEST(int(snippet.start), "start");
+        QTEST(int(snippet.length), "length");
+    }
+
+    void completionScores()
+    {
+        QCOMPARE(completionScore(QStringLiteral("set"), QStringLiteral("setState")), 0);
+        QCOMPARE(completionScore(QStringLiteral("SET"), QStringLiteral("setState")), 1);
+        QCOMPARE(completionScore(QStringLiteral("ss"), QStringLiteral("setState")), 2);
+        QCOMPARE(completionScore(QStringLiteral("sx"), QStringLiteral("setState")), -1);
+        QCOMPARE(completionScore(QStringLiteral("t"), QStringLiteral("setState")), -1);
+    }
+
+    void editsUseOriginalCoordinates()
+    {
+        CodeEditor editor(path(QStringLiteral("a.dart")));
+        editor.setPlainText(QStringLiteral("one\ntwo\n"));
+        editor.applyEdits({edit({0, 0}, {0, 0}, QStringLiteral("A")), edit({0, 0}, {0, 0}, QStringLiteral("B")),
+                           edit({0, 1}, {3, 1}, QStringLiteral("2\n2")), edit({0, 9}, {0, 9}, QStringLiteral("end"))});
+        QCOMPARE(editor.text(), QStringLiteral("ABone\n2\n2\nend"));
+        editor.undo();
+        QCOMPARE(editor.text(), QStringLiteral("one\ntwo\n"));
+    }
+
+    void comments()
+    {
+        CodeEditor editor(path(QStringLiteral("a.dart")));
+        editor.setPlainText(QStringLiteral("  a\n\n// b"));
+        editor.selectAll();
+        editor.toggleComment();
+        QCOMPARE(editor.text(), QStringLiteral("//   a\n\n// // b"));
+        editor.toggleComment();
+        QCOMPARE(editor.text(), QStringLiteral("  a\n\n// b"));
+    }
+
+    void languageServer()
+    {
+        if (FlutterSdk::findDart().isEmpty())
+            QSKIP("needs the Dart SDK");
+        write(QStringLiteral("p/pubspec.yaml"), "name: p\nenvironment:\n  sdk: ^3.0.0\n");
+        write(QStringLiteral("p/lib/other.dart"), "/// Says **hi**.\nvoid greet(String name, int times) {}\n");
+        write(QStringLiteral("p/lib/a.dart"),
+              "import 'other.dart';\n\nvoid main() {\n  greet('x', 1);\n  int n = 'text';\n  \n}\n");
+        const auto window = dartWindow();
+        CodeEditor *editor = window->openFile(path(QStringLiteral("p/lib/a.dart")));
+        auto *problems = window->findChild<QTreeWidget *>(QStringLiteral("problems"));
+
+        // Diagnostics
+        QTRY_VERIFY_WITH_TIMEOUT(!editor->diagnosticTextAt(editor->positionAt({12, 4})).isEmpty(), 30000);
+        QTRY_VERIFY(problems->topLevelItemCount() > 0);
+
+        // Completion of a class that needs an import
+        editor->setFocus();
+        editor->setCursorPosition({2, 5});
+        QTest::keyClicks(editor, QStringLiteral("JsonEnc"));
+        QTRY_VERIFY_WITH_TIMEOUT(visiblePopup(*window), 15000);
+        QTRY_VERIFY(visiblePopup(*window)->texts().value(0).startsWith(QStringLiteral("JsonEncoder")));
+        QTest::keyClick(editor, Qt::Key_Return);
+        QVERIFY(!visiblePopup(*window));
+        QVERIFY(editor->text().contains(QStringLiteral("\n  JsonEncoder")));
+        QTRY_VERIFY_WITH_TIMEOUT(editor->text().startsWith(QStringLiteral("import 'dart:convert';\n")), 10000);
+        QVERIFY(editor->textCursor().block().text().startsWith(QStringLiteral("  JsonEncoder")));
+
+        // Signature help
+        QTest::keyClicks(editor, QStringLiteral(";"));
+        QTest::keyClick(editor, Qt::Key_Return);
+        QTest::keyClicks(editor, QStringLiteral("greet('a',"));
+        const auto signature = [&] {
+            const QList<QLabel *> labels = window->findChildren<QLabel *>();
+            for (const QLabel *label : labels)
+                if (label->isVisible() && label->text().contains(QStringLiteral("<b><u>int times")))
+                    return true;
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(signature(), 10000);
+        QTest::keyClick(editor, Qt::Key_Escape);
+        QVERIFY(!signature());
+        QTest::keyClicks(editor, QStringLiteral(" 2);"));
+
+        // Code actions
+        const int call = int(editor->text().indexOf(QStringLiteral("int n")));
+        editor->setCursorPosition(editor->pointAt(call + 4));
+        editor->findChild<Intellisense *>()->triggerCodeActions();
+        QTRY_VERIFY_WITH_TIMEOUT(visiblePopup(*window), 15000);
+        PopupList *actions = visiblePopup(*window);
+        const qsizetype remove = actions->texts().indexOf(QRegularExpression(QStringLiteral("^Remove .*unused.*|^Remove variable.*")));
+        QVERIFY2(remove >= 0, qPrintable(actions->texts().join(u'|')));
+        actions->move(int(remove));
+        QTest::keyClick(editor, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(!editor->text().contains(QStringLiteral("int n")), 10000);
+
+        // Hover
+        editor->setCursorPosition(editor->pointAt(int(editor->text().indexOf(QStringLiteral("greet"))) + 1));
+        const QPoint point = editor->cursorRect().center() + QPoint(2, 0);
+        QHelpEvent help(QEvent::ToolTip, point, editor->viewport()->mapToGlobal(point));
+        QApplication::sendEvent(editor->viewport(), &help);
+        QTRY_VERIFY_WITH_TIMEOUT(QToolTip::text().contains(QStringLiteral("Says")), 10000);
+        QToolTip::hideText();
+
+        // Go to definition in another file
+        editor->findChild<Intellisense *>()->goToDefinition();
+        QTRY_COMPARE_WITH_TIMEOUT(window->currentEditor()->path(), path(QStringLiteral("p/lib/other.dart")), 10000);
+        QCOMPARE(window->currentEditor()->cursorPosition(), QPoint(5, 1));
+
+        answer(QMessageBox::Discard);
+        QVERIFY(window->close());
+    }
+
     void workspaceIsRestored()
     {
         write(QStringLiteral("p/a b.dart"), "one\ntwo\n");
@@ -246,10 +434,26 @@ private slots:
         }
         MainWindow window;
         window.openProject(project);
-        QCOMPARE(window.findChild<QTabWidget *>()->count(), 2);
+        QCOMPARE(window.findChild<QTabWidget *>(QStringLiteral("editors"))->count(), 2);
         QCOMPARE(window.currentEditor()->path(), path(QStringLiteral("p/a b.dart")));
         QCOMPARE(window.currentEditor()->cursorPosition(), QPoint(2, 1));
         QCOMPARE(Settings::recentProjects(), QStringList({project}));
+    }
+
+    void panelShortcut()
+    {
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.show();
+        window.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto *problems = window.findChild<QTreeWidget *>(QStringLiteral("problems"));
+        QVERIFY(!problems->isVisible());
+        QTest::keyClick(&window, Qt::Key_J, Qt::ControlModifier);
+        QVERIFY(problems->isVisible());
+        QVERIFY(problems->height() > 50);
+        QTest::keyClick(&window, Qt::Key_J, Qt::ControlModifier);
+        QVERIFY(!problems->isVisible());
     }
 
     void unsavedChangesAreNotLost()

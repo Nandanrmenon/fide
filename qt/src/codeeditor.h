@@ -1,5 +1,6 @@
 #pragma once
 
+#include "lspclient.h"
 #include "settings.h"
 #include "textfile.h"
 
@@ -24,22 +25,40 @@ public:
     QPoint cursorPosition() const;
     void setCursorPosition(QPoint position);
 
+    // Conversions between document positions and (column, line), clamped to the text.
+    int positionAt(QPoint point) const;
+    QPoint pointAt(int position) const;
+
+    // Applies LSP text edits, all given in coordinates of the current text, as one undo step.
+    void applyEdits(const QJsonArray &edits);
+    void toggleComment();
+
+    void setDiagnostics(const QList<Diagnostic> &diagnostics);
+    QJsonArray diagnosticsAt(int position) const;
+    QString diagnosticTextAt(int position) const;
+
     void applySettings(const Settings::Editor &settings);
 
     int gutterWidth() const;
     void paintGutter(QPaintEvent *event);
 
+signals:
+    // The user changed the text with the keyboard.
+    void typed();
+
 protected:
+    void inputMethodEvent(QInputMethodEvent *event) override;
     void changeEvent(QEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
 
 private:
+    bool handleEditingKey(QKeyEvent *event);
     void newLine();
     void indentSelection(bool indent);
     void insertIndent();
-    void updateCurrentLine();
+    void updateSelections();
     void updateColors();
     void layoutGutter();
     void drawIndentGuides(QPaintEvent *event);
@@ -50,4 +69,8 @@ private:
     Settings::Editor m_settings;
     Highlighter *m_highlighter;
     QWidget *m_gutter;
+    // Cursors, so the underlines move with the text while it is edited.
+    struct Mark { QTextCursor range; Diagnostic diagnostic; };
+    QList<Mark> m_marks;
+    bool containsPosition(const Mark &mark, int position) const;
 };

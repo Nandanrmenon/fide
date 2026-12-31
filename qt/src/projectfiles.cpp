@@ -2,6 +2,7 @@
 
 #include <QCollator>
 #include <QDir>
+#include <QLocale>
 #include <QSet>
 
 namespace {
@@ -42,7 +43,11 @@ QList<ProjectEntry> projectEntries(const QString &folder)
             out << ProjectEntry{info.filePath(), info.fileName(), info.suffix().toLower(), false};
         }
     }
-    QCollator collator;
+    // The "C" locale compares plain characters and ignores the options below.
+    QLocale locale = QLocale().collation();
+    if (locale.language() == QLocale::C)
+        locale = QLocale(QLocale::English);
+    QCollator collator(locale);
     collator.setNumericMode(true);
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     std::sort(out.begin(), out.end(), [&](const ProjectEntry &a, const ProjectEntry &b) {

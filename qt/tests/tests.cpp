@@ -15,6 +15,7 @@
 #include "popuplist.h"
 #include "processrunner.h"
 #include "project.h"
+#include "projectfiles.h"
 #include "runcontroller.h"
 #include "searchpanel.h"
 #include "settings.h"
@@ -33,6 +34,7 @@
 #include <QSignalSpy>
 #include <QMessageBox>
 #include <QTabWidget>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
@@ -299,6 +301,19 @@ private slots:
         tree.refresh();
         QCOMPARE(labels(tree), QStringList({QStringLiteral("lib"), QStringLiteral("src"), QStringLiteral("b.dart")}));
         QCOMPARE(tree.expandedFolders(), QStringList({QStringLiteral("lib")}));
+    }
+
+    void filesSortNaturallyWithoutALanguage()
+    {
+        const QLocale before;
+        const auto restore = qScopeGuard([&] { QLocale::setDefault(before); });
+        QLocale::setDefault(QLocale::c());
+        for (const char *name : {"p/a10.txt", "p/B1.txt", "p/a9.txt"})
+            write(QString::fromLatin1(name));
+        QStringList names;
+        for (const ProjectEntry &entry : projectEntries(path(QStringLiteral("p"))))
+            names << entry.name;
+        QCOMPARE(names, QStringList({QStringLiteral("a9.txt"), QStringLiteral("a10.txt"), QStringLiteral("B1.txt")}));
     }
 
     void configKeepsOtherKeys()

@@ -41,6 +41,9 @@ struct ServerInfo {
     QString name;
     QList<QStringList> commands; // tried in order
     QString installHint;
+    QJsonObject managed; // how Fide can install it, see ManagedServers
+    // Programs that may be there without being a language server: what --version has to print.
+    QJsonObject checks;
 };
 
 namespace Languages {
@@ -52,7 +55,8 @@ Language forFile(const QString &path);
 void reload();
 
 QList<ServerInfo> servers();
-// The installed commands for a server, to be tried in order. Empty if there is none.
+// The installed commands for a server, to be tried in order. Empty if there is none. The one
+// Fide installed comes last.
 // A command the user set in the preferences is the only one used.
 QList<QStringList> serverCommands(const QString &key);
 QString configuredCommand(const QString &key);

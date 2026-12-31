@@ -8,6 +8,7 @@
 #include "intellisense.h"
 #include "lspclient.h"
 #include "mainwindow.h"
+#include "managedservers.h"
 #include "newprojectdialog.h"
 #include "outputview.h"
 #include "plugins.h"
@@ -18,6 +19,7 @@
 #include "projectfiles.h"
 #include "runcontroller.h"
 #include "searchpanel.h"
+#include "preferencesdialog.h"
 #include "settings.h"
 #include "sidepanel.h"
 #include "textfile.h"
@@ -26,6 +28,9 @@
 #include "welcomewindow.h"
 
 #include <QApplication>
+#include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QProcess>
 #include <QHelpEvent>
 #include <QJsonArray>
 #include <QLabel>
@@ -167,6 +172,29 @@ class Tests : public QObject
         QFile::setPermissions(path(name), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     }
 
+    // Adds a plugin with one language server.
+    void addServer(const QJsonObject &managed, const QString &program = QStringLiteral("fide-test-server"))
+    {
+        const QJsonObject server = {{"id", "test"}, {"name", "Test"}, {"commands", QJsonArray{program + " --stdio"}},
+                                    {"install", "Get it"}, {"managed", managed}, {"checks", QJsonObject{{program, "^works"}}}};
+        write(QStringLiteral("test.json"),
+              QJsonDocument(QJsonObject{{"id", "test"}, {"name", "Test"}, {"description", "Test"}, {"category", "Languages"},
+                                        {"servers", QJsonArray{server}}}).toJson());
+        QCOMPARE(Plugins::addFile(path(QStringLiteral("test.json"))), QString());
+    }
+
+    // Returns the error message.
+    static QString installServer(const ServerInfo &server)
+    {
+        QString result = QStringLiteral("nothing happened");
+        QObject context;
+        connect(ManagedServers::instance(), &ManagedServers::finished, &context,
+                [&](const ServerInfo &, const QString &error) { result = error; });
+        QSignalSpy spy(ManagedServers::instance(), &ManagedServers::finished);
+        ManagedServers::instance()->install(server);
+        return spy.wait(20000) ? result : QStringLiteral("timed out");
+    }
+
 private slots:
     void init()
     {
@@ -202,11 +230,11 @@ private slots:
 
     void binaryFilesAreRefused()
     {
-        write(QStringLiteral("nul"), QByteArray("a\0b", 3));
+        write(QStringLiteral("zero"), QByteArray("a\0b", 3));
         write(QStringLiteral("latin1"), "caf\xE9");
         TextFile file;
         QString error;
-        QVERIFY(!TextFile::load(path(QStringLiteral("nul")), &file, &error));
+        QVERIFY(!TextFile::load(path(QStringLiteral("zero")), &file, &error));
         QVERIFY(!TextFile::load(path(QStringLiteral("latin1")), &file, &error));
     }
 
@@ -327,6 +355,11 @@ private slots:
 
     void colorSchemeApplies()
     {
+#ifndef Q_OS_LINUX
+        // Elsewhere the system's own Qt plugin changes the colors, which this one does not do.
+        if (QGuiApplication::platformName() == u"offscreen")
+            QSKIP("needs a screen");
+#endif
         const auto isDark = [] { return QApplication::palette().color(QPalette::Base).lightnessF() < 0.5; };
         const bool system = isDark();
         for (const QString &scheme : {QStringLiteral("dark"), QStringLiteral("light"), QStringLiteral("dark")}) {
@@ -500,6 +533,9 @@ private slots:
             };
             for (const QString &key : {QStringLiteral("projects"), QStringLiteral("templates"), QStringLiteral("panels")})
                 check(plugin.data[key], {});
+            for (const ServerInfo &server : Languages::servers())
+                for (const QJsonValue &program : server.managed[u"needs"].toArray())
+                    QVERIFY2(known.contains(program.toString()), qPrintable(plugin.id + u' ' + program.toString()));
             for (const QString &id : ids(Plugins::installed()))
                 Plugins::remove(id);
         }
@@ -562,6 +598,20 @@ private slots:
         for (const ServerInfo &server : Languages::servers()) {
             servers << server.key;
             QVERIFY(!server.commands.isEmpty() && !server.installHint.isEmpty());
+            for (const QJsonValue &pattern : server.checks)
+                QVERIFY2(QRegularExpression(pattern.toString()).isValid(), qPrintable(server.key));
+            if (server.managed.isEmpty())
+                continue;
+            QVERIFY2(!ManagedServers::folder(server).isEmpty(), qPrintable(server.key));
+            QVERIFY2(server.managed.contains(u"commands") != server.managed.contains(u"files"), qPrintable(server.key));
+            for (const QJsonValue &item : server.managed[u"files"].toObject()) {
+                static const QRegularExpression sum(QStringLiteral("^[0-9a-f]{64}$"));
+                if (item.isString())
+                    QVERIFY2(server.managed.contains(u"github"), qPrintable(server.key));
+                else
+                    QVERIFY2(sum.match(item[u"sha256"].toString()).hasMatch()
+                                 && item[u"url"].toString().startsWith(u"https://"), qPrintable(server.key));
+            }
         }
         for (const Language &language : Languages::all())
             QVERIFY2(language->server.isEmpty() || servers.contains(language->server), qPrintable(language->id));
@@ -579,6 +629,149 @@ private slots:
         };
         for (const Plugin &plugin : Plugins::all())
             check(plugin.data);
+    }
+
+    void pluginManagedDownload()
+    {
+#ifdef Q_OS_WIN
+        const QString program = QStringLiteral("fide-test-server.exe");
+        const QString tar = qEnvironmentVariable("SystemRoot") + QStringLiteral("/System32/tar.exe");
+#else
+        const QString program = QStringLiteral("fide-test-server");
+        const QString tar = QStringLiteral("tar");
+#endif
+        makeProgram(QStringLiteral("in/server-1.0/bin/") + program);
+        QCOMPARE(QProcess::execute(tar, {"-czf", path(QStringLiteral("a.tar.gz")), "-C", path(QStringLiteral("in")), "server-1.0"}), 0);
+        const QString sum = QString::fromLatin1(
+            QCryptographicHash::hash(read(QStringLiteral("a.tar.gz")), QCryptographicHash::Sha256).toHex());
+        const auto managed = [&](const QString &sha256) {
+            return QJsonObject{{"files", QJsonObject{{"any", QJsonObject{
+                {"url", QUrl::fromLocalFile(path(QStringLiteral("a.tar.gz"))).toString()}, {"sha256", sha256}}}}}};
+        };
+
+        // Another file than the one that was expected is not even unpacked.
+        addServer(managed(QString(64, u'0')));
+        ServerInfo server = Languages::servers().constFirst();
+        QVERIFY(ManagedServers::available(server));
+        QVERIFY(installServer(server).contains(QStringLiteral("checksum")));
+        QVERIFY(!QFileInfo::exists(ManagedServers::folder(server)));
+        addServer(managed({}));
+        QVERIFY(installServer(Languages::servers().constFirst()).contains(QStringLiteral("checksum")));
+
+        addServer(managed(sum));
+        server = Languages::servers().constFirst();
+        QVERIFY(Languages::serverCommands(QStringLiteral("test")).isEmpty());
+        QCOMPARE(installServer(server), QString());
+        const QString installed = ManagedServers::folder(server) + QStringLiteral("/server-1.0/bin/") + program;
+        QCOMPARE(Languages::serverCommands(QStringLiteral("test")), QList<QStringList>({{installed, "--stdio"}}));
+        QVERIFY(!QFileInfo::exists(ManagedServers::folder(server) + QStringLiteral("/download.archive")));
+
+        // Without the mark that is written last it does not count.
+        QVERIFY(QFile::rename(ManagedServers::folder(server) + QStringLiteral("/.fide-installed"), path(QStringLiteral("mark"))));
+        QVERIFY(Languages::serverCommands(QStringLiteral("test")).isEmpty());
+        QCOMPARE(installServer(server), QString());
+
+        QCOMPARE(ManagedServers::instance()->remove(server), QString());
+        QVERIFY(!QFileInfo::exists(ManagedServers::folder(server)));
+        QVERIFY(Languages::serverCommands(QStringLiteral("test")).isEmpty());
+    }
+
+    void pluginManagedCommands()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("uses sh");
+#endif
+        const auto managed = [](const QJsonArray &commands, const QString &needs = QStringLiteral("sh")) {
+            return QJsonObject{{"needs", QJsonArray{needs}}, {"commands", commands},
+                               {"environment", QJsonObject{{"TEST_HOME", "${dir}/home"}}}};
+        };
+        addServer(managed({"sh -c true"}, QStringLiteral("fide-no-such-program")));
+        QVERIFY(installServer(Languages::servers().constFirst()).contains(QStringLiteral("fide-no-such-program")));
+        addServer(managed({"sh -c \"echo went wrong; exit 3\"", "touch bin"}));
+        ServerInfo server = Languages::servers().constFirst();
+        QVERIFY(installServer(server).endsWith(QStringLiteral("went wrong")));
+        QVERIFY(!QFileInfo::exists(ManagedServers::folder(server)));
+        addServer(managed({"sh -c true"}));
+        QVERIFY(installServer(Languages::servers().constFirst()).contains(QStringLiteral("not in it")));
+
+        // The second command runs a program of the first.
+        addServer(managed({"sh -c \"mkdir bin; printf '#!/bin/sh\\necho works $TEST_HOME' > bin/fide-test-server; chmod +x bin/fide-test-server\"",
+                           "sh -c \"echo $TEST_HOME > where\"", "fide-test-server"}));
+        server = Languages::servers().constFirst();
+        QCOMPARE(installServer(server), QString());
+        const QString folder = ManagedServers::folder(server);
+        QFile where(folder + QStringLiteral("/where"));
+        QVERIFY(where.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(where.readAll()).trimmed(), folder + QStringLiteral("/home"));
+        QCOMPARE(ManagedServers::environment(folder + QStringLiteral("/bin/fide-test-server"))[QStringLiteral("TEST_HOME")],
+                 folder + QStringLiteral("/home"));
+        QVERIFY(ManagedServers::environment(QStringLiteral("/usr/bin/fide-test-server")).isEmpty());
+
+        // The folder's name comes from the plugin and must stay inside Fide's own.
+        QJsonObject outside = managed({"sh -c true"});
+        for (const char *name : {"../x", "..", "/tmp/x", "a/b", ""}) {
+            outside[u"folder"] = QString::fromLatin1(name);
+            addServer(outside);
+            QVERIFY(!ManagedServers::available(Languages::servers().constFirst()));
+        }
+    }
+
+    void pluginInstallButton()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("uses sh");
+#endif
+        const QString slow = QStringLiteral("sh -c \"echo $$ > ../pid; sleep 30\"");
+        const QString quick = QStringLiteral("sh -c \"echo > fide-test-server; chmod +x fide-test-server\"");
+        const auto managed = [](const QString &command) { return QJsonObject{{"commands", QJsonArray{command}}}; };
+        // One that is there but is something else does not count, see ServerInfo::checks.
+        makeProgram(QStringLiteral("found/fide-test-server"), "#!/bin/sh\necho other\n");
+        const QByteArray before = qgetenv("PATH");
+        const auto restore = qScopeGuard([&] { qputenv("PATH", before); });
+        qputenv("PATH", path(QStringLiteral("found")).toLocal8Bit() + ':' + before);
+
+        for (const QString &command : {slow, quick}) {
+            addServer(managed(command));
+            const ServerInfo server = Languages::servers().constFirst();
+            PreferencesDialog dialog;
+            dialog.findChild<QTabWidget *>()->setCurrentIndex(2);
+            dialog.show();
+            const QTreeWidgetItem *item = dialog.findChild<QTreeWidget *>(QStringLiteral("languages"))->topLevelItem(0);
+            auto *button = dialog.findChild<QPushButton *>(QStringLiteral("test"));
+            QCOMPARE(item->text(2), QStringLiteral("Installed"));
+            QVERIFY(!button->isVisible());
+            QTRY_COMPARE(item->text(2), QStringLiteral("Not installed"));
+            QVERIFY(button->isVisible());
+            QCOMPARE(button->text(), QStringLiteral("Install"));
+            QCOMPARE(item->text(1), QString());
+            button->click();
+            QCOMPARE(button->text(), QStringLiteral("Cancel"));
+            if (command == slow) {
+                const QString pid = QFileInfo(ManagedServers::folder(server)).path() + QStringLiteral("/pid");
+                QTRY_VERIFY(QFileInfo(pid).size() > 0);
+                button->click();
+                QTRY_COMPARE(button->text(), QStringLiteral("Install"));
+                QVERIFY(!QFileInfo::exists(ManagedServers::folder(server)));
+                QFile file(pid);
+                QVERIFY(file.open(QIODevice::ReadOnly));
+                QVERIFY(QProcess::execute(QStringLiteral("sh"), {"-c", "kill -0 " + QString::fromUtf8(file.readAll()).trimmed()}) != 0);
+                continue;
+            }
+            QTRY_COMPARE(item->text(2), QStringLiteral("Installed by Fide"));
+            QVERIFY(item->text(1).startsWith(ManagedServers::folder(server)));
+            QCOMPARE(button->text(), QStringLiteral("Remove"));
+            answer(QMessageBox::Yes);
+            button->click();
+            QCOMPARE(item->text(2), QStringLiteral("Not installed"));
+            QVERIFY(!QFileInfo::exists(ManagedServers::folder(server)));
+
+            // With a command of the user's own there is nothing to install.
+            Languages::setConfiguredCommand(QStringLiteral("test"), QStringLiteral("nowhere"));
+            PreferencesDialog again;
+            again.findChild<QTabWidget *>()->setCurrentIndex(2);
+            again.show();
+            QVERIFY(!again.findChild<QPushButton *>(QStringLiteral("test"))->isVisible());
+        }
     }
 
     void pluginInstallAndRemove()
@@ -1003,7 +1196,7 @@ private slots:
                               << "Next.js" << QStringList({"dev", "start"});
         QTest::newRow("broken json") << "package.json" << QByteArray("{") << "Node.js" << QStringList();
         QTest::newRow("rust") << "Cargo.toml" << QByteArray() << "Rust" << QStringList({"cargo run", "cargo run (release)"});
-        QTest::newRow("cmd folders") << "cmd/x/../../go.mod" << QByteArray() << "Go" << QStringList({"cmd/x"});
+        QTest::newRow("cmd folders") << "go.mod" << QByteArray() << "Go" << QStringList({"cmd/x"});
         QTest::newRow("tauri") << "src-tauri/Cargo.toml" << QByteArray() << "Tauri" << QStringList();
         QTest::newRow("fastapi") << "requirements.txt" << QByteArray("FastAPI==1\n") << "FastAPI" << QStringList();
         QTest::newRow("spring") << "build.gradle" << QByteArray("id 'org.springframework.boot'") << "Spring Boot" << QStringList({"bootRun"});
@@ -1019,6 +1212,8 @@ private slots:
         QFETCH(QString, file);
         QFETCH(QByteArray, content);
         write(QStringLiteral("p/") + file, content);
+        if (file == u"go.mod")
+            write(QStringLiteral("p/cmd/x/main.go"));
         const Project project = Project::detect(path(QStringLiteral("p")));
         QTEST(project.kinds.value(0), "kind");
         QTEST(names(project.runs), "runs");
@@ -1101,6 +1296,28 @@ private slots:
         QTRY_VERIFY(console().contains(QStringLiteral("exit code 0")));
         QTRY_VERIFY(!run->isRunning());
         window.close();
+    }
+
+    void closingWhileProgramsRun()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("uses shell scripts");
+#endif
+        // They answer when they are ended, which must not reach a window that is half gone.
+        makeProgram(QStringLiteral("slow/git"), "#!/bin/sh\necho > \"$(dirname \"$0\")/started\"\nexec sleep 30\n");
+        QVERIFY(Tools::setConfiguredPath(QStringLiteral("git"), path(QStringLiteral("slow"))));
+        write(QStringLiteral("p/a.txt"));
+        {
+            MainWindow window;
+            window.setAttribute(Qt::WA_DeleteOnClose, false);
+            window.show();
+            window.openProject(path(QStringLiteral("p")));
+            QTRY_VERIFY(QFileInfo::exists(path(QStringLiteral("slow/started"))));
+        }
+
+        makeProgram(QStringLiteral("slow/tsc"), "#!/bin/sh\necho > \"$(dirname \"$0\")/checked\"\nexec sleep 30\n");
+        PreferencesDialog dialog;
+        QTRY_VERIFY(QFileInfo::exists(path(QStringLiteral("slow/checked"))));
     }
 
     void textSearch()

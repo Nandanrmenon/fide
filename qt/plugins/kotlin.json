@@ -17,10 +17,38 @@
   ],
   "servers": [
     {
-      "commands": ["kotlin-lsp --stdio", "kotlin-language-server"],
+      "commands": ["kotlin-lsp --stdio", "intellij-server --stdio", "kotlin-language-server"],
       "id": "kotlin",
       "install": "Install kotlin-lsp",
-      "name": "Kotlin"
+      "name": "Kotlin",
+      "managed": {
+        "files": {
+          "linux-x86_64": {
+            "url": "https://download.jetbrains.com/language-server/kotlin-server/271.6135.0/kotlin-server-271.6135.0.tar.gz",
+            "sha256": "e0407b58bd94622dad6ceb8752cb146b970fdaa12ee6ea8d34d36a1b1f9fd08d"
+          },
+          "linux-arm64": {
+            "url": "https://download.jetbrains.com/language-server/kotlin-server/271.6135.0/kotlin-server-271.6135.0-aarch64.tar.gz",
+            "sha256": "275753f169c46c596d09caae44858077b625a57e164ddea5273441b7fd783353"
+          },
+          "macos-x86_64": {
+            "url": "https://download.jetbrains.com/language-server/kotlin-server/271.6135.0/kotlin-server-271.6135.0.sit",
+            "sha256": "cce783ac0fc597393cbe50b5fc932be447ce08416f7e128ab966d55b3bf9cc5f"
+          },
+          "macos-arm64": {
+            "url": "https://download.jetbrains.com/language-server/kotlin-server/271.6135.0/kotlin-server-271.6135.0-aarch64.sit",
+            "sha256": "12292300886d9c796b7fa85aebf9d20ad48817777f5e236c287f0a3bb092cb9e"
+          },
+          "windows-x86_64": {
+            "url": "https://download.jetbrains.com/language-server/kotlin-server/271.6135.0/kotlin-server-271.6135.0.win.zip",
+            "sha256": "2f64aa45b87fc5defde63ca67c1bd63eda582a4b2c352f39901201ebc6316e0f"
+          },
+          "windows-arm64": {
+            "url": "https://download.jetbrains.com/language-server/kotlin-server/271.6135.0/kotlin-server-271.6135.0-aarch64.win.zip",
+            "sha256": "22b2c3b8dd9138a012c5ffdf252f8d867dd0e08d4e3c9b36f04f2a5a7be13f9b"
+          }
+        }
+      }
     }
   ]
 }

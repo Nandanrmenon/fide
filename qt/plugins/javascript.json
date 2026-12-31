@@ -4,7 +4,14 @@
   "version": "1.0.0",
   "description": "Node.js projects, package scripts, JavaScript and TypeScript",
   "category": "Languages",
-  "tools": [{"name": "node"}, {"name": "npm"}, {"name": "npx"}, {"name": "pnpm"}, {"name": "yarn"}, {"name": "bun"}],
+  "tools": [
+    {"name": "node", "hint": "Install Node.js from nodejs.org, which brings npm."},
+    {"name": "npm", "hint": "Install Node.js from nodejs.org, which brings npm."},
+    {"name": "npx"},
+    {"name": "pnpm"},
+    {"name": "yarn"},
+    {"name": "bun"}
+  ],
   "languages": [
     {
       "id": "javascript",
@@ -54,7 +61,12 @@
       "commands": ["tsc --lsp --stdio", "typescript-language-server --stdio", "vtsls --stdio"],
       "id": "typescript",
       "install": "npm install -g typescript",
-      "name": "JavaScript and TypeScript"
+      "name": "JavaScript and TypeScript",
+      "checks": {"tsc": "^Version ([7-9]|[1-9]\\d)"},
+      "managed": {
+        "needs": ["npm"],
+        "commands": ["npm install --prefix \"${dir}\" --ignore-scripts --no-audit --no-fund typescript@latest"]
+      }
     }
   ],
   "paths": ["~/.nvm/versions/node/*/bin", "~/.bun/bin", "~/.deno/bin"],

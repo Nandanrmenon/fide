@@ -1,7 +1,9 @@
 #include "preferencesdialog.h"
 
 #include "languages.h"
+#include "managedservers.h"
 #include "plugins.h"
+#include "processrunner.h"
 #include "settings.h"
 #include "tools.h"
 
@@ -17,10 +19,14 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QProcess>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollArea>
+#include <QSet>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -38,6 +44,11 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) : QDialog(parent)
     layout->addWidget(tabs);
     layout->addWidget(buttons);
     resize(720, 460);
+}
+
+PreferencesDialog::~PreferencesDialog()
+{
+    endProcesses(this);
 }
 
 void PreferencesDialog::set(const QString &key, const QJsonValue &value)
@@ -111,36 +122,138 @@ QWidget *PreferencesDialog::languagesPage()
     auto *page = new QWidget;
     auto *layout = new QVBoxLayout(page);
     auto *label = new QLabel(tr("The languages of your plugins use language servers for completion, errors and "
-                                "navigation, which are installed separately. Double-click a command to change it."));
+                                "navigation. Fide can install most of them for you, or uses the ones you have. "
+                                "Double-click a command to change it."));
     label->setWordWrap(true);
     auto *list = new QTreeWidget;
-    list->setHeaderLabels({tr("Language"), tr("Command"), tr("Status")});
+    list->setObjectName(QStringLiteral("languages"));
+    list->setHeaderLabels({tr("Language"), tr("Command"), tr("Status"), {}});
     list->setRootIsDecorated(false);
     list->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    const auto update = [](QTreeWidgetItem *item, const ServerInfo &server) {
-        const QList<QStringList> found = Languages::serverCommands(server.key);
-        const QString own = Languages::configuredCommand(server.key);
-        item->setText(1, !own.isEmpty() ? own : found.isEmpty() ? QString() : found.first().join(u' '));
-        item->setText(2, found.isEmpty() ? server.installHint : tr("Installed"));
-        item->setToolTip(1, item->text(1));
-        item->setToolTip(2, item->text(2));
-    };
     const QList<ServerInfo> servers = Languages::servers();
+    ManagedServers *managed = ManagedServers::instance();
+    // Programs that were found but are not language servers, see ServerInfo::checks.
+    const auto broken = std::make_shared<QSet<QString>>();
+    const auto update = [list, servers, managed, broken] {
+        const QSignalBlocker blocker(list);
+        for (int i = 0; i < servers.size(); ++i) {
+            const ServerInfo &server = servers[i];
+            QTreeWidgetItem *item = list->topLevelItem(i);
+            auto *button = list->itemWidget(item, 3)->findChild<QPushButton *>();
+            const QString own = Languages::configuredCommand(server.key);
+            QList<QStringList> found = Languages::serverCommands(server.key);
+            if (own.isEmpty())
+                found.removeIf([&](const QStringList &command) { return broken->contains(command.first()); });
+            const bool installing = managed->isInstalling(server);
+            const bool installed = ManagedServers::isInstalled(server);
+            const bool available = ManagedServers::available(server);
+
+            QString command = own;
+            if (own.isEmpty() && !found.isEmpty()) {
+                QStringList words = found.first();
+                for (QString &word : words) // as it has to be written to be read again
+                    if (word.contains(u' '))
+                        word = u'"' + word + u'"';
+                command = words.join(u' ');
+            }
+            item->setText(1, command);
+            item->setToolTip(1, command);
+            if (installing)
+                item->setText(2, managed->progress(server));
+            else if (!found.isEmpty())
+                item->setText(2, installed && found.first().first().startsWith(ManagedServers::folder(server) + u'/')
+                                     ? tr("Installed by Fide") : tr("Installed"));
+            else if (!own.isEmpty())
+                item->setText(2, tr("The command was not found"));
+            else
+                item->setText(2, available ? tr("Not installed") : server.installHint);
+            item->setToolTip(2, found.isEmpty() && !installing ? server.installHint : item->text(2));
+
+            // Installing would not help if the user set another command.
+            button->setVisible(installing || installed || (available && found.isEmpty() && own.isEmpty()));
+            button->setText(installing ? tr("Cancel") : installed ? tr("Remove") : tr("Install"));
+            button->setToolTip(installing || installed ? QString() : tr("Runs or downloads:\n%1").arg(ManagedServers::source(server)));
+        }
+    };
     for (const ServerInfo &server : servers) {
         auto *item = new QTreeWidgetItem(list, {server.name});
         item->setFlags(item->flags() | Qt::ItemIsEditable);
-        update(item, server);
+        auto *button = new QPushButton;
+        button->setObjectName(server.key);
+        button->setAutoDefault(false);
+        auto *cell = new QWidget; // the list shows its widgets again after they were hidden
+        auto *cellLayout = new QHBoxLayout(cell);
+        cellLayout->setContentsMargins(0, 0, 0, 0);
+        cellLayout->addWidget(button);
+        list->setItemWidget(item, 3, cell);
+        connect(button, &QPushButton::clicked, this, [this, server, managed, update] {
+            if (managed->isInstalling(server)) {
+                managed->cancel(server);
+            } else if (!ManagedServers::isInstalled(server)) {
+                managed->install(server);
+            } else {
+                // One folder may hold the servers of several languages.
+                QStringList names;
+                for (const ServerInfo &other : Languages::servers())
+                    if (ManagedServers::folder(other) == ManagedServers::folder(server))
+                        names << other.name;
+                if (QMessageBox::question(this, tr("Remove Language Server"),
+                                          tr("Remove the language server Fide installed for %1?").arg(names.join(QStringLiteral(", "))))
+                    != QMessageBox::Yes)
+                    return;
+                if (const QString error = managed->remove(server); !error.isEmpty())
+                    QMessageBox::warning(this, tr("Remove Language Server"), error);
+            }
+            update();
+        });
+
+        for (const QStringList &command : server.commands) {
+            const QJsonValue expected = server.checks[command.value(0)];
+            const QString path = expected.isString() ? Tools::find(command.value(0)) : QString();
+            if (path.isEmpty())
+                continue;
+            auto *process = new QProcess(this);
+            process->setProcessChannelMode(QProcess::MergedChannels);
+            process->setProcessEnvironment(Tools::environment());
+            process->setWorkingDirectory(QDir::tempPath());
+            const auto failed = [broken, path, update] {
+                broken->insert(path);
+                update();
+            };
+            connect(process, &QProcess::errorOccurred, this, [failed](QProcess::ProcessError error) {
+                if (error == QProcess::FailedToStart)
+                    failed();
+            });
+            connect(process, &QProcess::finished, this, [process, failed, expected](int code) {
+                const QRegularExpression pattern(expected.toString());
+                if (code != 0 || !pattern.match(QString::fromUtf8(process->readAll())).hasMatch())
+                    failed();
+            });
+            // Once the page is there, as a failure updates it.
+            QTimer::singleShot(0, process, [process, path] { process->start(path, {QStringLiteral("--version")}); });
+        }
     }
-    list->header()->resizeSection(0, 170);
-    list->header()->resizeSection(1, 240);
+    update();
+    connect(managed, &ManagedServers::progressChanged, this, update);
+    connect(managed, &ManagedServers::finished, this, [this, update](const ServerInfo &server, const QString &error) {
+        update();
+        if (!error.isEmpty())
+            QMessageBox::warning(this, tr("Install Language Server"),
+                                 tr("The language server for %1 could not be installed.").arg(server.name) + u"\n\n" + error);
+    });
+
+    list->header()->setStretchLastSection(false);
+    list->header()->resizeSection(0, 180);
+    list->header()->resizeSection(1, 190);
+    list->header()->setSectionResizeMode(2, QHeaderView::Stretch);
+    list->header()->setSectionResizeMode(3, QHeaderView::Fixed);
+    list->header()->resizeSection(3, 100);
     connect(list, &QTreeWidget::itemDoubleClicked, this, [list](QTreeWidgetItem *item) { list->editItem(item, 1); });
     connect(list, &QTreeWidget::itemChanged, this, [this, list, update, servers](QTreeWidgetItem *item, int column) {
         if (column != 1)
             return;
-        const QSignalBlocker blocker(list);
-        const ServerInfo &server = servers[list->indexOfTopLevelItem(item)];
-        Languages::setConfiguredCommand(server.key, item->text(1));
-        update(item, server);
+        Languages::setConfiguredCommand(servers[list->indexOfTopLevelItem(item)].key, item->text(1));
+        update();
         emit changed();
     });
     layout->addWidget(label);

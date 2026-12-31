@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": ".NET projects and C# files",
   "category": "Languages",
-  "tools": [{"name": "dotnet"}],
+  "tools": [{"name": "dotnet", "hint": "Install the .NET SDK from dotnet.microsoft.com."}],
   "languages": [
     {
       "id": "csharp",
@@ -16,7 +16,15 @@
       "keywords": "abstract as async await base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach get if implicit in init int interface internal is lock long namespace new null object operator out override params private protected public readonly record ref required return sbyte sealed set short sizeof static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using var virtual void volatile when where while yield"
     }
   ],
-  "servers": [{"commands": ["csharp-ls"], "id": "csharp", "install": "dotnet tool install -g csharp-ls", "name": "C#"}],
+  "servers": [
+    {
+      "commands": ["csharp-ls"],
+      "id": "csharp",
+      "install": "dotnet tool install -g csharp-ls",
+      "name": "C#",
+      "managed": {"needs": ["dotnet"], "commands": ["dotnet tool install --tool-path \"${dir}/bin\" csharp-ls"]}
+    }
+  ],
   "paths": ["~/.dotnet", "~/.dotnet/tools"],
   "projects": [
     {

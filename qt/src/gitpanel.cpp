@@ -1,5 +1,6 @@
 #include "gitpanel.h"
 
+#include "processrunner.h"
 #include "tools.h"
 
 #include <QDir>
@@ -94,6 +95,11 @@ GitPanel::GitPanel(QWidget *parent)
             emit fileActivated(path);
     });
     updateButtons();
+}
+
+GitPanel::~GitPanel()
+{
+    endProcesses(this);
 }
 
 void GitPanel::setRoot(const QString &path)

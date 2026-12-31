@@ -36,6 +36,7 @@ class GitPanel : public QWidget
 
 public:
     explicit GitPanel(QWidget *parent = nullptr);
+    ~GitPanel() override;
 
     void setRoot(const QString &path);
     // Reads the state again shortly; calls close together are combined.

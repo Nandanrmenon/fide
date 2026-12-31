@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Go modules and files",
   "category": "Languages",
-  "tools": [{"name": "go"}],
+  "tools": [{"name": "go", "hint": "Install Go from go.dev."}],
   "languages": [
     {
       "id": "go",
@@ -17,7 +17,19 @@
       "keywords": "any bool break byte case chan complex128 complex64 const continue default defer else error fallthrough false float32 float64 for func go goto if import int int16 int32 int64 int8 interface iota map nil package range return rune select string struct switch true type uint uint16 uint32 uint64 uint8 uintptr var"
     }
   ],
-  "servers": [{"commands": ["gopls"], "id": "go", "install": "go install golang.org/x/tools/gopls@latest", "name": "Go"}],
+  "servers": [
+    {
+      "commands": ["gopls"],
+      "id": "go",
+      "install": "go install golang.org/x/tools/gopls@latest",
+      "name": "Go",
+      "managed": {
+        "needs": ["go"],
+        "environment": {"GOBIN": "${dir}/bin"},
+        "commands": ["go install golang.org/x/tools/gopls@latest"]
+      }
+    }
+  ],
   "paths": ["~/go/bin", "/usr/local/go/bin"],
   "projects": [
     {

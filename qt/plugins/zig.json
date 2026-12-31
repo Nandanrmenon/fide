@@ -15,7 +15,25 @@
       "keywords": "align allowzero and anyerror anytype asm bool break catch comptime const continue defer else enum errdefer error export extern false fn for if inline noreturn null or orelse packed pub return struct switch test threadlocal true try type undefined union unreachable usize var void volatile while"
     }
   ],
-  "servers": [{"commands": ["zls"], "id": "zig", "install": "Install zls", "name": "Zig"}],
+  "servers": [
+    {
+      "commands": ["zls"],
+      "id": "zig",
+      "install": "Install zls",
+      "name": "Zig",
+      "managed": {
+        "github": "zigtools/zls",
+        "files": {
+          "linux-x86_64": "zls-x86_64-linux.tar.xz",
+          "linux-arm64": "zls-aarch64-linux.tar.xz",
+          "macos-x86_64": "zls-x86_64-macos.tar.xz",
+          "macos-arm64": "zls-aarch64-macos.tar.xz",
+          "windows-x86_64": "zls-x86_64-windows.zip",
+          "windows-arm64": "zls-aarch64-windows.zip"
+        }
+      }
+    }
+  ],
   "projects": [
     {
       "name": "Zig",

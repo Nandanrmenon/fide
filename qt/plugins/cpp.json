@@ -29,7 +29,17 @@
       "commands": ["clangd"],
       "id": "clangd",
       "install": "Install clangd (package clang-tools-extra or clangd)",
-      "name": "C and C++"
+      "name": "C and C++",
+      "managed": {
+        "github": "clangd/clangd",
+        "files": {
+          "linux-x86_64": "clangd-linux-*.zip",
+          "macos-x86_64": "clangd-mac-*.zip",
+          "macos-arm64": "clangd-mac-*.zip",
+          "windows-x86_64": "clangd-windows-*.zip",
+          "windows-arm64": "clangd-windows-*.zip"
+        }
+      }
     }
   ]
 }

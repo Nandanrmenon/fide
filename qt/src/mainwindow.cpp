@@ -7,6 +7,7 @@
 #include "gitpanel.h"
 #include "intellisense.h"
 #include "languages.h"
+#include "managedservers.h"
 #include "newprojectdialog.h"
 #include "outputview.h"
 #include "plugins.h"
@@ -105,6 +106,15 @@ MainWindow::MainWindow(QWidget *parent)
         Plugins::turnDown(m_suggested);
         for (MainWindow *window : mainWindows())
             window->suggestPlugins();
+    });
+
+    connect(ManagedServers::instance(), &ManagedServers::finished, this, [this](const ServerInfo &server, const QString &error) {
+        if (!error.isEmpty()) {
+            statusBar()->showMessage(tr("%1: the language server could not be installed").arg(server.name), 10000);
+        } else if (ManagedServers::isInstalled(server)) {
+            m_clients.removeIf([](const auto &client) { return !client.value(); }); // try those again
+            startServers();
+        }
     });
 
     m_problems->setObjectName(QStringLiteral("problems"));

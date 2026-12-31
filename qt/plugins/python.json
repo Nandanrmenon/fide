@@ -21,12 +21,22 @@
       "commands": ["basedpyright-langserver --stdio", "pyright-langserver --stdio", "pylsp", "jedi-language-server"],
       "id": "python",
       "install": "npm install -g pyright",
-      "name": "Python"
+      "name": "Python",
+      "managed": {
+        "needs": ["python"],
+        "environment": {"PYRIGHT_PYTHON_CACHE_DIR": "${dir}/cache"},
+        "commands": [
+          "python -m venv \"${dir}\"",
+          "python -m pip install --disable-pip-version-check \"pyright[nodejs]\"",
+          "pyright --version"
+        ]
+      }
     }
   ],
   "tools": [
     {
       "name": "python",
+      "hint": "Install Python from python.org.",
       "projectFolders": [".venv/bin", "venv/bin", ".venv/Scripts", "venv/Scripts"],
       "aliases": ["python3"]
     }

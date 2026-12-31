@@ -11,7 +11,11 @@
       "commands": ["svelteserver --stdio"],
       "id": "svelte",
       "install": "npm install -g svelte-language-server",
-      "name": "Svelte"
+      "name": "Svelte",
+      "managed": {
+        "needs": ["npm"],
+        "commands": ["npm install --prefix \"${dir}\" --ignore-scripts --no-audit --no-fund svelte-language-server@latest"]
+      }
     }
   ],
   "projects": [

@@ -85,6 +85,13 @@ QString dir()
         + QStringLiteral("/fide");
 }
 
+QString dataDir()
+{
+    if (!dirOverride.isEmpty())
+        return dirOverride + QStringLiteral("/data");
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/fide");
+}
+
 void setDirForTesting(const QString &path)
 {
     dirOverride = path;

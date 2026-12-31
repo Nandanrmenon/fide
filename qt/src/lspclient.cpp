@@ -1,5 +1,6 @@
 #include "lspclient.h"
 
+#include "managedservers.h"
 #include "tools.h"
 
 #include <QCoreApplication>
@@ -96,7 +97,11 @@ LspClient::~LspClient()
 
 void LspClient::start(const QStringList &command, const QString &project)
 {
-    m_process.setProcessEnvironment(Tools::environment());
+    QProcessEnvironment environment = Tools::environment();
+    const QMap<QString, QString> own = ManagedServers::environment(command.first());
+    for (auto it = own.begin(); it != own.end(); ++it)
+        environment.insert(it.key(), it.value());
+    m_process.setProcessEnvironment(environment);
     m_process.setWorkingDirectory(project);
     m_process.start(command.first(), command.mid(1));
 

@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Ruby files and Bundler",
   "category": "Languages",
-  "tools": [{"name": "ruby"}, {"name": "bundle"}],
+  "tools": [{"name": "ruby"}, {"name": "bundle"}, {"name": "gem", "hint": "It comes with Ruby, see ruby-lang.org."}],
   "languages": [
     {
       "id": "ruby",
@@ -22,7 +22,12 @@
       "commands": ["ruby-lsp", "solargraph stdio"],
       "id": "ruby",
       "install": "gem install ruby-lsp",
-      "name": "Ruby"
+      "name": "Ruby",
+      "managed": {
+        "needs": ["gem"],
+        "environment": {"GEM_PATH": "${dir}"},
+        "commands": ["gem install --no-document --install-dir \"${dir}\" --bindir \"${dir}/bin\" solargraph"]
+      }
     }
   ],
   "projects": [

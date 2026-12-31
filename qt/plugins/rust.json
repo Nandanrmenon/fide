@@ -22,7 +22,19 @@
       "commands": ["rust-analyzer"],
       "id": "rust",
       "install": "rustup component add rust-analyzer",
-      "name": "Rust"
+      "name": "Rust",
+      "checks": {"rust-analyzer": "^rust-analyzer \\d"},
+      "managed": {
+        "github": "rust-lang/rust-analyzer",
+        "files": {
+          "linux-x86_64": "rust-analyzer-x86_64-unknown-linux-gnu.gz",
+          "linux-arm64": "rust-analyzer-aarch64-unknown-linux-gnu.gz",
+          "macos-x86_64": "rust-analyzer-x86_64-apple-darwin.gz",
+          "macos-arm64": "rust-analyzer-aarch64-apple-darwin.gz",
+          "windows-x86_64": "rust-analyzer-x86_64-pc-windows-msvc.zip",
+          "windows-arm64": "rust-analyzer-aarch64-pc-windows-msvc.zip"
+        }
+      }
     }
   ],
   "paths": ["~/.cargo/bin"],

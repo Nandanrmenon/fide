@@ -31,18 +31,33 @@
       "keywords": "!important @import @media @use @mixin @include @extend @if @else @each"
     }
   ],
+  "paths": ["~/.nvm/versions/node/*/bin"],
+  "tools": [
+    {"name": "node", "hint": "Install Node.js from nodejs.org, which brings npm."},
+    {"name": "npm", "hint": "Install Node.js from nodejs.org, which brings npm."}
+  ],
   "servers": [
     {
       "commands": ["vscode-html-language-server --stdio"],
       "id": "html",
       "install": "npm install -g vscode-langservers-extracted",
-      "name": "HTML"
+      "name": "HTML",
+      "managed": {
+        "folder": "vscode-langservers",
+        "needs": ["npm"],
+        "commands": ["npm install --prefix \"${dir}\" --ignore-scripts --no-audit --no-fund vscode-langservers-extracted@latest"]
+      }
     },
     {
       "commands": ["vscode-css-language-server --stdio"],
       "id": "css",
       "install": "npm install -g vscode-langservers-extracted",
-      "name": "CSS"
+      "name": "CSS",
+      "managed": {
+        "folder": "vscode-langservers",
+        "needs": ["npm"],
+        "commands": ["npm install --prefix \"${dir}\" --ignore-scripts --no-audit --no-fund vscode-langservers-extracted@latest"]
+      }
     }
   ],
   "templates": [

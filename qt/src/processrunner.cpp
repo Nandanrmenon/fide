@@ -10,6 +10,15 @@
 #include <signal.h>
 #endif
 
+void endProcesses(QObject *owner)
+{
+    for (QProcess *process : owner->findChildren<QProcess *>(Qt::FindDirectChildrenOnly)) {
+        process->disconnect();
+        process->kill();
+        process->waitForFinished(1000);
+    }
+}
+
 ProcessRunner::ProcessRunner(QObject *parent) : QObject(parent), m_decoder(QStringDecoder::Utf8)
 {
     m_process.setProcessChannelMode(QProcess::MergedChannels);
@@ -53,7 +62,8 @@ ProcessRunner::~ProcessRunner()
     }
 }
 
-QString ProcessRunner::start(const QString &program, const QStringList &arguments, const QString &folder)
+QString ProcessRunner::start(const QString &program, const QStringList &arguments, const QString &folder,
+                             const QMap<QString, QString> &environment)
 {
     if (isRunning())
         return tr("Another program is still running.");
@@ -67,7 +77,10 @@ QString ProcessRunner::start(const QString &program, const QStringList &argument
     m_partial.clear();
     m_decoder.resetState();
     m_stopping = false;
-    m_process.setProcessEnvironment(Tools::environment());
+    QProcessEnvironment all = Tools::environment();
+    for (auto it = environment.begin(); it != environment.end(); ++it)
+        all.insert(it.key(), it.value());
+    m_process.setProcessEnvironment(all);
     m_process.setWorkingDirectory(folder);
     m_process.start(path, arguments);
     return {};

@@ -1,5 +1,6 @@
 #include "languages.h"
 
+#include "managedservers.h"
 #include "plugins.h"
 #include "settings.h"
 #include "tools.h"
@@ -119,7 +120,8 @@ QList<ServerInfo> servers()
 {
     QList<ServerInfo> out;
     for (const QJsonObject &json : Plugins::entries(QStringLiteral("servers"))) {
-        ServerInfo server{json[u"id"].toString(), json[u"name"].toString(), {}, json[u"install"].toString()};
+        ServerInfo server{json[u"id"].toString(), json[u"name"].toString(), {}, json[u"install"].toString(),
+                          json[u"managed"].toObject(), json[u"checks"].toObject()};
         for (const QString &command : strings(json[u"commands"]))
             server.commands << QProcess::splitCommand(command);
         out << server;
@@ -163,6 +165,13 @@ QList<QStringList> serverCommands(const QString &key)
         if (!command[0].isEmpty())
             out << command;
     }
+    if (configuredCommand(key).isEmpty())
+        for (const ServerInfo &server : servers())
+            for (QStringList command : server.key == key ? server.commands : QList<QStringList>())
+                if (const QString program = ManagedServers::find(server, command.value(0)); !program.isEmpty()) {
+                    command[0] = program;
+                    out << command;
+                }
     return out;
 }
 

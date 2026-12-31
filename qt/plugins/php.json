@@ -4,7 +4,13 @@
   "version": "1.0.0",
   "description": "PHP files and Composer",
   "category": "Languages",
-  "tools": [{"name": "php"}, {"name": "composer"}],
+  "paths": ["~/.nvm/versions/node/*/bin"],
+  "tools": [
+    {"name": "php"},
+    {"name": "composer"},
+    {"name": "node", "hint": "Install Node.js from nodejs.org, which brings npm."},
+    {"name": "npm", "hint": "Install Node.js from nodejs.org, which brings npm."}
+  ],
   "languages": [
     {
       "id": "php",
@@ -22,7 +28,11 @@
       "commands": ["intelephense --stdio", "phpactor language-server"],
       "id": "php",
       "install": "npm install -g intelephense",
-      "name": "PHP"
+      "name": "PHP",
+      "managed": {
+        "needs": ["npm"],
+        "commands": ["npm install --prefix \"${dir}\" --ignore-scripts --no-audit --no-fund intelephense@latest"]
+      }
     }
   ],
   "projects": [

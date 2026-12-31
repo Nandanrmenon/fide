@@ -57,6 +57,23 @@ Install your own with **Edit > Plugins… > Add from File…**. Fide copies the 
 - `grammar` picks the highlighter: `generic` (the default, which uses the keys below), `dart`, `xml`, `json`, `yaml`, `markdown` or `plain`.
 - For `generic`: `keywords`, `lineComment`, `blockComment`, `multilineQuotes` (quote characters whose strings may span lines), and the switches `tripleSingleQuotes`, `ignoreCase` (write the keywords in upper case), `lifetimes` (as in Rust) and `commentAfterSpace` (as in shells).
 - `commands` of a server are tried in order until one works. `install` tells the user how to get it.
+- `checks` names programs that may be there without being a language server, with a pattern for what their `--version` prints, such as `{"tsc": "^Version ([7-9]|[1-9]\\d)"}`. **Preferences > Languages** then offers to install the server if none fits.
+
+### Installing a server
+
+With `managed`, **Preferences > Languages** has an **Install** button for the server. Fide installs it into a folder of its own, which **Remove** deletes, and uses it if the user has no other. There are three ways:
+
+```json
+"managed": {"needs": ["npm"], "commands": ["npm install --prefix \"${dir}\" --ignore-scripts bash-language-server@latest"]}
+"managed": {"github": "LuaLS/lua-language-server", "files": {"linux-x86_64": "lua-language-server-*-linux-x64.tar.gz"}}
+"managed": {"files": {"any": {"url": "https://example.com/server-1.0.tar.gz", "sha256": "…"}}}
+```
+
+- `commands` run one after the other in the folder, which is `${dir}`. There is no shell. They may use programs that an earlier one installed. `needs` lists programs that have to be there first; also list them in `tools`, with a `hint`.
+- `files` has a file for each system: `linux`, `macos` or `windows`, then `-x86_64` or `-arm64`; or `any`. With `github` it is a pattern for a file of the newest release, whose checksum GitHub gives. Otherwise `sha256` is required. A file with another checksum is not installed.
+- A file is an archive (`.zip`, `.tar.gz`, `.tar.xz`) or a single program (`.gz`), which gets the name of the server's first command.
+- Fide looks for the program in the folder itself, `bin`, `Scripts`, `node_modules/.bin`, and in the folders in it and their `bin`.
+- `environment` is set for the commands and for the server. Servers with the same `folder` share one installation; without it, the name is the server's `id`.
 
 ## Projects
 

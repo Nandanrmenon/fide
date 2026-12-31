@@ -21,7 +21,18 @@
       "commands": ["lua-language-server"],
       "id": "lua",
       "install": "Install lua-language-server",
-      "name": "Lua"
+      "name": "Lua",
+      "managed": {
+        "github": "LuaLS/lua-language-server",
+        "files": {
+          "linux-x86_64": "lua-language-server-*-linux-x64.tar.gz",
+          "linux-arm64": "lua-language-server-*-linux-arm64.tar.gz",
+          "macos-x86_64": "lua-language-server-*-darwin-x64.tar.gz",
+          "macos-arm64": "lua-language-server-*-darwin-arm64.tar.gz",
+          "windows-x86_64": "lua-language-server-*-win32-x64.zip",
+          "windows-arm64": "lua-language-server-*-win32-x64.zip"
+        }
+      }
     }
   ]
 }

@@ -26,6 +26,8 @@ struct Workspace {
 };
 
 QString dir();
+// For what Fide downloads.
+QString dataDir();
 void setDirForTesting(const QString &path);
 
 QJsonObject config();

@@ -1,8 +1,13 @@
 #pragma once
 
+#include <QMap>
 #include <QObject>
 #include <QProcess>
 #include <QStringDecoder>
+
+// Ends the QProcess children of a widget. Called in its destructor: a QProcess that is deleted
+// while it runs still reports its end, which would reach a widget that is half gone.
+void endProcesses(QObject *owner);
 
 // Runs one program at a time, together with everything it starts itself.
 class ProcessRunner : public QObject
@@ -14,7 +19,8 @@ public:
     ~ProcessRunner() override;
 
     // Returns an error message, or an empty string if the program is being started.
-    QString start(const QString &program, const QStringList &arguments, const QString &folder);
+    QString start(const QString &program, const QStringList &arguments, const QString &folder,
+                  const QMap<QString, QString> &environment = {});
     bool isRunning() const { return m_process.state() != QProcess::NotRunning; }
     void write(const QByteArray &data) { m_process.write(data); }
     // Asks the program and its children to end, and kills them if they do not.

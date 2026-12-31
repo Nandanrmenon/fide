@@ -10,6 +10,7 @@ class PreferencesDialog : public QDialog
 
 public:
     explicit PreferencesDialog(QWidget *parent = nullptr);
+    ~PreferencesDialog() override;
 
 signals:
     void changed();

@@ -43,7 +43,12 @@ void setFormatOnSave(bool on);
 
 // "system", "light" or "dark".
 QString colorScheme();
+// Also applies the style.
 void applyColorScheme();
+// Whether the desktop has a Qt style, as KDE does. Without one Fide always uses its own.
+bool hasSystemStyle();
+bool ownStyle();
+void setOwnStyle(bool on);
 
 QStringList recentProjects();
 void addRecentProject(const QString &path);

@@ -20,6 +20,7 @@ qt_add_library(fidecore STATIC
   src/emulatorpanel.cpp src/emulatorpanel.h
   src/filetree.cpp src/filetree.h
   src/findbar.cpp src/findbar.h
+  src/flatstyle.cpp src/flatstyle.h
   src/gitpanel.cpp src/gitpanel.h
   src/highlighter.cpp src/highlighter.h
   src/icons.cpp src/icons.h

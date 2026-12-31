@@ -1,5 +1,7 @@
 #include "settings.h"
 
+#include "flatstyle.h"
+
 #include <QApplication>
 #include <QDir>
 #include <QFile>
@@ -46,25 +48,11 @@ QString fromUri(const QString &uri)
 }
 
 #if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
-QPalette fallbackPalette(bool dark)
+// Read before Fide changes it, because applyColorScheme() asks for it first.
+QString systemStyle()
 {
-    const QColor window(dark ? 0xff2b2b2f : 0xfff3f3f3);
-    const QColor base(dark ? 0xff1e1e22 : 0xffffffff);
-    const QColor text(dark ? 0xffeeeeec : 0xff1e1e1e);
-    const QColor muted(dark ? 0xff8a8a8e : 0xff8c8c8c);
-    QPalette p(dark ? QColor(0xff3a3a3f) : window, window);
-    p.setColor(QPalette::Base, base);
-    p.setColor(QPalette::AlternateBase, window);
-    p.setColor(QPalette::ToolTipBase, window);
-    for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::ToolTipText}) {
-        p.setColor(role, text);
-        p.setColor(QPalette::Disabled, role, muted);
-    }
-    p.setColor(QPalette::PlaceholderText, muted);
-    p.setColor(QPalette::Highlight, QColor(0xff3584e4));
-    p.setColor(QPalette::HighlightedText, Qt::white);
-    p.setColor(QPalette::Link, QColor(dark ? 0xff78aeed : 0xff1a5fb4));
-    return p;
+    static const QString name = QApplication::style()->name();
+    return name;
 }
 #endif
 
@@ -162,31 +150,64 @@ QString colorScheme()
     return config()[u"colorScheme"].toString(QStringLiteral("system"));
 }
 
+bool hasSystemStyle()
+{
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+    // Fusion is what Qt uses when the desktop has no style for it.
+    return systemStyle().compare(u"fusion", Qt::CaseInsensitive) != 0;
+#else
+    return true;
+#endif
+}
+
+bool ownStyle()
+{
+    return pluginState()[u"ownStyle"].toBool();
+}
+
+void setOwnStyle(bool on)
+{
+    setPluginState(QStringLiteral("ownStyle"), on);
+}
+
 void applyColorScheme()
 {
     const QString scheme = colorScheme();
     const bool light = scheme == u"light";
     const bool dark = scheme == u"dark";
+    const Qt::ColorScheme wanted = light ? Qt::ColorScheme::Light
+        : dark                           ? Qt::ColorScheme::Dark
+                                         : Qt::ColorScheme::Unknown;
 #if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
-    static const QString systemStyle = QApplication::style()->name();
-    static bool overridden = false;
-    if (overridden) {
+    const bool hasSystem = hasSystemStyle();
+    static bool flat = false;
+    if (flat) {
         QApplication::setPalette(QPalette());
-        QApplication::setStyle(systemStyle);
-        overridden = false;
+        if (hasSystem) {
+            QApplication::setStyle(systemStyle());
+            flat = false;
+        }
     }
-#endif
-    QGuiApplication::styleHints()->setColorScheme(light ? Qt::ColorScheme::Light
-                                                  : dark ? Qt::ColorScheme::Dark
-                                                         : Qt::ColorScheme::Unknown);
-#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+    QGuiApplication::styleHints()->setColorScheme(wanted);
     // Some desktops, KDE among them, ignore the request, so supply the colors ourselves.
     const bool isDark = QGuiApplication::palette().color(QPalette::Base).lightnessF() < 0.5;
-    if ((light && isDark) || (dark && !isDark)) {
-        QApplication::setStyle(QStringLiteral("Fusion"));
-        QApplication::setPalette(fallbackPalette(dark));
-        overridden = true;
+    if (!hasSystem || ownStyle() || (light && isDark) || (dark && !isDark)) {
+        if (!flat)
+            QApplication::setStyle(new FlatStyle);
+        QApplication::setPalette(FlatStyle::colors(dark || (isDark && !light)));
+        flat = true;
     }
+    // Our own colors would not follow when the desktop changes between light and dark.
+    static const auto follow = QObject::connect(
+        QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, qApp,
+        [] {
+            if (flat && colorScheme() == u"system")
+                applyColorScheme();
+        },
+        Qt::QueuedConnection);
+    Q_UNUSED(follow)
+#else
+    QGuiApplication::styleHints()->setColorScheme(wanted);
 #endif
 }
 

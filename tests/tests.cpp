@@ -2,6 +2,7 @@
 #include "diffview.h"
 #include "filetree.h"
 #include "findbar.h"
+#include "flatstyle.h"
 #include "devices.h"
 #include "emulatorclient.h"
 #include "gitpanel.h"
@@ -49,6 +50,8 @@
 #include <QMessageBox>
 #include <QTabWidget>
 #include <QScopeGuard>
+#include <QScrollBar>
+#include <QStyleOption>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
@@ -399,6 +402,48 @@ private slots:
         Settings::setConfigValue(QStringLiteral("colorScheme"), QStringLiteral("system"));
         Settings::applyColorScheme();
         QTRY_COMPARE(isDark(), system);
+    }
+
+    void flatStyleReplacesOnlyFusion()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("only for Linux desktops");
+#endif
+        const auto isFlat = [] { return qobject_cast<FlatStyle *>(QApplication::style()) != nullptr; };
+        Settings::applyColorScheme();
+        QCOMPARE(isFlat(), !Settings::hasSystemStyle());
+        PreferencesDialog dialog;
+        auto *choice = dialog.findChild<QComboBox *>(QStringLiteral("style"));
+        QCOMPARE(choice != nullptr, Settings::hasSystemStyle());
+        if (choice) {
+            choice->setCurrentIndex(1);
+            QVERIFY(isFlat());
+            choice->setCurrentIndex(0);
+            QVERIFY(!isFlat());
+        }
+        Settings::setOwnStyle(true);
+        Settings::applyColorScheme();
+        const auto restore = qScopeGuard([] {
+            Settings::setOwnStyle(false);
+            Settings::applyColorScheme();
+        });
+        QVERIFY(isFlat());
+
+        QScrollBar bar(Qt::Vertical);
+        bar.resize(12, 200);
+        bar.setRange(0, 100);
+        bar.setPageStep(100);
+        QStyleOptionSlider option;
+        option.initFrom(&bar);
+        option.orientation = Qt::Vertical;
+        option.maximum = 100;
+        option.pageStep = 100;
+        const auto slider = [&](int position) {
+            option.sliderPosition = position;
+            return QApplication::style()->subControlRect(QStyle::CC_ScrollBar, &option, QStyle::SC_ScrollBarSlider, &bar);
+        };
+        QCOMPARE(slider(0), QRect(0, 0, 12, 100));
+        QCOMPARE(slider(100), QRect(0, 100, 12, 100));
     }
 
     void configuredProgramWins()

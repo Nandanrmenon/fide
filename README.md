@@ -97,7 +97,7 @@ sudo apt install cmake g++ qt6-base-dev qt6-svg-dev qt6-webengine-dev
 git clone https://gitlab.com/nahnah/fide.git
 cd fide
 cmake -S . -B build
-cmake --build build --parallel
+cmake --build build --parallel 4
 ctest --test-dir build --output-on-failure
 ./build/fide
 ```

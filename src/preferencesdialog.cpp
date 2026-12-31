@@ -106,6 +106,21 @@ QWidget *PreferencesDialog::appearancePage()
     });
     form->addRow(tr("Color scheme:"), scheme);
 
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+    if (Settings::hasSystemStyle()) {
+        auto *style = new QComboBox;
+        style->setObjectName(QStringLiteral("style"));
+        style->addItem(tr("Follow system"), false);
+        style->addItem(QStringLiteral("Fide"), true);
+        style->setCurrentIndex(style->findData(Settings::ownStyle()));
+        connect(style, &QComboBox::currentIndexChanged, this, [style] {
+            Settings::setOwnStyle(style->currentData().toBool());
+            Settings::applyColorScheme();
+        });
+        form->addRow(tr("Style:"), style);
+    }
+#endif
+
     const QFont font = Settings::editor().font;
     auto *family = new QFontComboBox;
     family->setFontFilters(QFontComboBox::MonospacedFonts);

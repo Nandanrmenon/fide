@@ -41,7 +41,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 [Files]
 Source: "{#Stage}\app\bin\*"; DestDir: "{app}"; Components: app; Flags: ignoreversion recursesubdirs
 Source: "{#Stage}\browser\bin\*"; DestDir: "{app}"; Components: browser; Flags: ignoreversion recursesubdirs
-Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

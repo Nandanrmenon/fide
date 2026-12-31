@@ -1,6 +1,6 @@
 # Writing a Fide plugin
 
-A plugin is one JSON file that describes a language, framework or tool. It contains no code, so the same file works on Linux, Windows and macOS. The plugins that come with Fide are in [`qt/plugins/`](../plugins/) and are good starting points; `make.json` is short, `flutter.json` uses nearly everything.
+A plugin is one JSON file that describes a language, framework or tool. It contains no code, so the same file works on Linux, Windows and macOS. The plugins that come with Fide are in [`plugins/`](../plugins/) and are good starting points; `make.json` is short, `flutter.json` uses nearly everything.
 
 Install your own with **Edit > Plugins… > Add from File…**. Fide copies the file to the `plugins` folder of its configuration (`~/.config/fide/plugins` on Linux). A plugin with the id of an official one replaces it. After changing your file, add it again.
 

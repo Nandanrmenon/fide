@@ -1,8 +1,7 @@
 # Build output
-/build/
+/build*/
 /dist/
 /stage/
-qt/build*/
 
 # Editor and OS files
 .vscode/

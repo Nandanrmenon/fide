@@ -32,7 +32,7 @@ The base app stays small, and you add what you need in *Edit > Plugins…*. When
 
 SDKs such as Flutter or Node.js are not part of the plugins. *Edit > Preferences…* shows which ones Fide found and lets you choose others.
 
-A plugin is a single JSON file, so you can [write your own](qt/docs/plugins.md).
+A plugin is a single JSON file, so you can [write your own](docs/plugins.md).
 
 ## Install
 
@@ -96,17 +96,17 @@ sudo apt install cmake g++ qt6-base-dev qt6-svg-dev qt6-webengine-dev
 ```bash
 git clone https://gitlab.com/nahnah/fide.git
 cd fide
-cmake -S qt -B qt/build
-cmake --build qt/build --parallel
-ctest --test-dir qt/build --output-on-failure
-./qt/build/fide
+cmake -S . -B build
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+./build/fide
 ```
 
 The code also has macOS support, but there are no packages for it and it has not been tested there. Its CI job needs a GitLab plan with macOS runners; set the CI/CD variable `FIDE_MACOS_CI` to `1` to turn it on.
 
 ## Contributing
 
-Issues and merge requests are welcome on [GitLab](https://gitlab.com/nahnah/fide/-/issues). Maintainers find the steps for a new version in [the publishing guide](qt/docs/publishing.md).
+Issues and merge requests are welcome on [GitLab](https://gitlab.com/nahnah/fide/-/issues). Maintainers find the steps for a new version in [the publishing guide](docs/publishing.md).
 
 The first Fide, a GTK 4 app for Flutter written in TypeScript, was replaced by this version. Its code is still in the Git history.
 

@@ -3,7 +3,7 @@
 # which provides the CI_ variables.
 set -euo pipefail
 
-cd "$(dirname "$0")/../../dist"
+cd "$(dirname "$0")/../dist"
 version=${CI_COMMIT_TAG#v}
 packages="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/fide/$version"
 
@@ -27,7 +27,7 @@ for file in "${files[@]}" SHA256SUMS; do
 done
 
 jq -n --arg tag "$CI_COMMIT_TAG" --arg name "Fide $version" --argjson links "$links" \
-  --rawfile description ../qt/packaging/release-notes.md \
+  --rawfile description ../packaging/release-notes.md \
   '{tag_name: $tag, name: $name, description: $description, assets: {links: $links}}' |
   curl --fail-with-body -sS --header "JOB-TOKEN: $CI_JOB_TOKEN" --header "Content-Type: application/json" \
     --data @- "$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases"

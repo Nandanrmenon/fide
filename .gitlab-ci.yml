@@ -16,17 +16,17 @@ variables:
   INNO_VERSION: "6.7.4"
   INNO_SHA256: "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c"
 
-# The version is set in qt/CMakeLists.txt; a tag has to match it.
+# The version is set in CMakeLists.txt; a tag has to match it.
 version:
   stage: check
   image: alpine:latest
   rules:
     - if: $CI_COMMIT_TAG
   script:
-    - version=$(sed -n 's/^project(fide VERSION \([0-9.]*\).*/\1/p' qt/CMakeLists.txt)
+    - version=$(sed -n 's/^project(fide VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
     - |
       if [ "$CI_COMMIT_TAG" != "v$version" ]; then
-        echo "The tag is $CI_COMMIT_TAG, but qt/CMakeLists.txt has version $version."
+        echo "The tag is $CI_COMMIT_TAG, but CMakeLists.txt has version $version."
         exit 1
       fi
 
@@ -40,7 +40,7 @@ version:
 .linux:
   extends: .build
   script:
-    - cmake -S qt -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+    - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
     - cmake --build build
     - ctest --test-dir build --output-on-failure
     - mkdir -p dist
@@ -77,7 +77,7 @@ windows:
     - python -m aqt install-qt windows desktop $env:QT_VERSION win64_msvc2022_64 -m qtwebengine qtwebchannel qtpositioning --outputdir C:\Qt
     - if ($LASTEXITCODE) { exit $LASTEXITCODE }
     - $env:PATH = "C:\Qt\$env:QT_VERSION\msvc2022_64\bin;$env:PATH"
-    - cmake -S qt -B build -A x64 "-DCMAKE_PREFIX_PATH=C:/Qt/$env:QT_VERSION/msvc2022_64"
+    - cmake -S . -B build -A x64 "-DCMAKE_PREFIX_PATH=C:/Qt/$env:QT_VERSION/msvc2022_64"
     - if ($LASTEXITCODE) { exit $LASTEXITCODE }
     - cmake --build build --config Release --parallel
     - if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -101,8 +101,8 @@ windows:
     - Invoke-WebRequest -UseBasicParsing -OutFile inno.exe "https://github.com/jrsoftware/issrc/releases/download/is-$($env:INNO_VERSION.Replace('.', '_'))/innosetup-$env:INNO_VERSION.exe"
     - if ((Get-FileHash inno.exe -Algorithm SHA256).Hash -ne $env:INNO_SHA256) { throw "Inno Setup is not the expected file" }
     - Start-Process -Wait .\inno.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=C:\Inno"
-    - $version = [regex]::Match((Get-Content -Raw qt\CMakeLists.txt), 'project\(fide VERSION ([\d.]+)').Groups[1].Value
-    - C:\Inno\ISCC.exe /Qp "/DVersion=$version" "/DStage=$PWD\stage" "/DOutput=$PWD\dist" qt\packaging\fide.iss
+    - $version = [regex]::Match((Get-Content -Raw CMakeLists.txt), 'project\(fide VERSION ([\d.]+)').Groups[1].Value
+    - C:\Inno\ISCC.exe /Qp "/DVersion=$version" "/DStage=$PWD\stage" "/DOutput=$PWD\dist" packaging\fide.iss
     - if ($LASTEXITCODE) { exit $LASTEXITCODE }
     # Install it and see whether it starts without the Qt of this computer.
     - |
@@ -127,7 +127,7 @@ macos:
     - pip install "aqtinstall==$AQT_VERSION" cmake ninja
     - python -m aqt install-qt mac desktop "$QT_VERSION" clang_64 -m qtwebengine qtwebchannel qtpositioning --outputdir "$PWD/qt-sdk"
     - export PATH="$PWD/qt-sdk/$QT_VERSION/macos/bin:$PATH"
-    - cmake -S qt -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/qt-sdk/$QT_VERSION/macos"
+    - cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/qt-sdk/$QT_VERSION/macos"
     - cmake --build build
     - ctest --test-dir build --output-on-failure
     - mkdir dist && cp -R build/fide.app dist/
@@ -143,7 +143,7 @@ release:
   needs: [version, rpm, deb, windows]
   script:
     - dnf install -y -q jq
-    - bash qt/packaging/publish.sh
+    - bash packaging/publish.sh
 
 # The apt and dnf repositories, on GitLab Pages. It needs a key to sign them: a CI/CD
 # variable FIDE_SIGNING_KEY of the type "File" with a private GPG key without a password.
@@ -156,6 +156,6 @@ pages:
   script:
     - apt-get update -qq
     - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends apt-utils createrepo-c gnupg rpm
-    - bash qt/packaging/repository.sh dist public "$CI_PAGES_URL" "$FIDE_SIGNING_KEY"
+    - bash packaging/repository.sh dist public "$CI_PAGES_URL" "$FIDE_SIGNING_KEY"
   artifacts:
     paths: [public]

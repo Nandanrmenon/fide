@@ -1,0 +1,226 @@
+#include "settings.h"
+
+#include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QFontDatabase>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QPalette>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QStyle>
+#include <QStyleHints>
+#include <QUrl>
+
+namespace {
+
+QString dirOverride;
+constexpr int kMaxRecent = 20;
+
+QJsonDocument readJson(const QString &name)
+{
+    QFile file(Settings::dir() + u'/' + name);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(file.readAll());
+}
+
+void writeJson(const QString &name, const QJsonDocument &doc)
+{
+    QDir().mkpath(Settings::dir());
+    QSaveFile file(Settings::dir() + u'/' + name);
+    if (!file.open(QIODevice::WriteOnly) || file.write(doc.toJson(QJsonDocument::Compact)) < 0
+        || !file.commit())
+        qWarning("Could not save %s: %s", qPrintable(name), qPrintable(file.errorString()));
+}
+
+QString toUri(const QString &path)
+{
+    return QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded);
+}
+
+QString fromUri(const QString &uri)
+{
+    return QUrl(uri).toLocalFile();
+}
+
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+QPalette fallbackPalette(bool dark)
+{
+    const QColor window(dark ? 0xff2b2b2f : 0xfff3f3f3);
+    const QColor base(dark ? 0xff1e1e22 : 0xffffffff);
+    const QColor text(dark ? 0xffeeeeec : 0xff1e1e1e);
+    const QColor muted(dark ? 0xff8a8a8e : 0xff8c8c8c);
+    QPalette p(dark ? QColor(0xff3a3a3f) : window, window);
+    p.setColor(QPalette::Base, base);
+    p.setColor(QPalette::AlternateBase, window);
+    p.setColor(QPalette::ToolTipBase, window);
+    for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::ToolTipText}) {
+        p.setColor(role, text);
+        p.setColor(QPalette::Disabled, role, muted);
+    }
+    p.setColor(QPalette::PlaceholderText, muted);
+    p.setColor(QPalette::Highlight, QColor(0xff3584e4));
+    p.setColor(QPalette::HighlightedText, Qt::white);
+    p.setColor(QPalette::Link, QColor(dark ? 0xff78aeed : 0xff1a5fb4));
+    return p;
+}
+#endif
+
+const QString kConfig = QStringLiteral("config.json");
+const QString kRecent = QStringLiteral("recent-projects.json");
+const QString kStates = QStringLiteral("workspace-states.json");
+
+} // namespace
+
+namespace Settings {
+
+QString dir()
+{
+    if (!dirOverride.isEmpty())
+        return dirOverride;
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+        + QStringLiteral("/fide");
+}
+
+void setDirForTesting(const QString &path)
+{
+    dirOverride = path;
+}
+
+QJsonObject config()
+{
+    return readJson(kConfig).object();
+}
+
+void setConfigValue(const QString &key, const QJsonValue &value)
+{
+    QJsonObject all = config();
+    all[key] = value;
+    writeJson(kConfig, QJsonDocument(all));
+}
+
+Editor editor()
+{
+    const QJsonObject c = config();
+    Editor e;
+    e.font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    const QString family = c[u"fontFamily"].toString();
+    if (!family.isEmpty())
+        e.font.setFamilies({family});
+    const int size = c[u"fontSize"].toInt();
+    if (size > 0)
+        e.font.setPointSize(size);
+    e.font.setStyleHint(QFont::Monospace);
+    e.lineNumbers = c[u"lineNumbers"].toBool(e.lineNumbers);
+    e.highlightLine = c[u"highlightLine"].toBool(e.highlightLine);
+    e.autoIndent = c[u"autoIndent"].toBool(e.autoIndent);
+    e.insertSpaces = c[u"insertSpaces"].toBool(e.insertSpaces);
+    e.tabWidth = qBound(1, c[u"tabWidth"].toInt(e.tabWidth), 16);
+    return e;
+}
+
+bool autoSave()
+{
+    return config()[u"autoSave"].toBool();
+}
+
+QString colorScheme()
+{
+    return config()[u"colorScheme"].toString(QStringLiteral("system"));
+}
+
+void applyColorScheme()
+{
+    const QString scheme = colorScheme();
+    const bool light = scheme == u"light";
+    const bool dark = scheme == u"dark";
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+    static const QString systemStyle = QApplication::style()->name();
+    static bool overridden = false;
+    if (overridden) {
+        QApplication::setPalette(QPalette());
+        QApplication::setStyle(systemStyle);
+        overridden = false;
+    }
+#endif
+    QGuiApplication::styleHints()->setColorScheme(light ? Qt::ColorScheme::Light
+                                                  : dark ? Qt::ColorScheme::Dark
+                                                         : Qt::ColorScheme::Unknown);
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+    // Some desktops, KDE among them, ignore the request, so supply the colors ourselves.
+    const bool isDark = QGuiApplication::palette().color(QPalette::Base).lightnessF() < 0.5;
+    if ((light && isDark) || (dark && !isDark)) {
+        QApplication::setStyle(QStringLiteral("Fusion"));
+        QApplication::setPalette(fallbackPalette(dark));
+        overridden = true;
+    }
+#endif
+}
+
+QStringList recentProjects()
+{
+    QStringList out;
+    const QJsonArray paths = readJson(kRecent).array();
+    for (const QJsonValue &v : paths)
+        if (v.isString())
+            out << v.toString();
+    return out;
+}
+
+void addRecentProject(const QString &path)
+{
+    QStringList paths = recentProjects();
+    paths.removeAll(path);
+    paths.prepend(path);
+    writeJson(kRecent, QJsonDocument(QJsonArray::fromStringList(paths.mid(0, kMaxRecent))));
+}
+
+void removeRecentProject(const QString &path)
+{
+    QStringList paths = recentProjects();
+    paths.removeAll(path);
+    writeJson(kRecent, QJsonDocument(QJsonArray::fromStringList(paths)));
+}
+
+Workspace workspace(const QString &project)
+{
+    const QJsonObject o = readJson(kStates).object()[project].toObject();
+    Workspace w;
+    for (const QJsonValue &v : o[u"openFiles"].toArray())
+        w.openFiles << fromUri(v.toString());
+    w.activeFile = fromUri(o[u"activeUri"].toString());
+    for (const QJsonValue &v : o[u"expandedFolders"].toArray())
+        w.expandedFolders << v.toString();
+    const QJsonObject cursors = o[u"cursors"].toObject();
+    for (auto it = cursors.begin(); it != cursors.end(); ++it) {
+        const QJsonObject pos = it.value().toObject();
+        w.cursors[fromUri(it.key())] = {pos[u"character"].toInt(), pos[u"line"].toInt()};
+    }
+    return w;
+}
+
+void saveWorkspace(const QString &project, const Workspace &w)
+{
+    QJsonObject all = readJson(kStates).object();
+    QJsonObject o = all[project].toObject(); // keep keys this version does not use
+    QJsonArray files;
+    for (const QString &path : w.openFiles)
+        files << toUri(path);
+    QJsonObject cursors;
+    for (auto it = w.cursors.begin(); it != w.cursors.end(); ++it)
+        cursors[toUri(it.key())] = QJsonObject{{QStringLiteral("line"), it->y()},
+                                               {QStringLiteral("character"), it->x()}};
+    o[u"openFiles"] = files;
+    if (w.activeFile.isEmpty())
+        o.remove(u"activeUri");
+    else
+        o[u"activeUri"] = toUri(w.activeFile);
+    o[u"expandedFolders"] = QJsonArray::fromStringList(w.expandedFolders);
+    o[u"cursors"] = cursors;
+    all[project] = o;
+    writeJson(kStates, QJsonDocument(all));
+}
+
+} // namespace Settings

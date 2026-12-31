@@ -1,0 +1,47 @@
+#pragma once
+
+#include <QFont>
+#include <QHash>
+#include <QJsonObject>
+#include <QPoint>
+#include <QStringList>
+
+// Everything lives as JSON in <config>/fide, using the same files as the GTK version.
+namespace Settings {
+
+struct Editor {
+    QFont font;
+    bool lineNumbers = true;
+    bool highlightLine = true;
+    bool autoIndent = true;
+    bool insertSpaces = true;
+    int tabWidth = 2;
+};
+
+struct Workspace {
+    QStringList openFiles; // absolute paths
+    QString activeFile;
+    QStringList expandedFolders;    // relative to the project
+    QHash<QString, QPoint> cursors; // path -> (character, line)
+};
+
+QString dir();
+void setDirForTesting(const QString &path);
+
+QJsonObject config();
+void setConfigValue(const QString &key, const QJsonValue &value);
+Editor editor();
+bool autoSave();
+
+// "system", "light" or "dark".
+QString colorScheme();
+void applyColorScheme();
+
+QStringList recentProjects();
+void addRecentProject(const QString &path);
+void removeRecentProject(const QString &path);
+
+Workspace workspace(const QString &project);
+void saveWorkspace(const QString &project, const Workspace &state);
+
+} // namespace Settings

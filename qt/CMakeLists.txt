@@ -1,0 +1,51 @@
+cmake_minimum_required(VERSION 3.21)
+project(fide VERSION 2.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+
+# 6.8 is the first release with QStyleHints::setColorScheme.
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Svg)
+qt_standard_project_setup()
+
+qt_add_library(fidecore STATIC
+  src/codeeditor.cpp src/codeeditor.h
+  src/filetree.cpp src/filetree.h
+  src/fluttersdk.cpp src/fluttersdk.h
+  src/highlighter.cpp src/highlighter.h
+  src/mainwindow.cpp src/mainwindow.h
+  src/preferencesdialog.cpp src/preferencesdialog.h
+  src/settings.cpp src/settings.h
+  src/textfile.cpp src/textfile.h
+  src/welcomewindow.cpp src/welcomewindow.h
+)
+target_include_directories(fidecore PUBLIC src)
+target_compile_definitions(fidecore PUBLIC QT_NO_CAST_FROM_BYTEARRAY)
+target_link_libraries(fidecore PUBLIC Qt6::Widgets Qt6::Svg)
+if(MSVC)
+  target_compile_options(fidecore PRIVATE /W4)
+else()
+  target_compile_options(fidecore PRIVATE -Wall -Wextra)
+endif()
+
+qt_add_executable(fide WIN32 MACOSX_BUNDLE src/main.cpp)
+target_link_libraries(fide PRIVATE fidecore)
+qt_add_resources(fide "assets" PREFIX "/" BASE ../assets FILES ../assets/fide.svg)
+
+include(GNUInstallDirs)
+install(TARGETS fide
+  BUNDLE DESTINATION .
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+option(FIDE_BUILD_TESTS "Build the tests" ON)
+if(FIDE_BUILD_TESTS)
+  find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
+  enable_testing()
+  qt_add_executable(fide_tests tests/tests.cpp)
+  target_link_libraries(fide_tests PRIVATE fidecore Qt6::Test)
+  add_test(NAME fide_tests COMMAND fide_tests)
+  set_tests_properties(fide_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()

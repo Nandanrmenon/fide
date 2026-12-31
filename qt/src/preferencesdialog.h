@@ -1,0 +1,21 @@
+#pragma once
+
+#include <QDialog>
+
+// Changes are saved and announced as they are made.
+class PreferencesDialog : public QDialog
+{
+    Q_OBJECT
+
+public:
+    explicit PreferencesDialog(QWidget *parent = nullptr);
+
+signals:
+    void changed();
+
+private:
+    void set(const QString &key, const QJsonValue &value);
+    QWidget *appearancePage();
+    QWidget *editorPage();
+    QWidget *flutterPage();
+};

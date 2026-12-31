@@ -704,6 +704,7 @@ private slots:
             return QString::fromUtf8(process.readAllStandardOutput()).trimmed();
         };
         run(QStringLiteral("init -b main"));
+        run(QStringLiteral("config core.autocrlf false"));
         run(QStringLiteral("config user.name Ada"));
         run(QStringLiteral("config user.email a@example.com"));
         write(QStringLiteral("p/a.txt"), "one\ntwo\nthree\n");

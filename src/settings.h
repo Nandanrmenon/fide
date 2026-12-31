@@ -40,6 +40,7 @@ void setConfigValue(const QString &key, const QJsonValue &value);
 QJsonObject pluginState();
 void setPluginState(const QString &key, const QJsonValue &value);
 // As chosen in the preferences, without the zoom.
+int pointSize(const QFont &font);
 QFont editorFont();
 Editor editor();
 bool autoSave();

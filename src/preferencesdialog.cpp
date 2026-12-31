@@ -151,7 +151,7 @@ QWidget *PreferencesDialog::appearancePage()
 
     auto *size = new QSpinBox;
     size->setRange(6, 48);
-    size->setValue(QFontInfo(font).pointSize());
+    size->setValue(Settings::pointSize(font));
     connect(size, &QSpinBox::valueChanged, this,
             [this](int value) { set(QStringLiteral("fontSize"), value); });
     form->addRow(tr("Font size:"), size);

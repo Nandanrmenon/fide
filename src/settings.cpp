@@ -128,6 +128,12 @@ void setPluginState(const QString &key, const QJsonValue &value)
     writeJson(kPlugins, QJsonDocument(all));
 }
 
+// The size that was asked for. Windows may show a font that only has other sizes.
+int pointSize(const QFont &font)
+{
+    return font.pointSize() > 0 ? font.pointSize() : QFontInfo(font).pointSize();
+}
+
 QFont editorFont()
 {
     const QJsonObject c = config();
@@ -146,7 +152,7 @@ Editor editor()
     Editor e;
     e.font = editorFont();
     if (const int zoomed = pluginState()[u"zoom"].toInt())
-        e.font.setPointSize(qBound(6, QFontInfo(e.font).pointSize() + zoomed, 48));
+        e.font.setPointSize(qBound(6, pointSize(e.font) + zoomed, 48));
     e.lineNumbers = c[u"lineNumbers"].toBool(e.lineNumbers);
     e.highlightLine = c[u"highlightLine"].toBool(e.highlightLine);
     e.autoIndent = c[u"autoIndent"].toBool(e.autoIndent);
@@ -180,7 +186,7 @@ void setAutoClose(bool on)
 void zoom(int steps)
 {
     // The size in the preferences stays the normal one.
-    const int size = QFontInfo(editor().font).pointSize() + steps;
+    const int size = pointSize(editor().font) + steps;
     setPluginState(QStringLiteral("zoom"), steps ? pluginState()[u"zoom"].toInt() + qBound(6, size, 48) - (size - steps) : 0);
 }
 

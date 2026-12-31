@@ -73,12 +73,40 @@ endif()
 
 qt_add_executable(fide WIN32 MACOSX_BUNDLE src/main.cpp)
 target_link_libraries(fide PRIVATE fidecore)
+target_compile_definitions(fide PRIVATE FIDE_VERSION="${PROJECT_VERSION}")
 qt_add_resources(fide "assets" PREFIX "/" BASE ../assets FILES ../assets/fide.svg)
+if(WIN32)
+  enable_language(RC)
+  configure_file(packaging/fide.rc.in fide.rc @ONLY)
+  target_sources(fide PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/fide.rc)
+endif()
 
 include(GNUInstallDirs)
+# Where the program looks for the browser module, seen from its own folder.
+target_compile_definitions(fidecore PRIVATE FIDE_MODULES="../${CMAKE_INSTALL_LIBDIR}/fide")
 install(TARGETS fide
-  BUNDLE DESTINATION .
-  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  BUNDLE DESTINATION . COMPONENT app
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT app)
+if(MSVC)
+  # The C++ runtime goes next to the program, so its own installer is not needed.
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${CMAKE_INSTALL_BINDIR})
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT app)
+  include(InstallRequiredSystemLibraries)
+elseif(UNIX AND NOT APPLE)
+  string(TIMESTAMP FIDE_RELEASE_DATE "%Y-%m-%d" UTC)
+  configure_file(packaging/io.github.nahnah.Fide.metainfo.xml.in io.github.nahnah.Fide.metainfo.xml @ONLY)
+  install(FILES packaging/io.github.nahnah.Fide.desktop
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT app)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/io.github.nahnah.Fide.metainfo.xml
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo COMPONENT app)
+  install(FILES ../assets/fide.svg RENAME io.github.nahnah.Fide.svg
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps COMPONENT app)
+  if(EXISTS /etc/debian_version)
+    install(FILES ../LICENSE RENAME copyright DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/fide COMPONENT app)
+  else()
+    install(FILES ../LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/fide COMPONENT app)
+  endif()
+endif()
 
 # The built-in browser is optional, both here and for the user.
 find_package(Qt6 6.8 QUIET OPTIONAL_COMPONENTS WebEngineWidgets)
@@ -90,9 +118,9 @@ if(FIDE_BROWSER)
   target_include_directories(fide_browser PRIVATE src browser)
   target_link_libraries(fide_browser PRIVATE Qt6::WebEngineWidgets)
   if(WIN32) # a module counts as a library there too
-    install(TARGETS fide_browser LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS fide_browser LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT browser)
   else()
-    install(TARGETS fide_browser LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/fide)
+    install(TARGETS fide_browser LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/fide COMPONENT browser)
   endif()
 else()
   message(STATUS "Qt WebEngine was not found, so Fide will open web pages in the system's browser")
@@ -107,3 +135,50 @@ if(FIDE_BUILD_TESTS)
   add_test(NAME fide_tests COMMAND fide_tests)
   set_tests_properties(fide_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
+
+# `cpack -G DEB` or `cpack -G RPM` in the build folder makes the Linux packages: fide and,
+# because Qt WebEngine is large, fide-browser on its own.
+set(CPACK_PACKAGE_NAME fide)
+set(CPACK_PACKAGE_VENDOR nahnah)
+set(CPACK_PACKAGE_CONTACT "nahnah (https://gitlab.com/nahnah/fide)")
+set(CPACK_PACKAGE_HOMEPAGE_URL https://gitlab.com/nahnah/fide)
+set(CPACK_PACKAGING_INSTALL_PREFIX /usr)
+set(CPACK_STRIP_FILES ON)
+set(CPACK_COMPONENTS_ALL app)
+if(FIDE_BROWSER)
+  list(APPEND CPACK_COMPONENTS_ALL browser)
+endif()
+set(CPACK_COMPONENTS_GROUPING IGNORE)
+set(CPACK_COMPONENT_APP_DESCRIPTION "Simple code editor that grows with plugins
+A small IDE with a file tree, search, Git, a terminal and your own run
+commands. Plugins add languages and frameworks such as Flutter, React,
+Python, Rust and Go.")
+set(CPACK_COMPONENT_BROWSER_DESCRIPTION "Built-in browser for Fide
+Shows web apps and Flutter DevTools inside Fide, with Qt WebEngine.")
+
+set(CPACK_DEB_COMPONENT_INSTALL ON)
+set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+set(CPACK_DEBIAN_PACKAGE_SECTION devel)
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+set(CPACK_DEBIAN_APP_PACKAGE_NAME fide)
+set(CPACK_DEBIAN_APP_PACKAGE_DEPENDS qt6-svg-plugins)
+set(CPACK_DEBIAN_APP_PACKAGE_RECOMMENDS "git, qt6-wayland")
+set(CPACK_DEBIAN_APP_PACKAGE_SUGGESTS fide-browser)
+set(CPACK_DEBIAN_BROWSER_PACKAGE_NAME fide-browser)
+set(CPACK_DEBIAN_BROWSER_PACKAGE_DEPENDS "fide (= ${PROJECT_VERSION})")
+
+set(CPACK_RPM_COMPONENT_INSTALL ON)
+set(CPACK_RPM_MAIN_COMPONENT app)
+set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
+set(CPACK_RPM_PACKAGE_LICENSE GPL-3.0-only)
+set(CPACK_RPM_APP_PACKAGE_SUMMARY "Simple code editor that grows with plugins")
+set(CPACK_RPM_APP_PACKAGE_RECOMMENDS git-core)
+set(CPACK_RPM_APP_PACKAGE_SUGGESTS fide-browser)
+set(CPACK_RPM_BROWSER_PACKAGE_NAME fide-browser)
+set(CPACK_RPM_BROWSER_PACKAGE_SUMMARY "Built-in browser for Fide")
+set(CPACK_RPM_BROWSER_PACKAGE_REQUIRES "fide = ${PROJECT_VERSION}")
+# Folders that belong to other packages.
+foreach(folder applications metainfo licenses icons icons/hicolor icons/hicolor/scalable icons/hicolor/scalable/apps)
+  list(APPEND CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION /usr/share/${folder})
+endforeach()
+include(CPack)

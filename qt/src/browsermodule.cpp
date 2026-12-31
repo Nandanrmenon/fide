@@ -9,7 +9,7 @@ BrowserModule *BrowserModule::load()
     static BrowserModule *module = [] {
         const QDir program(QCoreApplication::applicationDirPath());
         // Next to the program, in a Linux installation, and in a macOS bundle.
-        for (const char *folder : {".", "../lib/fide", "../lib64/fide", "../PlugIns/fide"}) {
+        for (const char *folder : {".", FIDE_MODULES, "../PlugIns/fide"}) {
             const QDir dir(program.filePath(QString::fromLatin1(folder)));
             const QStringList files = dir.entryList({QStringLiteral("*fide_browser.*")}, QDir::Files);
             for (const QString &file : files) {

@@ -11,7 +11,7 @@ int main(int argc, char *argv[])
     QApplication::setAttribute(Qt::AA_ShareOpenGLContexts); // for the browser, if it is used
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("Fide"));
-    QApplication::setApplicationVersion(QStringLiteral("2.0.0"));
+    QApplication::setApplicationVersion(QStringLiteral(FIDE_VERSION));
     QGuiApplication::setDesktopFileName(QStringLiteral("io.github.nahnah.Fide"));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/fide.svg")));
     Settings::applyColorScheme();

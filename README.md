@@ -90,7 +90,23 @@ ctest --test-dir qt/build --output-on-failure
 ./qt/build/fide
 ```
 
-GitLab CI builds and tests it on Linux and Windows. The macOS job needs a GitLab plan with macOS runners; set the CI/CD variable `FIDE_MACOS_CI` to `1` to turn it on.
+GitLab CI builds, tests and packages it: an installer for Windows, `.deb` for Debian 13 and Ubuntu 26.04 or newer, and `.rpm` for Fedora 44 or newer. The macOS job needs a GitLab plan with macOS runners; set the CI/CD variable `FIDE_MACOS_CI` to `1` to turn it on.
+
+#### Publishing a version
+
+1. Set the version in `qt/CMakeLists.txt`, commit and push.
+2. Push a tag with the same version: `git tag v2.0.0 && git push origin v2.0.0`.
+
+The packages then appear on the [releases page](https://gitlab.com/nahnah/fide/-/releases). If the CI/CD variable `FIDE_SIGNING_KEY` is set, GitLab Pages also gets an apt and a dnf repository, with a page that says how to add them. To set it up once:
+
+```bash
+export GNUPGHOME=$(mktemp -d)
+gpg --batch --passphrase '' --quick-gen-key "Fide packages" rsa4096 sign never
+gpg --armor --export-secret-keys > ~/fide-signing-key.asc
+unset GNUPGHOME
+```
+
+In *Settings > CI/CD > Variables*, add `FIDE_SIGNING_KEY` with the type *File*, the content of that file, and *Protect variable* on. Protect the tags `v*` in *Settings > Repository > Protected tags*, or the job does not see the key. Keep the file somewhere safe and private: users trust this key, and updates have to be signed with the same one.
 
 ### Packaging & Installation (Arch Linux)
 Fide includes support for packaging via an Arch Linux `PKGBUILD`.

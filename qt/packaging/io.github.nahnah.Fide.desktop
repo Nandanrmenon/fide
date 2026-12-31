@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Fide
+GenericName=Code Editor
+Comment=A simple code editor that grows with plugins
+Exec=fide
+Icon=io.github.nahnah.Fide
+Terminal=false
+Categories=Development;IDE;
+Keywords=code;editor;programming;flutter;
+StartupNotify=true

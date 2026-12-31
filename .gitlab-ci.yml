@@ -1,5 +1,6 @@
-# Builds and tests the Qt version (qt/) on every platform it supports.
-stages: [build]
+# Builds, tests and packages the Qt version (qt/) on every platform it supports.
+# Pushing a tag such as v2.0.0 also publishes the packages as a GitLab release.
+stages: [check, build, release]
 
 workflow:
   rules:
@@ -7,10 +8,27 @@ workflow:
     - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
       when: never
     - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
 
 variables:
   QT_VERSION: "6.8.3"
   AQT_VERSION: "3.3.0"
+  INNO_VERSION: "6.7.4"
+  INNO_SHA256: "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c"
+
+# The version is set in qt/CMakeLists.txt; a tag has to match it.
+version:
+  stage: check
+  image: alpine:latest
+  rules:
+    - if: $CI_COMMIT_TAG
+  script:
+    - version=$(sed -n 's/^project(fide VERSION \([0-9.]*\).*/\1/p' qt/CMakeLists.txt)
+    - |
+      if [ "$CI_COMMIT_TAG" != "v$version" ]; then
+        echo "The tag is $CI_COMMIT_TAG, but qt/CMakeLists.txt has version $version."
+        exit 1
+      fi
 
 .build:
   stage: build
@@ -19,15 +37,35 @@ variables:
     expire_in: 1 week
     paths: [dist/]
 
-linux:
+.linux:
   extends: .build
-  image: fedora:latest
   script:
-    - dnf install -y --setopt=install_weak_deps=False cmake ninja-build gcc-c++ git qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwebengine-devel dejavu-sans-mono-fonts
     - cmake -S qt -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
     - cmake --build build
     - ctest --test-dir build --output-on-failure
-    - cmake --install build --prefix dist
+    - mkdir -p dist
+    - (cd build && cpack -G "$PACKAGE" -B "$CI_PROJECT_DIR/dist")
+    - rm -rf dist/_CPack_Packages
+
+# On the oldest supported Fedora, so that the package works on newer ones too.
+rpm:
+  extends: .linux
+  image: fedora:44
+  variables:
+    PACKAGE: RPM
+  before_script:
+    - dnf install -y --setopt=install_weak_deps=False cmake ninja-build gcc-c++ git rpm-build qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwebengine-devel dejavu-sans-mono-fonts
+
+# On Debian 13, the first with Qt 6.8. The package works on Ubuntu 26.04 too.
+deb:
+  extends: .linux
+  image: debian:trixie
+  variables:
+    PACKAGE: DEB
+  before_script:
+    - export DEBIAN_FRONTEND=noninteractive
+    - apt-get update -qq
+    - apt-get install -y -qq --no-install-recommends cmake ninja-build g++ git file dpkg-dev qt6-base-dev qt6-svg-dev qt6-webengine-dev fonts-dejavu-core
 
 windows:
   extends: .build
@@ -45,10 +83,36 @@ windows:
     - if ($LASTEXITCODE) { exit $LASTEXITCODE }
     - ctest --test-dir build -C Release --output-on-failure
     - if ($LASTEXITCODE) { exit $LASTEXITCODE }
-    - New-Item -ItemType Directory -Force dist | Out-Null
-    - Copy-Item build\Release\fide.exe, build\Release\fide_browser.dll dist\
-    - windeployqt --release dist\fide.exe dist\fide_browser.dll
+    # The browser module and what only it needs stay apart, because they are optional.
+    - cmake --install build --config Release --component app --prefix stage\app
     - if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    - cmake --install build --config Release --component browser --prefix stage\browser
+    - if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    - windeployqt --release --no-translations --no-compiler-runtime stage\app\bin\fide.exe
+    - if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    - windeployqt --release --no-translations --no-compiler-runtime stage\browser\bin\fide_browser.dll
+    - if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    - |
+      $app = (Resolve-Path stage\app\bin).Path
+      $browser = (Resolve-Path stage\browser\bin).Path
+      Get-ChildItem $browser -Recurse -File |
+        Where-Object { Test-Path ($app + $_.FullName.Substring($browser.Length)) } |
+        Remove-Item
+    - Invoke-WebRequest -UseBasicParsing -OutFile inno.exe "https://github.com/jrsoftware/issrc/releases/download/is-$($env:INNO_VERSION.Replace('.', '_'))/innosetup-$env:INNO_VERSION.exe"
+    - if ((Get-FileHash inno.exe -Algorithm SHA256).Hash -ne $env:INNO_SHA256) { throw "Inno Setup is not the expected file" }
+    - Start-Process -Wait .\inno.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=C:\Inno"
+    - $version = [regex]::Match((Get-Content -Raw qt\CMakeLists.txt), 'project\(fide VERSION ([\d.]+)').Groups[1].Value
+    - C:\Inno\ISCC.exe /Qp "/DVersion=$version" "/DStage=$PWD\stage" "/DOutput=$PWD\dist" qt\packaging\fide.iss
+    - if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    # Install it and see whether it starts without the Qt of this computer.
+    - |
+      $setup = Start-Process -Wait -PassThru "dist\fide-$version-windows-x64-setup.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/TYPE=full", "/DIR=C:\FideTest"
+      if ($setup.ExitCode) { throw "The installer failed with $($setup.ExitCode)" }
+      $env:PATH = "C:\Windows\System32;C:\Windows"
+      $fide = Start-Process -PassThru C:\FideTest\fide.exe
+      Start-Sleep 8
+      if ($fide.HasExited) { throw "The installed Fide ended with $($fide.ExitCode)" }
+      Stop-Process $fide
 
 # GitLab.com only offers macOS runners to Premium, Ultimate and approved open source
 # projects. Set the CI/CD variable FIDE_MACOS_CI to 1 to turn this job on.
@@ -69,3 +133,29 @@ macos:
     - mkdir dist && cp -R build/fide.app dist/
     - mkdir -p dist/fide.app/Contents/PlugIns/fide && cp build/libfide_browser.* dist/fide.app/Contents/PlugIns/fide/
     - macdeployqt dist/fide.app -executable="$(ls dist/fide.app/Contents/PlugIns/fide/libfide_browser.*)"
+
+# Uploads the packages and publishes them on the Releases page.
+release:
+  stage: release
+  image: fedora:44
+  rules:
+    - if: $CI_COMMIT_TAG
+  needs: [version, rpm, deb, windows]
+  script:
+    - dnf install -y -q jq
+    - bash qt/packaging/publish.sh
+
+# The apt and dnf repositories, on GitLab Pages. It needs a key to sign them: a CI/CD
+# variable FIDE_SIGNING_KEY of the type "File" with a private GPG key without a password.
+pages:
+  stage: release
+  image: debian:trixie
+  rules:
+    - if: $CI_COMMIT_TAG && $FIDE_SIGNING_KEY
+  needs: [version, rpm, deb, release]
+  script:
+    - apt-get update -qq
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends apt-utils createrepo-c gnupg rpm
+    - bash qt/packaging/repository.sh dist public "$CI_PAGES_URL" "$FIDE_SIGNING_KEY"
+  artifacts:
+    paths: [public]

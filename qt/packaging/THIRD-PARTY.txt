@@ -1,0 +1,10 @@
+Fide for Windows comes with these libraries:
+
+Qt 6 (https://www.qt.io), used under the GNU LGPL version 3. The source code of the
+version in use is at https://download.qt.io/archive/qt/. The Qt libraries are separate
+DLL files, which you may replace with your own build.
+
+Qt WebEngine, only with the built-in browser. It contains Chromium; its licenses are
+listed at https://doc.qt.io/qt-6/qtwebengine-licensing.html.
+
+Microsoft Visual C++ runtime, used under the terms of Microsoft Visual Studio.

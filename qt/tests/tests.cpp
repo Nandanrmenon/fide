@@ -2100,7 +2100,7 @@ private slots:
         view.start(qEnvironmentVariable("COMSPEC"), {QStringLiteral("/d"), QStringLiteral("/c"), QStringLiteral("echo hello& cd")},
                    m_dir->path(), environment);
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 15000);
-        QTRY_VERIFY(view.text().contains(QStringLiteral("hello")));
+        QTRY_VERIFY2(view.text().contains(QStringLiteral("hello")), qPrintable(view.text().simplified()));
 #else
         view.start(QStringLiteral("/bin/sh"),
                    {QStringLiteral("-c"), QStringLiteral("test -t 0 && test -t 1 && echo terminal; stty size; pwd -P; cat; echo end")},

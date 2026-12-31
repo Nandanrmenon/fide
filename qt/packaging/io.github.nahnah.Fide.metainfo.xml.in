@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.nahnah.Fide</id>
+  <name>Fide</name>
+  <summary>A simple code editor that grows with plugins</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <developer id="io.github.nahnah">
+    <name>nahnah</name>
+  </developer>
+  <description>
+    <p>Fide is a small IDE with a file tree, search, Git, a terminal and your own run commands. Plugins add languages and frameworks such as Flutter, React, Python, Rust and Go.</p>
+  </description>
+  <launchable type="desktop-id">io.github.nahnah.Fide.desktop</launchable>
+  <url type="homepage">https://gitlab.com/nahnah/fide</url>
+  <url type="bugtracker">https://gitlab.com/nahnah/fide/-/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@PROJECT_VERSION@" date="@FIDE_RELEASE_DATE@"/>
+  </releases>
+</component>

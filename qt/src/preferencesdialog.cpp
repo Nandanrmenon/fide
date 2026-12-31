@@ -245,7 +245,7 @@ QWidget *PreferencesDialog::languagesPage()
         update();
         if (!error.isEmpty())
             QMessageBox::warning(this, tr("Install Language Server"),
-                                 tr("The language server for %1 could not be installed.").arg(server.name) + u"\n\n" + error);
+                                 tr("The language server for %1 could not be installed.").arg(server.name) + QStringLiteral("\n\n") + error);
     });
 
     list->header()->setStretchLastSection(false);

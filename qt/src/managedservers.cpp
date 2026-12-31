@@ -92,7 +92,7 @@ public:
             if (code == 0)
                 next();
             else
-                end(tr("%1 failed (exit code %2).").arg(m_running).arg(code) + u"\n\n" + lastLines());
+                end(tr("%1 failed (exit code %2).").arg(m_running).arg(code) + QStringLiteral("\n\n") + lastLines());
         });
     }
 

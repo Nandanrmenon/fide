@@ -59,7 +59,11 @@ In *Settings > Repository > Protected tags*, add the wildcard `v*` and allow **M
 
 Everyone who may create these tags can publish packages signed with your key.
 
-### 4. Keep a backup
+### 4. Set the address of the repositories
+
+In *Deploy > Pages*, turn off *Use unique domain*, so that the address is `https://nahnah.gitlab.io/fide`. The README and the release notes use it, and it is saved on the computers of your users, so do not change it later. GitLab may only show this setting after the first `pages` job; turn it off then and run that job again, because the address is written into the files.
+
+### 5. Keep a backup
 
 Store the key somewhere private, such as a password manager, and never in the repository. If you lose it, users have to add a new key before they get updates. If someone else gets it, they can sign packages in your name, so create a new key and tell your users.
 
@@ -77,6 +81,7 @@ This creates `~/fide-signing-key.asc.gpg`. Once the key is in GitLab and you hav
 | --- | --- |
 | "Unable to create masked variable" | Set the visibility to *Visible*. |
 | The exported key file is empty | The key was created in another terminal. Repeat all commands of step 1 in one terminal. |
+| `apt install fide` does not find the package | The `pages` job did not run, Pages is not public, or the user has not added the repository. |
 | There is no `pages` job | `FIDE_SIGNING_KEY` is missing, or the tag is not protected. |
 | The `version` job fails | The tag does not match the version in `qt/CMakeLists.txt`. |
 | Windows warns about an unknown publisher | The installer has no code-signing certificate. The key above is only for the Linux repositories. |

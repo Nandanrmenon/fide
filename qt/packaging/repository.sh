@@ -47,6 +47,7 @@ enabled=1
 gpgcheck=1
 repo_gpgcheck=1
 gpgkey=$url/fide.asc
+metadata_expire=6h
 END
 
 cat > index.html <<END
@@ -66,6 +67,7 @@ sudo apt install fide</pre>
 <h2>Fedora 44 or newer</h2>
 <pre>sudo curl -fsSL -o /etc/yum.repos.d/fide.repo $url/fide.repo
 sudo dnf install fide</pre>
+<p>Start it with <code>fide</code> or from the applications menu. New versions come with the usual updates of your system.</p>
 <p>The package <code>fide-browser</code> adds the optional built-in browser.</p>
 <p>Other downloads, such as the one for Windows, are on the <a href="https://gitlab.com/nahnah/fide/-/releases">releases page</a>.</p>
 </html>

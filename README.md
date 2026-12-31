@@ -36,17 +36,38 @@ A plugin is a single JSON file, so you can [write your own](qt/docs/plugins.md).
 
 ## Install
 
-Get the latest version from the [releases page](https://gitlab.com/nahnah/fide/-/releases).
+### Debian 13, Ubuntu 26.04 or newer
 
-| System | File | Install |
-| --- | --- | --- |
-| Windows 10 (1809) or newer | `fide-…-setup.exe` | Run it. It needs no administrator. |
-| Debian 13, Ubuntu 26.04 or newer | `fide_…_amd64.deb` | `sudo apt install ./fide_*_amd64.deb` |
-| Fedora 44 or newer | `fide-….x86_64.rpm` | `sudo dnf install ./fide-[0-9]*.x86_64.rpm` |
+Add the Fide repository once, then install it like any other package:
+
+```bash
+sudo apt install curl
+sudo curl -fsSL --create-dirs -o /etc/apt/keyrings/fide.asc https://nahnah.gitlab.io/fide/fide.asc
+sudo curl -fsSL -o /etc/apt/sources.list.d/fide.sources https://nahnah.gitlab.io/fide/fide.sources
+sudo apt update
+sudo apt install fide
+```
+
+### Fedora 44 or newer
+
+```bash
+sudo curl -fsSL -o /etc/yum.repos.d/fide.repo https://nahnah.gitlab.io/fide/fide.repo
+sudo dnf install fide
+```
+
+dnf asks whether to trust the key of the repository.
+
+On all of them, new versions come with the usual updates of your system. Start Fide from the applications menu or with `fide`.
+
+### Windows 10 (1809) or newer
+
+Download `fide-…-setup.exe` from the [releases page](https://gitlab.com/nahnah/fide/-/releases) and run it. It needs no administrator. To update, run the installer of the new version.
 
 Windows may warn about an unknown publisher, because the installer is not signed. Choose *More info*, then *Run anyway*.
 
-The built-in browser is large, so it is optional: choose it in the Windows installer, or install the `fide-browser` package on Linux.
+### Built-in browser
+
+It is large, so it is optional: choose it in the Windows installer, or install the package `fide-browser` on Linux.
 
 ## Keyboard shortcuts
 

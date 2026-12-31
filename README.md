@@ -72,13 +72,15 @@ A cross-platform port to C++ and Qt 6 lives in [`qt/`](qt/). The base app is a s
 
 - **Install what you need:** *Edit > Plugins…* has Flutter, React, Next.js, Vue, Svelte, Angular, Django, FastAPI, Laravel, Rails, Spring Boot, Rust, Go, C++, .NET and more. When you open a project or file that a plugin fits, Fide offers to install it.
 - **What a plugin adds:** highlighting, language servers, run commands, tasks and project templates. The Flutter plugin also adds devices, emulators, hot reload and hot restart.
+- **Panels:** the *Built-in Browser* plugin shows your web app, and Flutter DevTools with its widget inspector, next to the code. The *Android Emulator* plugin does the same for Android virtual devices. Both are optional.
+- **New projects:** *File > New Project…* has templates from all plugins and installs the plugin you need.
 - **Write your own:** a plugin is a single JSON file. See [the plugin guide](qt/docs/plugins.md).
 - **Language servers and SDKs** are installed separately. *Preferences > Languages* and *Preferences > Programs* show what was found.
 - **Your own commands:** *Project > Edit Project Commands* creates a `.fide.json` with extra `run` and `tasks` entries.
 
 The terminal is still only in the GTK version, and there is no debugger yet.
 
-It needs CMake 3.21+, a C++20 compiler and Qt 6.8+ with the Svg module (Fedora: `sudo dnf install qt6-qtbase-devel qt6-qtsvg-devel`).
+It needs CMake 3.21+, a C++20 compiler and Qt 6.8+ with the Svg module (Fedora: `sudo dnf install qt6-qtbase-devel qt6-qtsvg-devel`). The built-in browser is only built if Qt WebEngine is there too (Fedora: `qt6-qtwebengine-devel`); otherwise web pages open in your usual browser.
 
 ```bash
 cmake -S qt -B qt/build

@@ -1,5 +1,6 @@
 #include "runcontroller.h"
 
+#include "icons.h"
 #include "languages.h"
 
 #include <QAction>
@@ -9,75 +10,25 @@
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QMenu>
-#include <QPainter>
-#include <QPainterPath>
 #include <QProcess>
 #include <QToolBar>
-
-namespace {
-
-enum class Shape { Play, Stop, Bolt, Circle };
-
-// The style's own media icons are black, which can't be seen on a dark toolbar.
-// These colours are readable on both light and dark ones.
-QIcon actionIcon(Shape shape)
-{
-    QIcon icon;
-    for (const int size : {16, 24, 32, 48, 64}) {
-        QPixmap pixmap(size, size);
-        pixmap.fill(Qt::transparent);
-        QPainter painter(&pixmap);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.scale(size / 16.0, size / 16.0);
-        painter.setPen(Qt::NoPen);
-        switch (shape) {
-        case Shape::Play:
-            painter.setBrush(QColor(0x2e, 0xa0, 0x5a));
-            painter.drawPolygon(QPolygonF({{4, 2}, {14, 8}, {4, 14}}));
-            break;
-        case Shape::Stop:
-            painter.setBrush(QColor(0xd9, 0x4f, 0x4f));
-            painter.drawRoundedRect(QRectF(3, 3, 10, 10), 1, 1);
-            break;
-        case Shape::Bolt:
-            painter.setBrush(QColor(0xd1, 0x8b, 0x0f));
-            painter.drawPolygon(QPolygonF({{9.5, 1}, {3, 9}, {7.5, 9}, {6.5, 15}, {13, 7}, {8.5, 7}}));
-            break;
-        case Shape::Circle: {
-            const QColor color(0x3a, 0x8f, 0xdc);
-            QPainterPath arc;
-            arc.arcMoveTo(QRectF(3, 3, 10, 10), 40);
-            arc.arcTo(QRectF(3, 3, 10, 10), 40, 290);
-            painter.strokePath(arc, QPen(color, 2));
-            painter.setBrush(color);
-            painter.drawPolygon(QPolygonF({{14.5, 1.5}, {14.5, 7.5}, {8.5, 7.5}}));
-            break;
-        }
-        }
-        painter.end();
-        icon.addPixmap(pixmap);
-    }
-    return icon;
-}
-
-} // namespace
 
 RunController::RunController(QWidget *window)
     : QObject(window), m_window(window), m_toolBar(new QToolBar(tr("Run"), window)), m_targets(new QComboBox),
       m_deviceList(new QComboBox)
 {
-    const auto action = [&](const QString &text, Shape shape, const QKeySequence &shortcut, auto slot) {
-        auto *a = new QAction(actionIcon(shape), text, this);
+    const auto action = [&](const QString &text, Icons::Shape shape, const QKeySequence &shortcut, auto slot) {
+        auto *a = new QAction(Icons::get(shape), text, this);
         a->setShortcut(shortcut);
         a->setToolTip(QStringLiteral("%1 (%2)").arg(text, shortcut.toString(QKeySequence::NativeText)));
         connect(a, &QAction::triggered, this, slot);
         return a;
     };
-    m_runAction = action(tr("Run"), Shape::Play, QKeySequence(Qt::Key_F5), [this] { run(); });
-    m_stopAction = action(tr("Stop"), Shape::Stop, QKeySequence(Qt::SHIFT | Qt::Key_F5), [this] { stop(); });
-    m_reloadAction = action(tr("Hot Reload"), Shape::Bolt, QKeySequence(Qt::CTRL | Qt::Key_F5),
+    m_runAction = action(tr("Run"), Icons::Play, QKeySequence(Qt::Key_F5), [this] { run(); });
+    m_stopAction = action(tr("Stop"), Icons::Stop, QKeySequence(Qt::SHIFT | Qt::Key_F5), [this] { stop(); });
+    m_reloadAction = action(tr("Hot Reload"), Icons::Bolt, QKeySequence(Qt::CTRL | Qt::Key_F5),
                             [this] { sendControl(QStringLiteral("reload")); });
-    m_restartAction = action(tr("Hot Restart"), Shape::Circle,
+    m_restartAction = action(tr("Hot Restart"), Icons::Restart,
                              QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F5), [this] { sendControl(QStringLiteral("restart")); });
     m_cancelAction = new QAction(tr("Cancel Running Task"), this);
     connect(m_cancelAction, &QAction::triggered, this, [this] { m_task.stop(); });
@@ -330,13 +281,19 @@ void RunController::start(const Command &command)
         return;
     }
     updateActions();
+    emit started(command.details);
     emit runningChanged(true);
 }
 
 void RunController::runCurrentFile()
 {
     const QString path = currentFile ? currentFile() : QString();
-    const QString interpreter = Languages::forFile(path)->interpreter;
+    const Language language = Languages::forFile(path);
+    if (language->preview) {
+        emit previewRequested(path);
+        return;
+    }
+    const QString interpreter = language->interpreter;
     if (path.isEmpty() || interpreter.isEmpty()) {
         emit consoleRequested();
         emit consoleOutput(path.isEmpty() ? tr("\nOpen a file to run it.\n")
@@ -353,18 +310,26 @@ void RunController::launchEmulator(const Device &emulator)
     for (const Device &device : m_devices.devices())
         if (!device.offline)
             m_devicesBefore.insert(device.id);
+    if (openEmulator && openEmulator(emulator.id)) {
+        waitForEmulator();
+        return;
+    }
     const Command command = Command::parse(tr("Start %1").arg(emulator.name),
                                            m_devices.source()[u"startEmulator"].toString(), target()->folder)
                                 .with({{QStringLiteral("device"), {emulator.id}}});
     runTask(command, [this](bool ok) {
-        if (!ok)
-            return;
-        emit consoleRequested();
-        emit consoleOutput(tr("\nWaiting for the emulator…\n"));
-        m_emulatorWait.start();
-        m_emulatorTimer.start();
-        updateActions();
+        if (ok)
+            waitForEmulator();
     });
+}
+
+void RunController::waitForEmulator()
+{
+    emit consoleRequested();
+    emit consoleOutput(tr("\nWaiting for the emulator…\n"));
+    m_emulatorWait.start();
+    m_emulatorTimer.start();
+    updateActions();
 }
 
 void RunController::stop()

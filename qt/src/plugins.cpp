@@ -17,6 +17,7 @@ struct State {
     QString folder;
     QList<Plugin> all;
     QList<Plugin> installed;
+    Plugin base; // what is always there
 };
 
 const QString kInstalled = QStringLiteral("installed");
@@ -69,7 +70,7 @@ void readFolder(const QString &folder, bool official, QList<Plugin> &out)
             continue;
         }
         if (plugin.id == u"base")
-            continue; // always there; see languages.cpp
+            continue;
         plugin.official = official;
         // The user's own version replaces the one that comes with Fide.
         out.removeIf([&](const Plugin &other) { return other.id == plugin.id; });
@@ -82,7 +83,9 @@ State &state()
     static State s;
     if (s.folder == Settings::dir())
         return s;
-    s = {Settings::dir(), {}, {}};
+    s = {Settings::dir(), {}, {}, {}};
+    if (QFile base(QStringLiteral(":/plugins/base.json")); base.open(QIODevice::ReadOnly))
+        Plugin::parse(base.readAll(), &s.base);
     readFolder(QStringLiteral(":/plugins"), true, s.all);
     readFolder(userFolder(), false, s.all);
     std::sort(s.all.begin(), s.all.end(), [](const Plugin &a, const Plugin &b) {
@@ -245,6 +248,8 @@ QList<QJsonObject> entries(const QString &key)
     for (const Plugin &plugin : installed())
         for (const QJsonValue &entry : plugin.data[key].toArray())
             out << entry.toObject();
+    for (const QJsonValue &entry : state().base.data[key].toArray())
+        out << entry.toObject();
     return out;
 }
 

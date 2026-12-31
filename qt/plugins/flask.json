@@ -11,5 +11,39 @@
       "when": {"contains": {"files": ["requirements.txt", "pyproject.toml"], "pattern": "(?i)flask"}},
       "run": [{"name": "flask run", "command": "python -m flask run --debug"}]
     }
+  ],
+  "templates": [
+    {
+      "name": "Flask",
+      "description": "A small website. Create the virtual environment and install the requirements from the Project menu, then run it.",
+      "namePattern": "^[a-z][a-z0-9_]*$",
+      "nameHint": "Use lower case letters, digits and underscores, such as my_app.",
+      "files": {
+        "app.py": [
+          "from flask import Flask, render_template",
+          "",
+          "app = Flask(__name__)",
+          "",
+          "",
+          "@app.route(\"/\")",
+          "def index() -> str:",
+          "    return render_template(\"index.html\", name=\"${name}\")"
+        ],
+        "templates/index.html": [
+          "<!DOCTYPE html>",
+          "<html lang=\"en\">",
+          "<head>",
+          "  <meta charset=\"utf-8\">",
+          "  <title>{{ name }}</title>",
+          "</head>",
+          "<body>",
+          "  <h1>Hello from {{ name }}</h1>",
+          "</body>",
+          "</html>"
+        ],
+        "requirements.txt": ["flask"],
+        ".gitignore": [".venv/", "__pycache__/"]
+      }
+    }
   ]
 }

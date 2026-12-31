@@ -33,5 +33,46 @@
         {"name": "Tidy Modules", "command": "go mod tidy"}
       ]
     }
+  ],
+  "templates": [
+    {
+      "name": "Go program",
+      "files": {
+        "go.mod": ["module ${name}", "", "go 1.22"],
+        "main.go": [
+          "package main",
+          "",
+          "import \"fmt\"",
+          "",
+          "func main() {",
+          "\tfmt.Println(\"Hello from ${name}\")",
+          "}"
+        ]
+      }
+    },
+    {
+      "name": "Go web server",
+      "description": "Uses only the standard library.",
+      "files": {
+        "go.mod": ["module ${name}", "", "go 1.22"],
+        "main.go": [
+          "package main",
+          "",
+          "import (",
+          "\t\"fmt\"",
+          "\t\"log\"",
+          "\t\"net/http\"",
+          ")",
+          "",
+          "func main() {",
+          "\thttp.HandleFunc(\"/\", func(w http.ResponseWriter, r *http.Request) {",
+          "\t\tfmt.Fprintln(w, \"Hello from ${name}\")",
+          "\t})",
+          "\tfmt.Println(\"Listening on http://localhost:8080\")",
+          "\tlog.Fatal(http.ListenAndServe(\"localhost:8080\", nil))",
+          "}"
+        ]
+      }
+    }
   ]
 }

@@ -1,0 +1,28 @@
+{
+  "id": "android-emulator",
+  "name": "Android Emulator",
+  "version": "1.0.0",
+  "description": "Shows Android virtual devices next to the editor instead of in their own window",
+  "category": "Panels",
+  "tools": [
+    {
+      "name": "emulator",
+      "folders": [
+        "~/Android/Sdk/emulator",
+        "~/Library/Android/sdk/emulator",
+        "~/AppData/Local/Android/Sdk/emulator",
+        "/opt/android-sdk/emulator"
+      ]
+    },
+    {
+      "name": "adb",
+      "folders": [
+        "~/Android/Sdk/platform-tools",
+        "~/Library/Android/sdk/platform-tools",
+        "~/AppData/Local/Android/Sdk/platform-tools",
+        "/opt/android-sdk/platform-tools"
+      ]
+    }
+  ],
+  "panels": [{"id": "android-emulator", "name": "Emulator", "type": "android-emulator"}]
+}

@@ -91,7 +91,7 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
             return;
         auto *window = new MainWindow;
         window->show();
-        window->createProject(dialog.command(), dialog.projectFolder());
+        window->createProject(dialog.project());
         close();
     });
     auto *buttons = new QHBoxLayout;

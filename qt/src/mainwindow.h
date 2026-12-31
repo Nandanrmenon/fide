@@ -21,7 +21,8 @@ class QToolButton;
 class QTreeWidget;
 class RunController;
 class SearchPanel;
-struct Command;
+class SidePanel;
+struct NewProject;
 
 class MainWindow : public QMainWindow
 {
@@ -33,7 +34,7 @@ public:
     // Returns false if the user kept the current project because of unsaved changes.
     bool openProject(const QString &path);
     // Creates a project and opens it if that worked.
-    void createProject(const Command &command, const QString &folder);
+    void createProject(const NewProject &project);
     CodeEditor *openFile(const QString &path);
     CodeEditor *currentEditor() const;
     QString project() const { return m_project; }
@@ -108,6 +109,8 @@ private:
     SearchPanel *m_search;
     FindBar *m_findBar;
     RunController *m_run;
+    SidePanel *m_side;
+    QList<QAction *> m_linkActions; // to pages of the running program
     OutputView *m_console;
     OutputView *m_output;
     QLabel *m_position;

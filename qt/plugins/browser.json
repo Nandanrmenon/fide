@@ -1,0 +1,7 @@
+{
+  "id": "browser",
+  "name": "Built-in Browser",
+  "version": "1.0.0",
+  "description": "Shows the web app you run, and pages from other plugins, next to the editor",
+  "category": "Panels"
+}

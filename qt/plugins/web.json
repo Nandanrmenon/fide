@@ -5,7 +5,14 @@
   "description": "HTML, CSS and SCSS files",
   "category": "Languages",
   "languages": [
-    {"id": "html", "name": "HTML", "grammar": "xml", "suffixes": ["html", "htm"], "server": "html"},
+    {
+      "id": "html",
+      "name": "HTML",
+      "grammar": "xml",
+      "suffixes": ["html", "htm"],
+      "server": "html",
+      "preview": true
+    },
     {
       "id": "css",
       "name": "CSS",
@@ -36,6 +43,53 @@
       "id": "css",
       "install": "npm install -g vscode-langservers-extracted",
       "name": "CSS"
+    }
+  ],
+  "templates": [
+    {
+      "name": "Static website",
+      "description": "An HTML page with a style sheet and a script. Run shows it.",
+      "files": {
+        "index.html": [
+          "<!DOCTYPE html>",
+          "<html lang=\"en\">",
+          "<head>",
+          "  <meta charset=\"utf-8\">",
+          "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+          "  <title>${name}</title>",
+          "  <link rel=\"stylesheet\" href=\"style.css\">",
+          "</head>",
+          "<body>",
+          "  <main>",
+          "    <h1>${name}</h1>",
+          "    <button id=\"count\">Clicked 0 times</button>",
+          "  </main>",
+          "  <script src=\"script.js\"></script>",
+          "</body>",
+          "</html>"
+        ],
+        "style.css": [
+          "body {",
+          "  font-family: system-ui, sans-serif;",
+          "  margin: 0;",
+          "}",
+          "",
+          "main {",
+          "  margin: 4rem auto;",
+          "  max-width: 40rem;",
+          "  padding: 0 1rem;",
+          "}"
+        ],
+        "script.js": [
+          "const button = document.querySelector('#count');",
+          "let clicks = 0;",
+          "",
+          "button.addEventListener('click', () => {",
+          "  clicks += 1;",
+          "  button.textContent = `Clicked ${clicks} times`;",
+          "});"
+        ]
+      }
     }
   ]
 }

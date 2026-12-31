@@ -41,7 +41,8 @@ QList<Plugin> suggestedForProject(const QString &root);
 QList<Plugin> suggestedForFile(const QString &path);
 void turnDown(const QStringList &ids);
 
-// All entries of a list in the installed plugins, such as "servers" or "tools".
+// All entries of a list in the installed plugins, such as "servers" or "tools", and then those
+// that are always there.
 QList<QJsonObject> entries(const QString &key);
 
 } // namespace Plugins

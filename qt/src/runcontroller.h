@@ -41,9 +41,13 @@ public:
     void fileSaved(const QString &path);
 
     std::function<QString()> currentFile;
+    // Shows an emulator inside Fide and starts it; false if that is not possible.
+    std::function<bool(const QString &id)> openEmulator;
 
 signals:
     void aboutToRun();
+    void started(const QJsonObject &command);
+    void previewRequested(const QString &path);
     void consoleOutput(const QString &text);
     void taskOutput(const QString &text);
     void consoleRequested();
@@ -63,6 +67,7 @@ private:
     void startOn(const QString &device);
     void runCurrentFile();
     void launchEmulator(const Device &emulator);
+    void waitForEmulator();
     void showDevices();
     void updateActions();
     void sendControl(const QString &name);

@@ -2,6 +2,7 @@
 #include "filetree.h"
 #include "findbar.h"
 #include "devices.h"
+#include "emulatorclient.h"
 #include "gitpanel.h"
 #include "highlighter.h"
 #include "intellisense.h"
@@ -17,6 +18,7 @@
 #include "runcontroller.h"
 #include "searchpanel.h"
 #include "settings.h"
+#include "sidepanel.h"
 #include "textfile.h"
 #include "textsearch.h"
 #include "tools.h"
@@ -361,8 +363,8 @@ private slots:
     void pluginFilesAreValid()
     {
         const QStringList keys = {"id", "name", "version", "description", "category", "requires", "languages", "servers",
-                                  "tools", "paths", "environment", "settings", "projects", "templates"};
-        const QStringList commandKeys = {"name", "command", "folder", "when", "each", "options", "devices", "controls", "ask"};
+                                  "tools", "paths", "environment", "settings", "projects", "templates", "panels"};
+        const QStringList commandKeys = {"name", "command", "folder", "when", "each", "options", "devices", "controls", "ask", "preview"};
         static const QRegularExpression placeholder(QStringLiteral("\\$\\{(\\w+)\\}"));
         QVERIFY(Plugins::all().size() > 30);
         for (const Plugin &plugin : Plugins::all()) {
@@ -392,7 +394,8 @@ private slots:
                 }
             }
             for (const QJsonValue &entry : plugin.data[u"templates"].toArray())
-                QVERIFY2(entry[u"command"].toString().contains(u"${name}"), where(entry[u"name"].toString()));
+                QVERIFY2(entry[u"command"].toString().contains(u"${name}") || !entry[u"files"].toObject().isEmpty(),
+                         where(entry[u"name"].toString()));
         }
         // Every pattern in every plugin is a valid regular expression, and every server is defined.
         Plugins::install(ids(Plugins::all()));
@@ -409,7 +412,7 @@ private slots:
                     check(item);
             const QJsonObject object = value.toObject();
             for (auto it = object.begin(); it != object.end(); ++it) {
-                if (QStringList{"pattern", "namePattern", "emulatorPattern", "matching", "excluding"}.contains(it.key())
+                if (QStringList{"pattern", "namePattern", "emulatorPattern", "matching", "excluding", "openFrom", "preview"}.contains(it.key())
                     || (it.key() == u"lines"))
                     QVERIFY2(QRegularExpression(it->toString()).isValid(), qPrintable(it->toString()));
                 check(it.value());
@@ -1056,8 +1059,7 @@ private slots:
         if (Tools::find(QStringLiteral("flutter")).isEmpty())
             QSKIP("needs Flutter");
         NewProjectDialog dialog;
-        auto *kinds = dialog.findChild<QComboBox *>();
-        kinds->setCurrentText(QStringLiteral("Flutter"));
+        dialog.select(QStringLiteral("Flutter"));
         QPushButton *create = nullptr;
         for (QPushButton *button : dialog.findChildren<QPushButton *>())
             if (button->text() == u"Create")
@@ -1069,17 +1071,123 @@ private slots:
         QVERIFY(!create->isEnabled());
         name->setText(QStringLiteral("my_app"));
         QVERIFY(create->isEnabled());
-        QCOMPARE(dialog.command().program, QStringLiteral("flutter"));
-        QCOMPARE(dialog.command().arguments,
+        QCOMPARE(dialog.project().command.program, QStringLiteral("flutter"));
+        QCOMPARE(dialog.project().command.arguments,
                  QStringList({"create", "--org=com.example", "--template=app",
                               "--platforms=android,ios,web,linux,macos,windows", "my_app"}));
-        for (QComboBox *box : dialog.findChildren<QComboBox *>())
-            box->setCurrentText(QStringLiteral("package")); // has no platforms
-        QCOMPARE(dialog.command().arguments,
+        dialog.findChild<QComboBox *>()->setCurrentText(QStringLiteral("package")); // has no platforms
+        QCOMPARE(dialog.project().command.arguments,
                  QStringList({"create", "--org=com.example", "--template=package", "my_app"}));
-        kinds->setCurrentText(QStringLiteral("Dart command line"));
-        QCOMPARE(dialog.command().arguments, QStringList({"create", "my_app"}));
-        QCOMPARE(dialog.projectFolder(), path(QStringLiteral("my_app")));
+        QCOMPARE(dialog.project().folder, path(QStringLiteral("my_app")));
+        QCOMPARE(dialog.project().command.folder, m_dir->path());
+        dialog.select(QStringLiteral("Dart command line"));
+        QCOMPARE(dialog.project().command.arguments, QStringList({"create", "my_app"}));
+    }
+
+    void pluginTemplateFromFiles()
+    {
+        NewProjectDialog dialog; // offers templates of plugins that are not installed
+        dialog.select(QStringLiteral("Static website"));
+        dialog.findChild<QLineEdit *>(QStringLiteral("name"))->setText(QStringLiteral("site"));
+        dialog.findChild<QLineEdit *>(QStringLiteral("location"))->setText(m_dir->path());
+        const NewProject project = dialog.project();
+        QCOMPARE(project.plugin, QStringLiteral("web"));
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.createProject(project);
+        QCOMPARE(window.project(), path(QStringLiteral("site")));
+        QVERIFY(Plugins::isInstalled(QStringLiteral("web")));
+        QVERIFY(read(QStringLiteral("site/index.html")).contains("<h1>site</h1>"));
+        QVERIFY(read(QStringLiteral("site/style.css")).endsWith("}\n"));
+        window.close();
+
+        NewProject bad;
+        bad.folder = path(QStringLiteral("bad"));
+        bad.files = {{QStringLiteral("../escaped"), QStringLiteral("x")}};
+        QVERIFY(!bad.writeFiles().isEmpty());
+        QVERIFY(!QFileInfo::exists(path(QStringLiteral("escaped"))));
+        bad.files = {{QStringLiteral("a/b.txt"), QStringLiteral("x")}};
+        QVERIFY(bad.writeFiles().isEmpty());
+        QVERIFY(!bad.writeFiles().isEmpty()); // never overwrites
+    }
+
+    void addressesInOutput_data()
+    {
+        QTest::addColumn<QString>("line");
+        QTest::addColumn<QString>("url");
+        QTest::newRow("vite") << "  ➜  Local:   http://localhost:5173/" << "http://localhost:5173/";
+        QTest::newRow("network only") << "  ➜  Network: http://192.168.1.5:5173/" << "";
+        QTest::newRow("django") << "Starting development server at http://127.0.0.1:8000/" << "http://127.0.0.1:8000/";
+        QTest::newRow("uvicorn") << "Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)" << "http://localhost:8000";
+        QTest::newRow("quoted") << "open \"http://localhost:1/a?b=c\"." << "http://localhost:1/a?b=c";
+        QTest::newRow("lookalike") << "see http://localhost.example.com:80/" << "";
+        QTest::newRow("none") << "file:///etc/passwd" << "";
+    }
+
+    void addressesInOutput()
+    {
+        QFETCH(QString, line);
+        QString pattern;
+        for (const QJsonObject &panel : Plugins::entries(QStringLiteral("panels")))
+            if (panel[u"id"].toString() == u"browser")
+                pattern = panel[u"openFrom"].toString();
+        QTEST(SidePanel::findUrl(pattern, line).toString(), "url");
+    }
+
+    void linksOfARunningProgram()
+    {
+        SidePanel panel;
+        write(QStringLiteral("p/pubspec.yaml"), "dependencies:\n  flutter:\n    sdk: flutter\n");
+        Plugins::remove(QStringLiteral("browser")); // otherwise it would open
+        panel.setProject(path(QStringLiteral("p")));
+        QStringList found;
+        connect(&panel, &SidePanel::linkFound, this, [&](const QString &id, const QString &, const QUrl &url) {
+            found << id + u' ' + url.toString();
+        });
+        panel.programStarted({{QStringLiteral("preview"), QStringLiteral("served at (\\S+)")}});
+        panel.programOutput(QStringLiteral("VM Service: http://127.0.0.1:9/x\nlib/main.dart is being served at http://loc"));
+        QVERIFY(found.isEmpty());
+        panel.programOutput(QStringLiteral("alhost:80/\nThe Flutter DevTools debugger and profiler on Web is available at: "
+                                           "http://127.0.0.1:1/?uri=2\n"));
+        QCOMPARE(found, QStringList({"browser http://localhost:80/", "flutter-devtools http://127.0.0.1:1/?uri=2"}));
+        QCOMPARE(panel.count(), 0);
+    }
+
+    void emulatorPositions()
+    {
+        const QPointF corner(0.25, 0);
+        QCOMPARE(EmulatorClient::unrotated(corner, 0), QPointF(0.25, 0));
+        QCOMPARE(EmulatorClient::unrotated(corner, 1), QPointF(1, 0.25));
+        QCOMPARE(EmulatorClient::unrotated(corner, 2), QPointF(0.75, 1));
+        QCOMPARE(EmulatorClient::unrotated(corner, 3), QPointF(0, 0.75));
+    }
+
+    void emulatorsAreListed()
+    {
+        write(QStringLiteral("avd/Phone.ini"), "path=" + path(QStringLiteral("avd/Phone.avd")).toUtf8() + "\n");
+        write(QStringLiteral("avd/Phone.avd/config.ini"), "avd.ini.displayname=My Phone\nhw.lcd.width = 720\nhw.lcd.height=1280\n");
+        write(QStringLiteral("avd/Gone.ini"), "path=/nowhere\n");
+        qputenv("ANDROID_AVD_HOME", path(QStringLiteral("avd")).toUtf8());
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+        const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR");
+        qputenv("XDG_RUNTIME_DIR", path(QStringLiteral("run")).toUtf8());
+        const QByteArray details = "avd.id=Phone\nport.serial=5554\ngrpc.port=8554\ngrpc.token=abc\n";
+        write(QStringLiteral("run/avd/running/pid_%1.ini").arg(QCoreApplication::applicationPid()), details);
+        QCOMPARE(Emulator::all().value(0).console, 5554);
+        QCOMPARE(Emulator::all().value(0).token, QByteArray("abc"));
+        QFile::remove(path(QStringLiteral("run/avd/running/pid_%1.ini").arg(QCoreApplication::applicationPid())));
+        write(QStringLiteral("run/avd/running/pid_2147483646.ini"), details); // left behind
+#endif
+        const QList<Emulator> found = Emulator::all();
+        qunsetenv("ANDROID_AVD_HOME");
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+        qputenv("XDG_RUNTIME_DIR", runtime);
+#endif
+        QCOMPARE(found.size(), 1);
+        QCOMPARE(found[0].id, QStringLiteral("Phone"));
+        QCOMPARE(found[0].name, QStringLiteral("My Phone"));
+        QCOMPARE(found[0].screen, QSize(720, 1280));
+        QCOMPARE(found[0].console, 0);
     }
 
     void workspaceIsRestored()

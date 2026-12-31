@@ -1,0 +1,78 @@
+#include "icons.h"
+
+#include <QPainter>
+#include <QPainterPath>
+
+namespace {
+
+void arrowArc(QPainter &painter, const QColor &color)
+{
+    QPainterPath arc;
+    arc.arcMoveTo(QRectF(3, 3, 10, 10), 40);
+    arc.arcTo(QRectF(3, 3, 10, 10), 40, 290);
+    painter.strokePath(arc, QPen(color, 2));
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    painter.drawPolygon(QPolygonF({{14.5, 1.5}, {14.5, 7.5}, {8.5, 7.5}}));
+}
+
+} // namespace
+
+QIcon Icons::get(Shape shape)
+{
+    const QColor gray(0x88, 0x8a, 0x8e);
+    QIcon icon;
+    for (const int size : {16, 24, 32, 48, 64}) {
+        QPixmap pixmap(size, size);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.scale(size / 16.0, size / 16.0);
+        painter.setPen(Qt::NoPen);
+        const QPen outline(gray, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        switch (shape) {
+        case Play:
+            painter.setBrush(QColor(0x2e, 0xa0, 0x5a));
+            painter.drawPolygon(QPolygonF({{4, 2}, {14, 8}, {4, 14}}));
+            break;
+        case Stop:
+            painter.setBrush(QColor(0xd9, 0x4f, 0x4f));
+            painter.drawRoundedRect(QRectF(3, 3, 10, 10), 1, 1);
+            break;
+        case Bolt:
+            painter.setBrush(QColor(0xd1, 0x8b, 0x0f));
+            painter.drawPolygon(QPolygonF({{9.5, 1}, {3, 9}, {7.5, 9}, {6.5, 15}, {13, 7}, {8.5, 7}}));
+            break;
+        case Restart:
+            arrowArc(painter, QColor(0x3a, 0x8f, 0xdc));
+            break;
+        case Back:
+            painter.setPen(outline);
+            painter.drawPolygon(QPolygonF({{12, 3}, {4, 8}, {12, 13}}));
+            break;
+        case Forward:
+            painter.setPen(outline);
+            painter.drawPolygon(QPolygonF({{4, 3}, {12, 8}, {4, 13}}));
+            break;
+        case Home:
+            painter.setPen(outline);
+            painter.drawEllipse(QRectF(3, 3, 10, 10));
+            break;
+        case Overview:
+            painter.setPen(outline);
+            painter.drawRoundedRect(QRectF(3.5, 3.5, 9, 9), 1, 1);
+            break;
+        case Rotate:
+            arrowArc(painter, gray);
+            break;
+        case Power:
+            painter.setPen(QPen(QColor(0xd9, 0x4f, 0x4f), 1.8, Qt::SolidLine, Qt::RoundCap));
+            painter.drawArc(QRectF(3, 3.5, 10, 10), 125 * 16, 290 * 16);
+            painter.drawLine(QPointF(8, 1.8), QPointF(8, 7.5));
+            break;
+        }
+        painter.end();
+        icon.addPixmap(pixmap);
+    }
+    return icon;
+}

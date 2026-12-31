@@ -85,5 +85,78 @@
         }
       ]
     }
+  ],
+  "templates": [
+    {
+      "name": "Node.js web server",
+      "description": "Uses only Node.js, without packages.",
+      "namePattern": "^[a-z][a-z0-9_-]*$",
+      "nameHint": "Use lower case letters, digits, dashes and underscores.",
+      "files": {
+        "package.json": [
+          "{",
+          "  \"name\": \"${name}\",",
+          "  \"version\": \"1.0.0\",",
+          "  \"private\": true,",
+          "  \"type\": \"module\",",
+          "  \"scripts\": {",
+          "    \"dev\": \"node --watch server.js\",",
+          "    \"start\": \"node server.js\"",
+          "  }",
+          "}"
+        ],
+        "server.js": [
+          "import { createServer } from 'node:http';",
+          "",
+          "const port = Number(process.env.PORT ?? 3000);",
+          "",
+          "const server = createServer((request, response) => {",
+          "  response.setHeader('Content-Type', 'text/html; charset=utf-8');",
+          "  response.end('<h1>Hello from ${name}</h1>');",
+          "});",
+          "",
+          "server.listen(port, 'localhost', () => {",
+          "  console.log(`Listening on http://localhost:${port}`);",
+          "});"
+        ],
+        ".gitignore": ["node_modules/"]
+      }
+    },
+    {
+      "name": "Express server",
+      "description": "A web server with Express. Installs it with npm.",
+      "command": "npm install express",
+      "namePattern": "^[a-z][a-z0-9_-]*$",
+      "nameHint": "Use lower case letters, digits, dashes and underscores.",
+      "files": {
+        "package.json": [
+          "{",
+          "  \"name\": \"${name}\",",
+          "  \"version\": \"1.0.0\",",
+          "  \"private\": true,",
+          "  \"type\": \"module\",",
+          "  \"scripts\": {",
+          "    \"dev\": \"node --watch server.js\",",
+          "    \"start\": \"node server.js\"",
+          "  }",
+          "}"
+        ],
+        "server.js": [
+          "import express from 'express';",
+          "",
+          "const app = express();",
+          "const port = Number(process.env.PORT ?? 3000);",
+          "",
+          "app.get('/', (request, response) => {",
+          "  response.send('<h1>Hello from ${name}</h1>');",
+          "});",
+          "",
+          "app.listen(port, 'localhost', () => {",
+          "  console.log(`Listening on http://localhost:${port}`);",
+          "});"
+        ],
+        ".gitignore": ["node_modules/"]
+      }
+    }
   ]
 }

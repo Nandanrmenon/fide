@@ -1,7 +1,6 @@
 #include "newprojectdialog.h"
 
 #include "plugins.h"
-#include "pluginsdialog.h"
 #include "settings.h"
 #include "tools.h"
 
@@ -17,14 +16,63 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QTreeWidget>
+
+QString NewProject::writeFiles() const
+{
+    for (auto it = files.begin(); it != files.end(); ++it) {
+        const QString path = QDir::cleanPath(folder + u'/' + it.key());
+        if (!path.startsWith(folder + u'/')) // a plugin must not write anywhere else
+            return NewProjectDialog::tr("The template has a file outside the project: %1").arg(it.key());
+        QFile file(path);
+        if (!QDir().mkpath(QFileInfo(path).path()) || !file.open(QIODevice::WriteOnly | QIODevice::NewOnly)
+            || file.write(it.value().toUtf8()) < 0)
+            return QStringLiteral("%1: %2").arg(path, file.errorString());
+    }
+    return {};
+}
 
 NewProjectDialog::NewProjectDialog(QWidget *parent)
-    : QDialog(parent), m_kind(new QComboBox), m_name(new QLineEdit), m_location(new QLineEdit),
-      m_form(new QFormLayout(this)), m_problem(new QLabel)
+    : QDialog(parent), m_filter(new QLineEdit), m_list(new QTreeWidget), m_about(new QLabel), m_name(new QLineEdit),
+      m_location(new QLineEdit), m_form(new QFormLayout), m_problem(new QLabel)
 {
     setWindowTitle(tr("New Project"));
     m_name->setObjectName(QStringLiteral("name"));
     m_location->setObjectName(QStringLiteral("location"));
+    m_filter->setPlaceholderText(tr("Search templates…"));
+    m_filter->setClearButtonEnabled(true);
+    m_list->setHeaderHidden(true);
+    m_list->setIndentation(12);
+    m_list->setRootIsDecorated(false);
+
+    // Installed plugins first, then all others under their category.
+    QHash<QString, QTreeWidgetItem *> groups;
+    const auto add = [&](const Plugin &plugin, const QString &group) {
+        for (const QJsonValue &entry : plugin.data[u"templates"].toArray()) {
+            QTreeWidgetItem *&heading = groups[group];
+            if (!heading) {
+                heading = new QTreeWidgetItem(m_list, {group});
+                heading->setFlags(Qt::ItemIsEnabled);
+                QFont bold = m_list->font();
+                bold.setBold(true);
+                heading->setFont(0, bold);
+                heading->setExpanded(true);
+            }
+            auto *item = new QTreeWidgetItem(heading, {entry[u"name"].toString()});
+            item->setData(0, Qt::UserRole, int(m_templates.size()));
+            m_templates << Template{plugin.id, plugin.name, Plugins::isInstalled(plugin.id), entry.toObject()};
+        }
+    };
+    for (const Plugin &plugin : Plugins::installed())
+        add(plugin, tr("Your plugins"));
+    for (const QString &category : {QStringLiteral("Frameworks"), QStringLiteral("Languages")})
+        for (const Plugin &plugin : Plugins::all())
+            if (!Plugins::isInstalled(plugin.id) && plugin.category == category)
+                add(plugin, category);
+    for (const Plugin &plugin : Plugins::all())
+        if (!Plugins::isInstalled(plugin.id) && plugin.category != u"Frameworks" && plugin.category != u"Languages")
+            add(plugin, plugin.category);
+
     const QStringList recent = Settings::recentProjects();
     m_location->setText(QDir::toNativeSeparators(recent.isEmpty() ? QDir::homePath() : QFileInfo(recent.first()).path()));
     auto *browse = new QPushButton(tr("Browse…"));
@@ -36,51 +84,71 @@ NewProjectDialog::NewProjectDialog(QWidget *parent)
     auto *locationRow = new QHBoxLayout;
     locationRow->addWidget(m_location, 1);
     locationRow->addWidget(browse);
-    auto *more = new QPushButton(tr("Plugins…"));
-    more->setToolTip(tr("Plugins add project types"));
-    connect(more, &QPushButton::clicked, this, [this] {
-        if (PluginsDialog::manage(this))
-            fillTemplates();
-    });
-    auto *kindRow = new QHBoxLayout;
-    kindRow->addWidget(m_kind, 1);
-    kindRow->addWidget(more);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     m_create = buttons->addButton(tr("Create"), QDialogButtonBox::AcceptRole);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
+    m_about->setWordWrap(true);
     m_problem->setWordWrap(true);
-    m_form->addRow(tr("Type:"), kindRow);
+    m_form->addRow(m_about);
     m_form->addRow(tr("Name:"), m_name);
     m_form->addRow(tr("Location:"), locationRow);
     m_form->addRow(m_problem);
-    m_form->addRow(buttons);
-    resize(540, 0);
+    auto *left = new QVBoxLayout;
+    left->addWidget(m_filter);
+    left->addWidget(m_list, 1);
+    auto *columns = new QHBoxLayout;
+    columns->addLayout(left, 2);
+    columns->addLayout(m_form, 3);
+    auto *layout = new QVBoxLayout(this);
+    layout->addLayout(columns, 1);
+    layout->addWidget(buttons);
+    resize(820, 480);
 
-    connect(m_kind, &QComboBox::currentIndexChanged, this, &NewProjectDialog::showOptions);
+    connect(m_filter, &QLineEdit::textChanged, this, &NewProjectDialog::applyFilter);
+    connect(m_list, &QTreeWidget::currentItemChanged, this, &NewProjectDialog::showOptions);
     for (QLineEdit *edit : {m_name, m_location})
         connect(edit, &QLineEdit::textChanged, this, &NewProjectDialog::updateState);
-    fillTemplates();
+    applyFilter();
     m_name->setFocus();
 }
 
-void NewProjectDialog::fillTemplates()
+void NewProjectDialog::applyFilter()
 {
-    {
-        const QSignalBlocker blocker(m_kind);
-        m_templates = Plugins::entries(QStringLiteral("templates"));
-        m_kind->clear();
-        for (const QJsonObject &entry : std::as_const(m_templates))
-            m_kind->addItem(entry[u"name"].toString());
+    const QString text = m_filter->text().trimmed();
+    QTreeWidgetItem *first = nullptr;
+    for (int i = 0; i < m_list->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *heading = m_list->topLevelItem(i);
+        bool any = false;
+        for (int j = 0; j < heading->childCount(); ++j) {
+            QTreeWidgetItem *item = heading->child(j);
+            const Template &entry = m_templates[item->data(0, Qt::UserRole).toInt()];
+            const bool match = item->text(0).contains(text, Qt::CaseInsensitive)
+                || entry.pluginName.contains(text, Qt::CaseInsensitive);
+            item->setHidden(!match);
+            any = any || match;
+            if (match && !first)
+                first = item;
+        }
+        heading->setHidden(!any);
     }
-    showOptions();
+    if (!m_list->currentItem() || m_list->currentItem()->isHidden())
+        m_list->setCurrentItem(first);
 }
 
-QJsonObject NewProjectDialog::current() const
+void NewProjectDialog::select(const QString &name)
 {
-    return m_templates.value(m_kind->currentIndex());
+    const QList<QTreeWidgetItem *> found = m_list->findItems(name, Qt::MatchExactly | Qt::MatchRecursive);
+    if (!found.isEmpty())
+        m_list->setCurrentItem(found.first());
+}
+
+NewProjectDialog::Template NewProjectDialog::current() const
+{
+    const QTreeWidgetItem *item = m_list->currentItem();
+    return item && item->parent() ? m_templates[item->data(0, Qt::UserRole).toInt()] : Template();
 }
 
 void NewProjectDialog::showOptions()
@@ -89,7 +157,15 @@ void NewProjectDialog::showOptions()
     if (m_optionArea)
         m_form->removeRow(m_optionArea);
     m_optionArea = nullptr;
-    const QJsonArray options = current()[u"options"].toArray();
+    const Template chosen = current();
+    QStringList about;
+    if (const QString description = chosen.json[u"description"].toString(); !description.isEmpty())
+        about << description;
+    if (!chosen.plugin.isEmpty() && !chosen.installed)
+        about << tr("This also installs the %1 plugin.").arg(chosen.pluginName);
+    m_about->setText(about.join(u' '));
+    m_about->setVisible(!about.isEmpty());
+    const QJsonArray options = chosen.json[u"options"].toArray();
     if (!options.isEmpty()) {
         m_optionArea = new QWidget;
         auto *form = new QFormLayout(m_optionArea);
@@ -148,17 +224,23 @@ bool NewProjectDialog::isUsed(const Option &option) const
     return true;
 }
 
+bool NewProjectDialog::isAvailable(const QString &program) const
+{
+    // Where to look may only be known once the plugin is installed, so give it the benefit of the doubt.
+    return !current().installed || !Tools::find(program).isEmpty();
+}
+
 void NewProjectDialog::updateState()
 {
-    const QJsonObject entry = current();
+    const QJsonObject entry = current().json;
     static const QRegularExpression simple(QStringLiteral("^[A-Za-z][A-Za-z0-9_-]*$"));
     const QString pattern = entry[u"namePattern"].toString();
     const QString program = Command::parse({}, entry[u"command"].toString(), {}).program;
     const QString name = m_name->text();
     QString problem;
     if (entry.isEmpty())
-        problem = tr("Project types come from plugins. Choose Plugins… to install one.");
-    else if (Tools::find(program).isEmpty())
+        problem = tr("Choose a template.");
+    else if (!program.isEmpty() && !isAvailable(program))
         problem = tr("This needs %1, which was not found. Is it installed?").arg(program);
     else if (name.isEmpty())
         problem = tr("Enter a name.");
@@ -190,13 +272,28 @@ QString NewProjectDialog::projectFolder() const
     return QDir(QDir::fromNativeSeparators(m_location->text())).filePath(m_name->text());
 }
 
-Command NewProjectDialog::command() const
+NewProject NewProjectDialog::project() const
 {
+    const Template chosen = current();
+    const QJsonObject entry = chosen.json;
     QStringList options;
     for (const Option &option : m_options)
         if (isUsed(option))
             options << option.json[u"argument"].toString().replace(QStringLiteral("${value}"), option.value());
-    return Command::parse(tr("Create %1").arg(m_name->text()), current()[u"command"].toString(),
-                          QFileInfo(projectFolder()).path())
-        .with({{QStringLiteral("name"), {m_name->text()}}, {QStringLiteral("options"), options}});
+    NewProject out;
+    out.folder = QDir::cleanPath(projectFolder());
+    out.plugin = chosen.plugin;
+    const QJsonObject files = entry[u"files"].toObject();
+    for (auto it = files.begin(); it != files.end(); ++it) {
+        // Text, or a list of lines.
+        QString content = it->toString();
+        for (const QJsonValue &line : it->toArray())
+            content += line.toString() + u'\n';
+        const auto fill = [this](QString text) { return text.replace(QStringLiteral("${name}"), m_name->text()); };
+        out.files[fill(it.key())] = fill(content);
+    }
+    out.command = Command::parse(tr("Create %1").arg(m_name->text()), entry[u"command"].toString(),
+                                 files.isEmpty() ? QFileInfo(out.folder).path() : out.folder)
+                      .with({{QStringLiteral("name"), {m_name->text()}}, {QStringLiteral("options"), options}});
+    return out;
 }

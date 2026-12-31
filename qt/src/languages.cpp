@@ -4,11 +4,9 @@
 #include "settings.h"
 #include "tools.h"
 
-#include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
-#include <QJsonDocument>
 #include <QProcess>
 
 namespace {
@@ -41,10 +39,6 @@ Table &table()
         return t;
     t = {};
     t.folder = Settings::dir();
-    QFile base(QStringLiteral(":/plugins/base.json"));
-    if (base.open(QIODevice::ReadOnly))
-        for (const QJsonValue &language : QJsonDocument::fromJson(base.readAll())[u"languages"].toArray())
-            t.add(language.toObject());
     // Later ones win, so the plugins that should be asked first are added last.
     const QList<QJsonObject> languages = Plugins::entries(QStringLiteral("languages"));
     for (auto it = languages.rbegin(); it != languages.rend(); ++it)
@@ -82,6 +76,7 @@ LanguageInfo LanguageInfo::fromJson(const QJsonObject &json)
     l.lifetimes = json[u"lifetimes"].toBool();
     l.commentAfterSpace = json[u"commentAfterSpace"].toBool();
     l.keywords = json[u"keywords"].toString().split(u' ', Qt::SkipEmptyParts);
+    l.preview = json[u"preview"].toBool();
     l.server = json[u"server"].toString();
     l.interpreter = json[u"interpreter"].toString();
     return l;

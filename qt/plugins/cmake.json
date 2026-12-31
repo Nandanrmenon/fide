@@ -24,5 +24,46 @@
         {"name": "Test", "command": "ctest --test-dir build --output-on-failure"}
       ]
     }
+  ],
+  "requires": ["cpp"],
+  "templates": [
+    {
+      "name": "C++ program (CMake)",
+      "files": {
+        "CMakeLists.txt": [
+          "cmake_minimum_required(VERSION 3.16)",
+          "project(${name} LANGUAGES CXX)",
+          "",
+          "set(CMAKE_CXX_STANDARD 20)",
+          "",
+          "add_executable(${name} main.cpp)"
+        ],
+        "main.cpp": ["#include <iostream>", "", "int main()", "{", "    std::cout << \"Hello from ${name}\\n\";", "}"],
+        ".gitignore": ["build/"]
+      }
+    },
+    {
+      "name": "C program (CMake)",
+      "files": {
+        "CMakeLists.txt": [
+          "cmake_minimum_required(VERSION 3.16)",
+          "project(${name} LANGUAGES C)",
+          "",
+          "set(CMAKE_C_STANDARD 17)",
+          "",
+          "add_executable(${name} main.c)"
+        ],
+        "main.c": [
+          "#include <stdio.h>",
+          "",
+          "int main(void)",
+          "{",
+          "    puts(\"Hello from ${name}\");",
+          "    return 0;",
+          "}"
+        ],
+        ".gitignore": ["build/"]
+      }
+    }
   ]
 }

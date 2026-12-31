@@ -1,5 +1,6 @@
 #include "devices.h"
 
+#include "project.h"
 #include "tools.h"
 
 #include <QJsonArray>
@@ -82,6 +83,9 @@ void Devices::refresh()
         if (request != m_request)
             return;
         m_devices = parseDevices(m_source, output);
+        for (const QJsonValue &extra : m_source[u"extra"].toArray())
+            if (Project::matches(extra[u"when"], m_folder))
+                m_devices << Device{extra[u"id"].toString(), extra[u"name"].toString(), false, false};
         emit changed();
         const QString emulators = m_source[u"emulators"].toString();
         if (emulators.isEmpty())

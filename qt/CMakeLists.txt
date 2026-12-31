@@ -8,16 +8,20 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 # 6.8 is the first release with QStyleHints::setColorScheme.
-find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Svg)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Network Widgets Svg)
 qt_standard_project_setup()
 
 qt_add_library(fidecore STATIC
+  src/browsermodule.cpp src/browsermodule.h
   src/codeeditor.cpp src/codeeditor.h
   src/devices.cpp src/devices.h
+  src/emulatorclient.cpp src/emulatorclient.h
+  src/emulatorpanel.cpp src/emulatorpanel.h
   src/filetree.cpp src/filetree.h
   src/findbar.cpp src/findbar.h
   src/gitpanel.cpp src/gitpanel.h
   src/highlighter.cpp src/highlighter.h
+  src/icons.cpp src/icons.h
   src/intellisense.cpp src/intellisense.h
   src/languages.cpp src/languages.h
   src/lspclient.cpp src/lspclient.h
@@ -34,6 +38,7 @@ qt_add_library(fidecore STATIC
   src/runcontroller.cpp src/runcontroller.h
   src/searchpanel.cpp src/searchpanel.h
   src/settings.cpp src/settings.h
+  src/sidepanel.cpp src/sidepanel.h
   src/textfile.cpp src/textfile.h
   src/textsearch.cpp src/textsearch.h
   src/tools.cpp src/tools.h
@@ -44,7 +49,7 @@ file(GLOB FIDE_PLUGINS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS pl
 qt_add_resources(fidecore "plugins" PREFIX "/" FILES ${FIDE_PLUGINS})
 target_include_directories(fidecore PUBLIC src)
 target_compile_definitions(fidecore PUBLIC QT_NO_CAST_FROM_BYTEARRAY)
-target_link_libraries(fidecore PUBLIC Qt6::Widgets Qt6::Svg)
+target_link_libraries(fidecore PUBLIC Qt6::Network Qt6::Widgets Qt6::Svg)
 if(MSVC)
   target_compile_options(fidecore PRIVATE /W4)
 else()
@@ -59,6 +64,24 @@ include(GNUInstallDirs)
 install(TARGETS fide
   BUNDLE DESTINATION .
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+# The built-in browser is optional, both here and for the user.
+find_package(Qt6 6.8 QUIET OPTIONAL_COMPONENTS WebEngineWidgets)
+option(FIDE_BROWSER "Build the browser module" ${Qt6WebEngineWidgets_FOUND})
+if(FIDE_BROWSER)
+  find_package(Qt6 6.8 REQUIRED COMPONENTS WebEngineWidgets)
+  qt_add_plugin(fide_browser SHARED browser/browserview.cpp browser/browserview.h
+    src/icons.cpp src/icons.h)
+  target_include_directories(fide_browser PRIVATE src browser)
+  target_link_libraries(fide_browser PRIVATE Qt6::WebEngineWidgets)
+  if(WIN32)
+    install(TARGETS fide_browser RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  else()
+    install(TARGETS fide_browser LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}/fide)
+  endif()
+else()
+  message(STATUS "Qt WebEngine was not found, so Fide will open web pages in the system's browser")
+endif()
 
 option(FIDE_BUILD_TESTS "Build the tests" ON)
 if(FIDE_BUILD_TESTS)

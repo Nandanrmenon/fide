@@ -40,6 +40,7 @@ Install your own with **Edit > Plugins… > Add from File…**. Fide copies the 
 | `languages`, `servers` | File types and their language servers. |
 | `projects` | How to recognise a project, and what can be run in it. |
 | `templates` | Entries for **New Project…**. |
+| `panels` | Tabs next to the editor. |
 | `tools`, `paths` | Where to find programs that are not on the PATH. |
 | `environment`, `settings` | Environment variables for the programs Fide starts. |
 
@@ -52,7 +53,7 @@ Install your own with **Edit > Plugins… > Add from File…**. Fide copies the 
 ```
 
 - `id` of a language is its [LSP language id](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocumentItem).
-- `fileNames` matches whole names, such as `Dockerfile`. `interpreter` runs the current file.
+- `fileNames` matches whole names, such as `Dockerfile`. `interpreter` runs the current file. With `"preview": true`, running a file shows it in the browser instead.
 - `grammar` picks the highlighter: `generic` (the default, which uses the keys below), `dart`, `xml`, `json`, `yaml`, `markdown` or `plain`.
 - For `generic`: `keywords`, `lineComment`, `blockComment`, `multilineQuotes` (quote characters whose strings may span lines), and the switches `tripleSingleQuotes`, `ignoreCase` (write the keywords in upper case), `lifetimes` (as in Rust) and `commentAfterSpace` (as in shells).
 - `commands` of a server are tried in order until one works. `install` tells the user how to get it.
@@ -68,7 +69,8 @@ A command has a `name` and a `command`, and optionally:
 - `each`: repeats the command, with `${item}` standing for each `{"files": ["main.py"]}` that exists, each folder in `{"folders": "cmd"}`, each key in `{"file": "package.json", "keys": "scripts"}`, or the first group of each match in `{"file": "Makefile", "lines": "^(\\w+):"}`. `matching` and `excluding` filter the items.
 - `ask` (tasks): questions whose answers replace `${id}`. Add `choices` for a list, and `split` if the answer is several arguments.
 - `options` (run): lists next to the Run button, such as a build mode. The choice replaces `${id}`.
-- `devices` (run): a `list` command that prints a JSON array, and the names of its `id`, `name`, `supported` and `emulator` fields. The device replaces `${device}`. `emulators`, `emulatorPattern` (a regular expression with groups `id` and `name`) and `startEmulator` add emulators that can be started. `hint` is shown if there is no device.
+- `devices` (run): a `list` command that prints a JSON array, and the names of its `id`, `name`, `supported` and `emulator` fields. The device replaces `${device}`. `emulators`, `emulatorPattern` (a regular expression with groups `id` and `name`) and `startEmulator` add emulators that can be started. `extra` lists more devices, each with an `id`, a `name` and an optional `when`. `hint` is shown if there is no device.
+- `preview` (run): a regular expression that finds the address of the running web app in the output. Without it, Fide uses the first local address the program prints.
 - `controls` (run): the keys to send for `reload` and `restart`, the `ready` text the program prints once it accepts them, and `reloadOnSave` with file suffixes.
 
 `variables` defines more placeholders. The first entry whose `when` holds is used:
@@ -89,11 +91,39 @@ All parts of a condition must hold. A list of conditions holds if any of them do
 | `"contains": {"files": ["pom.xml"], "pattern": "spring-boot"}` | any of the files matches the regular expression |
 | `"jsonKey": {"file": "package.json", "in": ["dependencies"], "key": "react"}` | the key is in one of those objects |
 | `"os": "windows"` | Fide runs on `windows`, `macos` or `linux` |
+| `"plugin": "browser"` | that plugin is installed |
 | `"not": {…}` | the condition inside does not hold |
+
+## Panels
+
+```json
+"panels": [
+  {"id": "docs", "name": "Docs", "type": "web", "url": "https://docs.flutter.dev"},
+  {"id": "inspector", "name": "Inspector", "type": "web", "openFrom": "inspector is at (\\S+)"},
+  {"id": "my-panel", "name": "My Panel", "type": "web", "command": "node /path/to/server.js"}
+]
+```
+
+A panel of the type `web` shows a page:
+
+- `url`: always the same one.
+- `openFrom`: an address the user's program prints. The regular expression's last group is the address. The toolbar then has a button to open it.
+- `command`: a program that serves the panel. Fide starts it in the project folder, opens the first local address it prints (or what `openFrom` finds), and ends it with the panel. This is how a plugin can have any user interface it likes, written in any language. Let it listen on 127.0.0.1 only.
+
+`when` limits a panel to certain projects. Panels appear in **View > Side Panel**. They need the Built-in Browser plugin; add `"requires": ["browser"]` if yours makes no sense without it. Otherwise `url` and `openFrom` pages open in the user's own browser.
+
+The type `android-emulator` shows Android virtual devices. If it is installed, emulators started from the device list appear there.
 
 ## Templates
 
-`command` creates a folder called `${name}`. `namePattern` and `nameHint` restrict the name. `options` adds fields: text (`value` is the default, `pattern` and `hint` check it), `choices` or `flags`. Each contributes its `argument`, with `${value}` filled in, at `${options}`. `unless` turns an option off for a value of another one.
+There are two kinds. With `files`, Fide writes the files itself, and then runs `command` in the new folder if there is one:
+
+```json
+{"name": "Script", "description": "Shown next to the form.",
+ "files": {"main.py": ["print('Hello from ${name}')"], "README.md": "# ${name}\n"}}
+```
+
+A file is text or a list of lines, and `${name}` is replaced in names and contents. Without `files`, `command` creates a folder called `${name}`. `namePattern` and `nameHint` restrict the name. `options` adds fields: text (`value` is the default, `pattern` and `hint` check it), `choices` or `flags`. Each contributes its `argument`, with `${value}` filled in, at `${options}`. `unless` turns an option off for a value of another one.
 
 ## Programs
 

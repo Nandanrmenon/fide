@@ -10,8 +10,20 @@ class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QTreeWidget;
 
-// Creates a project from one of the templates in the installed plugins.
+// What it takes to create a project from a template.
+struct NewProject {
+    QString folder;
+    QString plugin; // id of the plugin the template belongs to
+    QHash<QString, QString> files; // by path in the folder
+    Command command; // creates the folder, or runs in it after the files were written; may be empty
+
+    // Writes the files. Returns an error message, or an empty string.
+    QString writeFiles() const;
+};
+
+// Creates a project from one of the templates of all plugins, installed or not.
 class NewProjectDialog : public QDialog
 {
     Q_OBJECT
@@ -19,11 +31,16 @@ class NewProjectDialog : public QDialog
 public:
     explicit NewProjectDialog(QWidget *parent = nullptr);
 
-    // The command that creates the project, and the folder it creates.
-    Command command() const;
-    QString projectFolder() const;
+    void select(const QString &name);
+    NewProject project() const;
 
 private:
+    struct Template {
+        QString plugin;
+        QString pluginName;
+        bool installed = false;
+        QJsonObject json;
+    };
     struct Option {
         QJsonObject json;
         QWidget *widget = nullptr;
@@ -33,15 +50,19 @@ private:
         QString value() const;
     };
 
-    void fillTemplates();
+    void applyFilter();
     void showOptions();
     void updateState();
     bool isUsed(const Option &option) const;
-    QJsonObject current() const;
+    Template current() const;
+    QString projectFolder() const;
+    bool isAvailable(const QString &program) const;
 
-    QList<QJsonObject> m_templates;
+    QList<Template> m_templates;
     QList<Option> m_options;
-    QComboBox *m_kind;
+    QLineEdit *m_filter;
+    QTreeWidget *m_list;
+    QLabel *m_about;
     QLineEdit *m_name;
     QLineEdit *m_location;
     QWidget *m_optionArea = nullptr;

@@ -150,6 +150,8 @@ bool Project::matches(const QJsonValue &when, const QString &folder)
         if (!strings(condition[u"os"]).contains(os))
             return false;
     }
+    if (condition.contains(u"plugin") && !Plugins::isInstalled(condition[u"plugin"].toString()))
+        return false;
     if (condition.contains(u"files")) {
         const QStringList files = strings(condition[u"files"]);
         if (std::none_of(files.begin(), files.end(), [&](const QString &file) { return exists(dir, file); }))

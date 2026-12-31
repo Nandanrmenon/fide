@@ -55,9 +55,17 @@
             "emulators": "flutter emulators",
             "emulatorPattern": "^(?!Id\\s)(?<id>\\S+)\\s+•\\s+(?<name>.+?)\\s+•.*•",
             "startEmulator": "flutter emulators --launch ${device}",
-            "hint": "Connect a device or start an emulator. Project > Doctor shows what Flutter is missing."
+            "hint": "Connect a device or start an emulator. Project > Doctor shows what Flutter is missing.",
+            "extra": [
+              {
+                "id": "web-server",
+                "name": "Web (built-in browser)",
+                "when": {"files": ["web"], "plugin": "browser"}
+              }
+            ]
           },
-          "controls": {"ready": "Flutter run key commands", "reload": "r", "restart": "R", "reloadOnSave": ["dart"]}
+          "controls": {"ready": "Flutter run key commands", "reload": "r", "restart": "R", "reloadOnSave": ["dart"]},
+          "preview": "is being served at\\s+(\\S+)"
         }
       ],
       "tasks": [
@@ -140,6 +148,15 @@
           "unless": {"option": "template", "value": "package"}
         }
       ]
+    }
+  ],
+  "panels": [
+    {
+      "id": "flutter-devtools",
+      "name": "Flutter DevTools",
+      "type": "web",
+      "when": {"contains": {"files": ["pubspec.yaml"], "pattern": "(?m)^\\s+sdk:\\s*[\"']?flutter"}},
+      "openFrom": "DevTools debugger and profiler on .* is available at:\\s+(\\S+)"
     }
   ]
 }

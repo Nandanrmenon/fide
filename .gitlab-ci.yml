@@ -23,7 +23,7 @@ linux:
   extends: .build
   image: fedora:latest
   script:
-    - dnf install -y --setopt=install_weak_deps=False cmake ninja-build gcc-c++ git qt6-qtbase-devel qt6-qtsvg-devel dejavu-sans-mono-fonts
+    - dnf install -y --setopt=install_weak_deps=False cmake ninja-build gcc-c++ git qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwebengine-devel dejavu-sans-mono-fonts
     - cmake -S qt -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
     - cmake --build build
     - ctest --test-dir build --output-on-failure
@@ -36,7 +36,7 @@ windows:
     - $ErrorActionPreference = "Stop"
     - $PSNativeCommandUseErrorActionPreference = $true
     - python -m pip install "aqtinstall==$env:AQT_VERSION"
-    - python -m aqt install-qt windows desktop $env:QT_VERSION win64_msvc2022_64 --outputdir C:\Qt
+    - python -m aqt install-qt windows desktop $env:QT_VERSION win64_msvc2022_64 -m qtwebengine qtwebchannel qtpositioning --outputdir C:\Qt
     - if ($LASTEXITCODE) { exit $LASTEXITCODE }
     - $env:PATH = "C:\Qt\$env:QT_VERSION\msvc2022_64\bin;$env:PATH"
     - cmake -S qt -B build -A x64 "-DCMAKE_PREFIX_PATH=C:/Qt/$env:QT_VERSION/msvc2022_64"
@@ -46,8 +46,8 @@ windows:
     - ctest --test-dir build -C Release --output-on-failure
     - if ($LASTEXITCODE) { exit $LASTEXITCODE }
     - New-Item -ItemType Directory -Force dist | Out-Null
-    - Copy-Item build\Release\fide.exe dist\
-    - windeployqt --release dist\fide.exe
+    - Copy-Item build\Release\fide.exe, build\Release\fide_browser.dll dist\
+    - windeployqt --release dist\fide.exe dist\fide_browser.dll
     - if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 # GitLab.com only offers macOS runners to Premium, Ultimate and approved open source
@@ -61,10 +61,11 @@ macos:
   script:
     - python3 -m venv venv && . venv/bin/activate
     - pip install "aqtinstall==$AQT_VERSION" cmake ninja
-    - python -m aqt install-qt mac desktop "$QT_VERSION" clang_64 --outputdir "$PWD/qt-sdk"
+    - python -m aqt install-qt mac desktop "$QT_VERSION" clang_64 -m qtwebengine qtwebchannel qtpositioning --outputdir "$PWD/qt-sdk"
     - export PATH="$PWD/qt-sdk/$QT_VERSION/macos/bin:$PATH"
     - cmake -S qt -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/qt-sdk/$QT_VERSION/macos"
     - cmake --build build
     - ctest --test-dir build --output-on-failure
     - mkdir dist && cp -R build/fide.app dist/
-    - macdeployqt dist/fide.app
+    - mkdir -p dist/fide.app/Contents/PlugIns/fide && cp build/libfide_browser.* dist/fide.app/Contents/PlugIns/fide/
+    - macdeployqt dist/fide.app -executable="$(ls dist/fide.app/Contents/PlugIns/fide/libfide_browser.*)"

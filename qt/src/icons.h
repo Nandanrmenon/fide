@@ -1,0 +1,13 @@
+#pragma once
+
+#include <QIcon>
+
+// Drawn here because the media icons of many styles are black, which can't be seen on a
+// dark toolbar. These colors are readable on both light and dark ones.
+namespace Icons {
+
+enum Shape { Play, Stop, Bolt, Restart, Back, Forward, Home, Overview, Rotate, Power };
+
+QIcon get(Shape shape);
+
+} // namespace Icons

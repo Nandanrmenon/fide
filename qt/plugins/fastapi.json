@@ -18,5 +18,27 @@
         }
       ]
     }
+  ],
+  "templates": [
+    {
+      "name": "FastAPI",
+      "description": "A web API. Create the virtual environment and install the requirements from the Project menu, then run it.",
+      "namePattern": "^[a-z][a-z0-9_]*$",
+      "nameHint": "Use lower case letters, digits and underscores, such as my_app.",
+      "files": {
+        "main.py": [
+          "from fastapi import FastAPI",
+          "",
+          "app = FastAPI(title=\"${name}\")",
+          "",
+          "",
+          "@app.get(\"/\")",
+          "def index() -> dict[str, str]:",
+          "    return {\"message\": \"Hello from ${name}\"}"
+        ],
+        "requirements.txt": ["fastapi", "uvicorn"],
+        ".gitignore": [".venv/", "__pycache__/"]
+      }
+    }
   ]
 }

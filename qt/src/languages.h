@@ -27,6 +27,7 @@ struct LanguageInfo {
     bool commentAfterSpace = false; // the comment marker only counts after a space, as in shells
     QStringList keywords;
     QString server;      // id of its language server
+    bool preview = false; // running a file shows it in the browser
     QString interpreter; // runs a single file, if there is one
 
     static LanguageInfo fromJson(const QJsonObject &json);

@@ -44,5 +44,13 @@
       "suffixes": ["xml", "plist", "svg", "xaml", "csproj", "ui", "qrc"]
     },
     {"id": "markdown", "name": "Markdown", "grammar": "markdown", "suffixes": ["md", "markdown"]}
+  ],
+  "panels": [
+    {
+      "id": "browser",
+      "name": "Browser",
+      "type": "web",
+      "openFrom": "(https?://(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|\\[::1?\\])(?::\\d+)?(?:[/?#][^\\s'\"<>)]*)?)(?![\\w-]|\\.\\w)"
+    }
   ]
 }

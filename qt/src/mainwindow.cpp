@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 
 #include "codeeditor.h"
+#include "emulatorpanel.h"
 #include "filetree.h"
 #include "findbar.h"
 #include "gitpanel.h"
@@ -15,6 +16,7 @@
 #include "runcontroller.h"
 #include "searchpanel.h"
 #include "settings.h"
+#include "sidepanel.h"
 #include "welcomewindow.h"
 
 #include <QApplication>
@@ -58,6 +60,7 @@ QList<MainWindow *> mainWindows()
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), m_suggestion(new QFrame), m_suggestionText(new QLabel), m_tree(new FileTree), m_tabs(new QTabWidget), m_sidebar(new QTabWidget),
       m_git(new GitPanel), m_search(new SearchPanel), m_findBar(new FindBar), m_run(new RunController(this)),
+      m_side(new SidePanel),
       m_console(new OutputView(true)), m_output(new OutputView(false)), m_position(new QLabel),
       m_serverStatus(new QLabel), m_problemsButton(new QToolButton), m_problems(new QTreeWidget),
       m_panel(new QTabWidget)
@@ -143,8 +146,9 @@ MainWindow::MainWindow(QWidget *parent)
     m_sidebar->addTab(m_search, tr("Search"));
     splitter->addWidget(m_sidebar);
     splitter->addWidget(editorArea);
+    splitter->addWidget(m_side);
     splitter->setStretchFactor(1, 1);
-    splitter->setSizes({280, 1120});
+    splitter->setSizes({280, 1120, 440});
     splitter->setCollapsible(1, false);
     setCentralWidget(splitter);
     m_problemsButton->setAutoRaise(true);
@@ -190,6 +194,29 @@ MainWindow::MainWindow(QWidget *parent)
     addToolBar(m_run->toolBar());
     m_run->currentFile = [this] { return currentEditor() ? currentEditor()->path() : QString(); };
     connect(m_run, &RunController::aboutToRun, this, &MainWindow::saveAll);
+    m_run->openEmulator = [this](const QString &id) { return m_side->openEmulator(id); };
+    connect(m_run, &RunController::previewRequested, this,
+            [this](const QString &path) { m_side->openUrl(QStringLiteral("browser"), QUrl::fromLocalFile(path)); });
+    const auto clearLinks = [this] {
+        qDeleteAll(m_linkActions);
+        m_linkActions.clear();
+    };
+    connect(m_run, &RunController::started, this, [this, clearLinks](const QJsonObject &command) {
+        clearLinks();
+        m_side->programStarted(command);
+    });
+    connect(m_run, &RunController::runningChanged, this, [clearLinks](bool running) {
+        if (!running)
+            clearLinks();
+    });
+    connect(m_run, &RunController::consoleOutput, m_side, &SidePanel::programOutput);
+    connect(m_side, &SidePanel::linkFound, this, [this](const QString &id, const QString &name, const QUrl &url) {
+        auto *action = new QAction(tr("Open %1").arg(name), this);
+        action->setToolTip(url.toDisplayString());
+        connect(action, &QAction::triggered, m_side, [this, id, url] { m_side->openUrl(id, url); });
+        m_run->toolBar()->addAction(action);
+        m_linkActions << action;
+    });
     connect(m_run, &RunController::consoleOutput, m_console, &OutputView::append);
     connect(m_run, &RunController::taskOutput, m_output, &OutputView::append);
     connect(m_run, &RunController::consoleRequested, this, [this] { showPanel(m_console); });
@@ -325,6 +352,18 @@ void MainWindow::createMenus()
     QMenu *view = menuBar()->addMenu(tr("&View"));
     add(view, tr("Toggle Sidebar"), key(Qt::Key_B), [this] { m_sidebar->setVisible(m_sidebar->isHidden()); });
     add(view, tr("Toggle Bottom Panel"), key(Qt::Key_J), [this] { togglePanel(); });
+    QMenu *panels = view->addMenu(tr("Side Panel"));
+    connect(panels, &QMenu::aboutToShow, this, [this, panels] {
+        panels->clear();
+        m_side->fillMenu(panels);
+        if (panels->isEmpty())
+            panels->addAction(tr("Get Panels…"), this, [this] { PluginsDialog::manage(this); });
+        if (m_side->count()) {
+            panels->addSeparator();
+            panels->addAction(m_side->isHidden() ? tr("Show") : tr("Hide"), this,
+                              [this] { m_side->setVisible(m_side->isHidden()); });
+        }
+    });
 }
 
 void MainWindow::fillRecentMenu()
@@ -388,6 +427,7 @@ void MainWindow::reloadPlugins()
         m_projectServers = details.servers;
         m_run->setProject(details);
         startServers();
+        m_side->setProject(m_project);
     }
     updateActions();
     suggestPlugins();
@@ -448,6 +488,7 @@ bool MainWindow::openProject(const QString &path)
     m_search->setRoot(project);
     const Project details = Project::detect(project);
     m_run->setProject(details);
+    m_side->setProject(project);
     m_projectServers = details.servers;
     startServers();
     suggestPlugins();
@@ -468,15 +509,32 @@ void MainWindow::newProject()
 {
     NewProjectDialog dialog(this);
     if (dialog.exec() == QDialog::Accepted)
-        createProject(dialog.command(), dialog.projectFolder());
+        createProject(dialog.project());
 }
 
-void MainWindow::createProject(const Command &command, const QString &folder)
+void MainWindow::createProject(const NewProject &project)
 {
-    m_run->runTask(command, [this, folder](bool ok) {
-        if (ok && QFileInfo(folder).isDir())
+    if (!project.plugin.isEmpty() && !Plugins::isInstalled(project.plugin)) {
+        Plugins::install({project.plugin});
+        pluginsChanged();
+    }
+    if (const QString error = project.writeFiles(); !error.isEmpty()) {
+        showError(tr("New Project"), error);
+        return;
+    }
+    const QString folder = project.folder;
+    // Written files are worth opening even if the command after them fails.
+    const bool hasFiles = !project.files.isEmpty();
+    if (project.command.program.isEmpty()) {
+        openProject(folder);
+        return;
+    }
+    const bool started = m_run->runTask(project.command, [this, folder, hasFiles](bool ok) {
+        if ((ok || hasFiles) && QFileInfo(folder).isDir())
             openProject(folder);
     });
+    if (!started && hasFiles)
+        openProject(folder);
 }
 
 void MainWindow::editProjectCommands()
@@ -518,6 +576,8 @@ void MainWindow::closeEvent(QCloseEvent *event)
     saveWorkspace();
     stopServers();
     m_run->stopAll();
+    if (mainWindows().size() == 1)
+        EmulatorPanel::stopStarted();
     if (m_showWelcomeOnClose && mainWindows().size() == 1)
         (new WelcomeWindow)->show();
     event->accept();
@@ -648,6 +708,7 @@ bool MainWindow::save(CodeEditor *editor, bool automatic)
             service->saved();
         if (!automatic)
             m_run->fileSaved(editor->path());
+        m_side->fileSaved();
         if (editor->path() == Project::commandsFile(m_project)
             || QFileInfo(editor->path()).path() == m_project) // a manifest may have changed
             m_run->setProject(Project::detect(m_project));

@@ -146,6 +146,17 @@ bool autoSave()
     return config()[u"autoSave"].toBool();
 }
 
+// The GTK version would drop it from config.json.
+bool formatOnSave()
+{
+    return pluginState()[u"formatOnSave"].toBool();
+}
+
+void setFormatOnSave(bool on)
+{
+    setPluginState(QStringLiteral("formatOnSave"), on);
+}
+
 QString colorScheme()
 {
     return config()[u"colorScheme"].toString(QStringLiteral("system"));

@@ -36,6 +36,7 @@ qt_add_library(fidecore STATIC
   src/processrunner.cpp src/processrunner.h
   src/project.cpp src/project.h
   src/projectfiles.cpp src/projectfiles.h
+  src/quickopen.cpp src/quickopen.h
   src/runcontroller.cpp src/runcontroller.h
   src/searchpanel.cpp src/searchpanel.h
   src/settings.cpp src/settings.h

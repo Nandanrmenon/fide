@@ -2,6 +2,7 @@
 
 #include "highlighter.h"
 
+#include <QFileInfo>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QTextBlock>
@@ -68,12 +69,76 @@ bool CodeEditor::load(QString *error)
 
 bool CodeEditor::save(QString *error)
 {
-    TextFile file = m_file;
-    file.text = text();
-    if (!file.save(m_path, error))
+    m_file.text = text();
+    const bool saved = m_file.save(m_path, error);
+    m_file.text.clear();
+    if (!saved)
         return false;
+    m_disk = Disk::Same;
     document()->setModified(false);
     return true;
+}
+
+CodeEditor::Disk CodeEditor::checkDisk()
+{
+    if (!QFileInfo::exists(m_path))
+        return m_disk = Disk::Gone;
+    TextFile file;
+    QString error;
+    const bool isText = TextFile::load(m_path, &file, &error);
+    if (file.checksum.isEmpty()) // it cannot be read, perhaps only for now
+        return m_disk;
+    if (file.checksum == m_file.checksum)
+        return m_disk = Disk::Same;
+    if (!isText || file.text != text())
+        return m_disk = Disk::Changed;
+    // Another program wrote the same text.
+    file.text.clear();
+    m_file = file;
+    document()->setModified(false);
+    return m_disk = Disk::Same;
+}
+
+bool CodeEditor::reload(QString *error)
+{
+    TextFile file;
+    if (!TextFile::load(m_path, &file, error))
+        return false;
+    // Only the part that differs is replaced, so that the cursor and the marks stay in place.
+    const QString old = text();
+    const qsizetype shorter = qMin(old.size(), file.text.size());
+    qsizetype start = 0;
+    while (start < shorter && old[start] == file.text[start])
+        ++start;
+    qsizetype end = 0;
+    while (end < shorter - start && old[old.size() - 1 - end] == file.text[file.text.size() - 1 - end])
+        ++end;
+    if (old != file.text) {
+        // Half of a character that takes two would become a replacement character.
+        while (start > 0 && old[start - 1].isHighSurrogate())
+            --start;
+        while (end > 0 && old[old.size() - end].isLowSurrogate())
+            --end;
+        QTextCursor cursor(document());
+        cursor.setPosition(int(start));
+        cursor.setPosition(int(old.size() - end), QTextCursor::KeepAnchor);
+        cursor.insertText(file.text.mid(start, file.text.size() - end - start));
+    }
+    file.text.clear();
+    m_file = file;
+    m_disk = Disk::Same;
+    document()->setModified(false);
+    return true;
+}
+
+void CodeEditor::keepText()
+{
+    TextFile file;
+    QString error;
+    TextFile::load(m_path, &file, &error);
+    m_file.checksum = file.checksum;
+    m_disk = Disk::Same;
+    document()->setModified(true);
 }
 
 QString CodeEditor::text() const

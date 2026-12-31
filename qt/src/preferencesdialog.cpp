@@ -74,6 +74,12 @@ QWidget *PreferencesDialog::editorPage()
     check(tr("Insert spaces instead of tabs"), QStringLiteral("insertSpaces"), current.insertSpaces);
     check(tr("Save modified files every 5 seconds"), QStringLiteral("autoSave"), Settings::autoSave());
 
+    auto *format = new QCheckBox(tr("Format a file when you save it, if its language server can"));
+    format->setObjectName(QStringLiteral("formatOnSave"));
+    format->setChecked(Settings::formatOnSave());
+    connect(format, &QCheckBox::toggled, this, [](bool on) { Settings::setFormatOnSave(on); });
+    form->addRow(format);
+
     auto *width = new QComboBox;
     for (const int n : {2, 4, 8})
         width->addItem(tr("%1 spaces").arg(n), n);

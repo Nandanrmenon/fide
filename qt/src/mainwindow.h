@@ -12,13 +12,16 @@ class FindBar;
 class GitPanel;
 class Intellisense;
 class OutputView;
+class QFileSystemWatcher;
 class QFrame;
 class QLabel;
 class QMenu;
+class QPushButton;
 class QSplitter;
 class QTabWidget;
 class QToolButton;
 class QTreeWidget;
+class QuickOpen;
 class RunController;
 class SearchPanel;
 class SidePanel;
@@ -65,6 +68,15 @@ private:
     CodeEditor *editorFor(const QString &path) const;
     bool save(CodeEditor *editor, bool automatic = false);
     void saveAll();
+    // Saves the current file for the user, formatted first if they want that.
+    void saveCurrent();
+    // Takes over what other programs did to the open files.
+    void checkFiles();
+    void watchFiles();
+    // Before a file or folder is moved: Windows would refuse it.
+    void unwatch(const QString &path);
+    void reload(CodeEditor *editor);
+    void updateNotice();
     bool closeEditor(CodeEditor *editor);
     void removeEditor(CodeEditor *editor);
     static Intellisense *intellisense(const CodeEditor *editor);
@@ -89,6 +101,9 @@ private:
     void clearDiagnostics(const QString &server);
     void openLocation(const QString &path, QPoint position);
     bool applyWorkspaceEdit(const QJsonObject &edit);
+    void renameEverywhere(const QJsonObject &edit);
+    void showReferences(const QString &name, const QJsonArray &locations);
+    void quickOpen();
     void showProblems();
     void togglePanel();
     void showPanel(QWidget *page);
@@ -103,6 +118,12 @@ private:
     QFrame *m_suggestion;
     QLabel *m_suggestionText;
     QStringList m_suggested; // plugin ids
+    QFrame *m_notice; // the current file was changed by another program
+    QLabel *m_noticeText;
+    QPushButton *m_noticeReload;
+    QPushButton *m_noticeKeep;
+    QFileSystemWatcher *m_watcher;
+    QTimer m_checkFiles;
     FileTree *m_tree;
     QTabWidget *m_tabs;
     QTabWidget *m_sidebar;
@@ -118,6 +139,8 @@ private:
     QLabel *m_serverStatus;
     QToolButton *m_problemsButton;
     QTreeWidget *m_problems;
+    QTreeWidget *m_references;
+    QuickOpen *m_quickOpen;
     QTabWidget *m_panel;
     QMenu *m_recentMenu = nullptr;
     QList<QAction *> m_editorActions;

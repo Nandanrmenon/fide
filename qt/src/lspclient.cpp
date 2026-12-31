@@ -130,6 +130,10 @@ void LspClient::start(const QStringList &command, const QString &project)
                       QJsonObject{{QStringLiteral("activeParameterSupport"), true},
                                   {QStringLiteral("parameterInformation"),
                                    QJsonObject{{QStringLiteral("labelOffsetSupport"), true}}}}}}},
+        {QStringLiteral("formatting"), QJsonObject{}},
+        {QStringLiteral("rangeFormatting"), QJsonObject{}},
+        {QStringLiteral("references"), QJsonObject{}},
+        {QStringLiteral("rename"), QJsonObject{{QStringLiteral("prepareSupport"), true}}},
         {QStringLiteral("codeAction"),
          QJsonObject{{QStringLiteral("dataSupport"), true},
                      {QStringLiteral("resolveSupport"),
@@ -143,7 +147,8 @@ void LspClient::start(const QStringList &command, const QString &project)
         {QStringLiteral("workspaceFolders"),
          QJsonArray{QJsonObject{{QStringLiteral("uri"), root}, {QStringLiteral("name"), QDir(project).dirName()}}}},
         {QStringLiteral("initializationOptions"),
-         QJsonObject{{QStringLiteral("suggestFromUnimportedLibraries"), true}}},
+         QJsonObject{{QStringLiteral("suggestFromUnimportedLibraries"), true}, // Dart
+                     {QStringLiteral("provideFormatter"), true}}},
         {QStringLiteral("capabilities"),
          QJsonObject{{QStringLiteral("workspace"), QJsonObject{{QStringLiteral("applyEdit"), true}}},
                      {QStringLiteral("textDocument"), textDocument}}}};
@@ -165,6 +170,11 @@ bool LspClient::supports(QStringView provider) const
 {
     const QJsonValue value = m_capabilities[provider];
     return value.isObject() || value.toBool();
+}
+
+bool LspClient::canPrepareRename() const
+{
+    return m_capabilities[u"renameProvider"][u"prepareProvider"].toBool();
 }
 
 QString LspClient::triggerCharacters(QStringView provider) const

@@ -53,6 +53,8 @@ public:
 
     // Whether the server offers a feature, such as "hoverProvider".
     bool supports(QStringView provider) const;
+    // Whether it can say beforehand what would be renamed.
+    bool canPrepareRename() const;
     // The characters that make a feature start by itself.
     QString triggerCharacters(QStringView provider) const;
 

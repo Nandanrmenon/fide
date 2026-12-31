@@ -17,6 +17,7 @@
 #include "processrunner.h"
 #include "project.h"
 #include "projectfiles.h"
+#include "quickopen.h"
 #include "runcontroller.h"
 #include "searchpanel.h"
 #include "preferencesdialog.h"
@@ -33,6 +34,7 @@
 #include <QProcess>
 #include <QHelpEvent>
 #include <QJsonArray>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -76,6 +78,15 @@ class Tests : public QObject
         for (QTreeWidgetItemIterator it(tree.findChild<QTreeWidget *>()); *it; ++it)
             out << (*it)->text(0);
         return out;
+    }
+
+    // Chooses an entry of the menus. Unlike a shortcut this works in a window that is not active.
+    static void trigger(const MainWindow &window, const QString &text)
+    {
+        for (QAction *action : window.findChildren<QAction *>())
+            if (action->text() == text)
+                return action->trigger();
+        QFAIL("no such action");
     }
 
     // Answers the next message box.
@@ -1103,6 +1114,209 @@ private slots:
 
         answer(QMessageBox::Discard);
         QVERIFY(window->close());
+    }
+
+    void languageServerEdits()
+    {
+        if (Tools::find(QStringLiteral("dart")).isEmpty())
+            QSKIP("needs the Dart SDK");
+        write(QStringLiteral("p/pubspec.yaml"), "name: p\nenvironment:\n  sdk: ^3.0.0\n");
+        write(QStringLiteral("p/lib/other.dart"), "void greet(String name) {}\n");
+        write(QStringLiteral("p/lib/a.dart"), "import 'other.dart';\n\nvoid main() {\n      greet('x');\n  greet('y');\n}\n");
+        const auto window = dartWindow();
+        CodeEditor *editor = window->openFile(path(QStringLiteral("p/lib/a.dart")));
+        auto *service = editor->findChild<Intellisense *>();
+        QTRY_VERIFY_WITH_TIMEOUT(service->canFormat(), 30000);
+
+        // Saving formats, and does not move the cursor to another line.
+        Settings::setFormatOnSave(true);
+        editor->setCursorPosition({3, 4});
+        trigger(*window, QStringLiteral("Save"));
+        const QByteArray formatted = "import 'other.dart';\n\nvoid main() {\n  greet('x');\n  greet('y');\n}\n";
+        QTRY_COMPARE_WITH_TIMEOUT(read(QStringLiteral("p/lib/a.dart")), formatted, 10000);
+        QCOMPARE(editor->cursorPosition().y(), 4);
+        QVERIFY(!editor->document()->isModified());
+
+        service->findReferences();
+        auto *references = window->findChild<QTreeWidget *>(QStringLiteral("references"));
+        QTRY_COMPARE_WITH_TIMEOUT(references->topLevelItemCount(), 2, 20000);
+        QCOMPARE(references->topLevelItem(0)->childCount(), 2);
+        QCOMPARE(references->topLevelItem(0)->child(1)->text(0), QStringLiteral("5: greet('y');"));
+        QVERIFY(references->isVisible());
+
+        service->renameSymbol();
+        QInputDialog *dialog = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((dialog = window->findChild<QInputDialog *>()), 10000);
+        QCOMPARE(dialog->textValue(), QStringLiteral("greet"));
+        dialog->setTextValue(QStringLiteral("welcome"));
+        dialog->accept();
+        QTRY_VERIFY_WITH_TIMEOUT(editor->text().contains(QStringLiteral("welcome('y')")), 20000);
+        QVERIFY(!editor->text().contains(QStringLiteral("greet")));
+        CodeEditor *other = window->openFile(path(QStringLiteral("p/lib/other.dart")));
+        QCOMPARE(other->text(), QStringLiteral("void welcome(String name) {}\n"));
+        QVERIFY(other->document()->isModified());
+        QCOMPARE(read(QStringLiteral("p/lib/other.dart")), QByteArray("void greet(String name) {}\n"));
+        answer(QMessageBox::Discard);
+        QVERIFY(window->close());
+    }
+
+    void changesByOtherPrograms()
+    {
+        write(QStringLiteral("p/a.txt"), "one\ntwo\nthree\n");
+        write(QStringLiteral("p/b.txt"), "b\n");
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.show();
+        window.openProject(path(QStringLiteral("p")));
+        CodeEditor *editor = window.openFile(path(QStringLiteral("p/a.txt")));
+        auto *notice = window.findChild<QFrame *>(QStringLiteral("notice"));
+        const auto press = [&](const QString &text) {
+            for (QPushButton *button : notice->findChildren<QPushButton *>())
+                if (button->text() == text)
+                    return button->click();
+            QFAIL("no such button");
+        };
+
+        // Without changes here it is reloaded, keeps the cursor and can be undone.
+        editor->setCursorPosition({2, 2});
+        write(QStringLiteral("p/a.txt"), "zero\none\ntwo\nthree\n");
+        QTRY_COMPARE(editor->text(), QStringLiteral("zero\none\ntwo\nthree\n"));
+        QCOMPARE(editor->cursorPosition(), QPoint(2, 3));
+        QVERIFY(!editor->document()->isModified());
+        QVERIFY(notice->isHidden());
+        editor->undo();
+        QCOMPARE(editor->text(), QStringLiteral("one\ntwo\nthree\n"));
+        QVERIFY(editor->document()->isModified());
+        editor->redo();
+        QVERIFY(!editor->document()->isModified());
+
+        // As most programs save: another file takes its place. Twice, as it has to be watched again.
+        for (const QByteArray &text : {QByteArray("X \xF0\x9F\x98\x80\r\n"), QByteArray("X \xF0\x9F\x98\x81\r\n")}) {
+            write(QStringLiteral("p/new"), text);
+            QFile::remove(path(QStringLiteral("p/a.txt")));
+            QVERIFY(QFile::rename(path(QStringLiteral("p/new")), path(QStringLiteral("p/a.txt"))));
+            QTRY_COMPARE(editor->text(), QString::fromUtf8(text).replace(QStringLiteral("\r\n"), QStringLiteral("\n")));
+        }
+        editor->selectAll();
+        editor->insertPlainText(QStringLiteral("mine\n"));
+
+        // With changes here nothing is replaced on either side without asking.
+        write(QStringLiteral("p/a.txt"), "theirs\n");
+        QTRY_VERIFY(!notice->isHidden());
+        QCOMPARE(editor->text(), QStringLiteral("mine\n"));
+        window.openFile(path(QStringLiteral("p/b.txt")));
+        QVERIFY(notice->isHidden()); // it is about the other file
+        window.openFile(path(QStringLiteral("p/a.txt")));
+        QVERIFY(!notice->isHidden());
+        answer(QMessageBox::Cancel);
+        trigger(window, QStringLiteral("Save"));
+        QCOMPARE(read(QStringLiteral("p/a.txt")), QByteArray("theirs\n"));
+        QVERIFY(editor->document()->isModified());
+        press(QStringLiteral("Reload"));
+        QCOMPARE(editor->text(), QStringLiteral("theirs\n"));
+        QVERIFY(notice->isHidden());
+
+        editor->undo();
+        QCOMPARE(editor->text(), QStringLiteral("mine\n"));
+        write(QStringLiteral("p/a.txt"), "again\n");
+        QTRY_VERIFY(!notice->isHidden());
+        press(QStringLiteral("Keep Mine"));
+        QVERIFY(notice->isHidden());
+        trigger(window, QStringLiteral("Save")); // does not ask again
+        QCOMPARE(read(QStringLiteral("p/a.txt")), QByteArray("mine\n"));
+
+        // Saved at once, before the change was even noticed.
+        editor->insertPlainText(QStringLiteral("more "));
+        write(QStringLiteral("p/a.txt"), "quick\n");
+        answer(QMessageBox::Save);
+        trigger(window, QStringLiteral("Save"));
+        QVERIFY(read(QStringLiteral("p/a.txt")).contains("more"));
+
+        // The same text from another program is not a conflict.
+        editor->insertPlainText(QStringLiteral("same "));
+        write(QStringLiteral("p/a.txt"), editor->text().toUtf8());
+        QTRY_VERIFY(!editor->document()->isModified());
+        QVERIFY(notice->isHidden());
+
+        QFile::remove(path(QStringLiteral("p/a.txt")));
+        QTRY_VERIFY(!notice->isHidden());
+        press(QStringLiteral("Save Again"));
+        QVERIFY(QFileInfo::exists(path(QStringLiteral("p/a.txt"))));
+        QVERIFY(notice->isHidden());
+        QFile::remove(path(QStringLiteral("p/a.txt")));
+        QTRY_VERIFY(!notice->isHidden());
+        press(QStringLiteral("Close"));
+        QCOMPARE(window.currentEditor()->path(), path(QStringLiteral("p/b.txt")));
+        QVERIFY(notice->isHidden());
+        window.close();
+    }
+
+    void autoSaveKeepsOtherChanges()
+    {
+        write(QStringLiteral("p/a.txt"), "one\n");
+        Settings::setConfigValue(QStringLiteral("autoSave"), true);
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.openProject(path(QStringLiteral("p")));
+        CodeEditor *editor = window.openFile(path(QStringLiteral("p/a.txt")));
+        editor->insertPlainText(QStringLiteral("mine "));
+        write(QStringLiteral("p/a.txt"), "theirs\n");
+        QTest::qWait(5500);
+        QCOMPARE(read(QStringLiteral("p/a.txt")), QByteArray("theirs\n"));
+        QVERIFY(editor->document()->isModified());
+        answer(QMessageBox::Discard);
+        window.close();
+    }
+
+    void quickOpen()
+    {
+        QCOMPARE(fileScore(QStringLiteral("main"), QStringLiteral("lib/main.dart")), 0);
+        QCOMPARE(fileScore(QStringLiteral("DART"), QStringLiteral("lib/main.dart")), 1);
+        QCOMPARE(fileScore(QStringLiteral("lib/m"), QStringLiteral("lib/main.dart")), 2);
+        QCOMPARE(fileScore(QStringLiteral("mdt"), QStringLiteral("lib/main.dart")), 3);
+        QCOMPARE(fileScore(QStringLiteral("lmd"), QStringLiteral("lib/main.dart")), 4);
+        QCOMPARE(fileScore(QStringLiteral("xyz"), QStringLiteral("lib/main.dart")), -1);
+
+        write(QStringLiteral("p/lib/main.txt"), "1\n2\n3\n");
+        write(QStringLiteral("p/lib/domain.txt"));
+        write(QStringLiteral("p/other.txt"), "1\n2\n");
+        write(QStringLiteral("p/node_modules/main.txt"));
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.show();
+        window.activateWindow();
+        window.openProject(path(QStringLiteral("p")));
+        window.openFile(path(QStringLiteral("p/lib/domain.txt")));
+        window.openFile(path(QStringLiteral("p/other.txt")));
+        auto *box = window.findChild<QuickOpen *>();
+        auto *query = box->findChild<QLineEdit *>();
+        auto *list = box->findChild<PopupList *>();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        const auto open = [&] { trigger(window, QStringLiteral("Go to File…")); };
+
+        open();
+        QVERIFY(box->isVisible() && query->hasFocus());
+        QCOMPARE(list->texts(), QStringList({"domain.txt", "main.txt", "other.txt"})); // the other open one first
+        QTest::keyClicks(query, QStringLiteral("main"));
+        QCOMPARE(list->texts(), QStringList({"main.txt", "domain.txt"}));
+        QTest::keyClicks(query, QStringLiteral(":3"));
+        QTest::keyClick(query, Qt::Key_Return);
+        QVERIFY(!box->isVisible());
+        QCOMPARE(window.currentEditor()->path(), path(QStringLiteral("p/lib/main.txt")));
+        QCOMPARE(window.currentEditor()->cursorPosition(), QPoint(0, 2));
+
+        open();
+        QTest::keyClicks(query, QStringLiteral(":2"));
+        QTest::keyClick(query, Qt::Key_Return);
+        QCOMPARE(window.currentEditor()->cursorPosition(), QPoint(0, 1));
+        open();
+        QTest::keyClicks(query, QStringLiteral("nothing"));
+        QTest::keyClick(query, Qt::Key_Return);
+        QVERIFY(box->isVisible());
+        QTest::keyClick(query, Qt::Key_Escape);
+        QVERIFY(!box->isVisible());
+        QVERIFY(window.currentEditor()->hasFocus());
+        window.close();
     }
 
     void typescriptServer()

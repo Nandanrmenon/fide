@@ -1,10 +1,13 @@
 #pragma once
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <QPointer>
 #include <QTextCursor>
 #include <QTimer>
+
+#include <functional>
 
 class CodeEditor;
 class LspClient;
@@ -43,8 +46,21 @@ public:
     void triggerCompletion();
     void goToDefinition() { goToDefinition(-1); }
     void triggerCodeActions();
+    void findReferences();
+    // Asks for the new name.
+    void renameSymbol();
+
+    bool canFormat() const;
+    void format() { format({}); }
+    // Formats the selection or else the file. Calls done once, also if that failed or took too long.
+    void format(std::function<void()> done);
 
 signals:
+    // Nothing came of what the user asked for.
+    void message(const QString &text);
+    void referencesFound(const QString &name, const QJsonArray &locations);
+    // All places of a name are to be changed.
+    void renameRequested(const QJsonObject &workspaceEdit);
     void locationRequested(const QString &path, QPoint position);
     void editRequested(const QJsonObject &workspaceEdit);
 
@@ -67,6 +83,8 @@ private:
     void requestSignature(QPoint position, const QString &before);
     void showHover(const QHelpEvent *event);
     void goToDefinition(int documentPosition);
+    void askForName(QPoint position, const QString &name);
+    QString wordAtCursor() const;
     void runCodeAction(const QJsonObject &action);
     int wordPositionAt(QPoint viewportPoint) const;
 

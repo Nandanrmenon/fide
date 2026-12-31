@@ -38,6 +38,8 @@ QJsonObject pluginState();
 void setPluginState(const QString &key, const QJsonValue &value);
 Editor editor();
 bool autoSave();
+bool formatOnSave();
+void setFormatOnSave(bool on);
 
 // "system", "light" or "dark".
 QString colorScheme();

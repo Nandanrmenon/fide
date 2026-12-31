@@ -23,6 +23,16 @@ public:
     bool load(QString *error);
     bool save(QString *error);
 
+    // What another program did to the file since it was loaded or saved.
+    enum class Disk { Same, Changed, Gone };
+    Disk disk() const { return m_disk; }
+    // Looks at the file again.
+    Disk checkDisk();
+    // Takes over the text on disk. The cursor stays where it is, and it can be undone.
+    bool reload(QString *error);
+    // Keeps the text here, so that saving replaces what is on disk now.
+    void keepText();
+
     // The text exactly as typed. toPlainText() would turn non-breaking spaces into spaces.
     QString text() const;
     // Line and column of the cursor, both from 0.
@@ -73,7 +83,8 @@ private:
 
     const QString m_path;
     Language m_language;
-    TextFile m_file;
+    TextFile m_file; // without its text
+    Disk m_disk = Disk::Same;
     Settings::Editor m_settings;
     Highlighter *m_highlighter;
     QWidget *m_gutter;

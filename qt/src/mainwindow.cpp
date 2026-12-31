@@ -14,16 +14,19 @@
 #include "pluginsdialog.h"
 #include "preferencesdialog.h"
 #include "project.h"
+#include "quickopen.h"
 #include "runcontroller.h"
 #include "searchpanel.h"
 #include "settings.h"
 #include "sidepanel.h"
+#include "textfile.h"
 #include "welcomewindow.h"
 
 #include <QApplication>
 #include <QCloseEvent>
 #include <QDir>
 #include <QFileDialog>
+#include <QFileSystemWatcher>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
@@ -59,11 +62,13 @@ QList<MainWindow *> mainWindows()
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
-    : QMainWindow(parent), m_suggestion(new QFrame), m_suggestionText(new QLabel), m_tree(new FileTree), m_tabs(new QTabWidget), m_sidebar(new QTabWidget),
+    : QMainWindow(parent), m_suggestion(new QFrame), m_suggestionText(new QLabel), m_notice(new QFrame), m_noticeText(new QLabel),
+      m_noticeReload(new QPushButton), m_noticeKeep(new QPushButton), m_watcher(new QFileSystemWatcher(this)), m_tree(new FileTree), m_tabs(new QTabWidget), m_sidebar(new QTabWidget),
       m_git(new GitPanel), m_search(new SearchPanel), m_findBar(new FindBar), m_run(new RunController(this)),
       m_side(new SidePanel),
       m_console(new OutputView(true)), m_output(new OutputView(false)), m_position(new QLabel),
       m_serverStatus(new QLabel), m_problemsButton(new QToolButton), m_problems(new QTreeWidget),
+      m_references(new QTreeWidget), m_quickOpen(new QuickOpen(this)),
       m_panel(new QTabWidget)
 {
     setAttribute(Qt::WA_DeleteOnClose);
@@ -82,6 +87,45 @@ MainWindow::MainWindow(QWidget *parent)
         if (CodeEditor *editor = currentEditor())
             editor->setFocus();
         suggestPlugins();
+        updateNotice();
+    });
+
+    m_notice->setObjectName(QStringLiteral("notice"));
+    m_notice->setAutoFillBackground(true);
+    m_notice->setBackgroundRole(QPalette::AlternateBase);
+    auto *noticeRow = new QHBoxLayout(m_notice);
+    noticeRow->setContentsMargins(12, 6, 12, 6);
+    m_noticeText->setWordWrap(true);
+    m_noticeText->setTextFormat(Qt::PlainText);
+    noticeRow->addWidget(m_noticeText, 1);
+    noticeRow->addWidget(m_noticeReload);
+    noticeRow->addWidget(m_noticeKeep);
+    m_notice->hide();
+    connect(m_noticeReload, &QPushButton::clicked, this, [this] {
+        CodeEditor *editor = currentEditor();
+        if (editor && editor->disk() == CodeEditor::Disk::Gone)
+            closeEditor(editor);
+        else if (editor)
+            reload(editor);
+    });
+    connect(m_noticeKeep, &QPushButton::clicked, this, [this] {
+        CodeEditor *editor = currentEditor();
+        if (editor && editor->disk() == CodeEditor::Disk::Gone)
+            save(editor);
+        else if (editor)
+            editor->keepText();
+        updateNotice();
+    });
+    m_checkFiles.setSingleShot(true);
+    m_checkFiles.setInterval(200); // many programs write a file in several steps
+    connect(&m_checkFiles, &QTimer::timeout, this, &MainWindow::checkFiles);
+    connect(m_watcher, &QFileSystemWatcher::fileChanged, &m_checkFiles, qOverload<>(&QTimer::start));
+    connect(m_quickOpen, &QuickOpen::chosen, this, [this](const QString &path, int line) {
+        CodeEditor *editor = path.isEmpty() ? currentEditor() : openFile(path);
+        if (editor && line >= 0)
+            editor->setCursorPosition({0, line});
+        if (editor)
+            editor->setFocus();
     });
 
     m_suggestion->setObjectName(QStringLiteral("suggestion"));
@@ -128,11 +172,22 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_problems, &QTreeWidget::itemActivated, this, [this](const QTreeWidgetItem *item) {
         openLocation(item->data(0, Qt::UserRole).toString(), item->data(1, Qt::UserRole).toPoint());
     });
+    m_references->setObjectName(QStringLiteral("references"));
+    m_references->setHeaderHidden(true);
+    m_references->setUniformRowHeights(true);
+    m_references->setFrameShape(QFrame::NoFrame);
+    const auto openReference = [this](const QTreeWidgetItem *item) {
+        if (item->parent())
+            openLocation(item->parent()->data(0, Qt::UserRole).toString(), item->data(0, Qt::UserRole).toPoint());
+    };
+    connect(m_references, &QTreeWidget::itemActivated, this, openReference);
+    connect(m_references, &QTreeWidget::itemClicked, this, openReference);
     m_panel->setDocumentMode(true);
     m_console->setObjectName(QStringLiteral("console"));
     m_panel->addTab(m_console, tr("Console"));
     m_panel->addTab(m_output, tr("Output"));
     m_panel->addTab(m_problems, tr("Problems"));
+    m_panel->addTab(m_references, tr("References"));
     m_panel->hide();
 
     auto *editorColumn = new QWidget;
@@ -140,6 +195,7 @@ MainWindow::MainWindow(QWidget *parent)
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(0);
     column->addWidget(m_suggestion);
+    column->addWidget(m_notice);
     column->addWidget(m_findBar);
     column->addWidget(m_tabs);
     auto *editorArea = new QSplitter(Qt::Vertical);
@@ -272,10 +328,11 @@ void MainWindow::createMenus()
         if (!path.isEmpty())
             openProject(path);
     });
+    add(file, tr("Go to File…"), key(Qt::Key_P), [this] { quickOpen(); });
     m_recentMenu = file->addMenu(tr("Recent Projects"));
     connect(m_recentMenu, &QMenu::aboutToShow, this, &MainWindow::fillRecentMenu);
     file->addSeparator();
-    m_editorActions << add(file, tr("Save"), key(Qt::Key_S), [this] { save(currentEditor()); });
+    m_editorActions << add(file, tr("Save"), key(Qt::Key_S), [this] { saveCurrent(); });
     m_editorActions << add(file, tr("Save All"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_S),
                            [this] { saveAll(); });
     m_editorActions << add(file, tr("Close Tab"), key(Qt::Key_W), [this] { closeEditor(currentEditor()); });
@@ -333,6 +390,15 @@ void MainWindow::createMenus()
 #endif
     service(tr("Trigger Completion"), completionKey, &Intellisense::triggerCompletion);
     service(tr("Go to Definition"), QKeySequence(Qt::Key_F12), &Intellisense::goToDefinition);
+    service(tr("Find References"), QKeySequence(Qt::SHIFT | Qt::Key_F12), &Intellisense::findReferences);
+    m_serverActions << add(code, tr("Rename Symbol…"), QKeySequence(Qt::Key_F2), [this] {
+        // The same key renames a file in the tree.
+        if (const QString path = m_tree->selectedPath(); m_tree->isAncestorOf(QApplication::focusWidget()) && !path.isEmpty())
+            renameItem(path);
+        else if (Intellisense *current = intellisense(currentEditor()))
+            current->renameSymbol();
+    });
+    service(tr("Format"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I), &Intellisense::format);
     service(tr("Code Actions…"), key(Qt::Key_Period), &Intellisense::triggerCodeActions);
     m_editorActions << add(code, tr("Toggle Comment"), key(Qt::Key_Slash), [this] {
         if (CodeEditor *editor = currentEditor())
@@ -518,6 +584,7 @@ void MainWindow::refreshProject()
         return;
     m_tree->refresh();
     m_git->refresh();
+    m_checkFiles.start();
     m_run->setProject(Project::detect(m_project));
     suggestPlugins();
 }
@@ -620,7 +687,71 @@ void MainWindow::changeEvent(QEvent *event)
     if (event->type() == QEvent::ActivationChange && isActiveWindow() && !m_project.isEmpty()) {
         m_tree->refresh();
         m_git->refresh();
+        m_checkFiles.start();
     }
+}
+
+// ---- Files changed by other programs ----
+
+void MainWindow::watchFiles()
+{
+    // A file that is replaced, as most programs do to save, is not watched any longer.
+    QStringList wanted, extra = m_watcher->files();
+    for (const CodeEditor *editor : editors())
+        if (!extra.removeOne(editor->path()) && QFileInfo::exists(editor->path()))
+            wanted << editor->path();
+    if (!extra.isEmpty())
+        m_watcher->removePaths(extra);
+    if (!wanted.isEmpty())
+        m_watcher->addPaths(wanted);
+}
+
+void MainWindow::unwatch(const QString &path)
+{
+    for (const QString &file : m_watcher->files())
+        if (isWithin(file, path))
+            m_watcher->removePath(file);
+}
+
+void MainWindow::checkFiles()
+{
+    watchFiles(); // first, so that nothing is missed in between
+    for (CodeEditor *editor : editors()) {
+        QString error; // shown if the user asks for it
+        if (editor->checkDisk() != CodeEditor::Disk::Changed || editor->document()->isModified() || !editor->reload(&error))
+            continue;
+        if (Intellisense *service = intellisense(editor))
+            service->saved();
+        if (QFileInfo(editor->path()).path() == m_project)
+            m_run->setProject(Project::detect(m_project));
+    }
+    updateNotice();
+}
+
+void MainWindow::reload(CodeEditor *editor)
+{
+    QString error;
+    if (!editor->reload(&error))
+        showError(tr("Could not open %1").arg(QFileInfo(editor->path()).fileName()), error);
+    else if (Intellisense *service = intellisense(editor))
+        service->saved();
+    updateNotice();
+}
+
+void MainWindow::updateNotice()
+{
+    const CodeEditor *editor = currentEditor();
+    m_notice->setHidden(!editor || editor->disk() == CodeEditor::Disk::Same);
+    if (m_notice->isHidden())
+        return;
+    const QString name = QFileInfo(editor->path()).fileName();
+    const bool gone = editor->disk() == CodeEditor::Disk::Gone;
+    m_noticeText->setText(gone ? tr("%1 was deleted or moved by another program.").arg(name)
+                               : tr("%1 was changed by another program, and you have unsaved changes to it.").arg(name));
+    m_noticeReload->setText(gone ? tr("Close") : tr("Reload"));
+    m_noticeReload->setToolTip(gone ? QString() : tr("Replaces your changes. Undo brings them back."));
+    m_noticeKeep->setText(gone ? tr("Save Again") : tr("Keep Mine"));
+    m_noticeKeep->setToolTip(gone ? QString() : tr("Saving then replaces the other changes."));
 }
 
 // ---- Editors ----
@@ -673,6 +804,7 @@ CodeEditor *MainWindow::openFile(const QString &path)
     m_tabs->setTabToolTip(index, QDir::toNativeSeparators(path));
     updateTab(editor);
     m_tabs->setCurrentIndex(index);
+    watchFiles();
     return editor;
 }
 
@@ -684,6 +816,9 @@ void MainWindow::setUpIntellisense(CodeEditor *editor)
     auto *service = new Intellisense(editor);
     connect(service, &Intellisense::locationRequested, this, &MainWindow::openLocation);
     connect(service, &Intellisense::editRequested, this, &MainWindow::applyWorkspaceEdit);
+    connect(service, &Intellisense::renameRequested, this, &MainWindow::renameEverywhere);
+    connect(service, &Intellisense::referencesFound, this, &MainWindow::showReferences);
+    connect(service, &Intellisense::message, this, [this](const QString &text) { statusBar()->showMessage(text, 6000); });
 }
 
 void MainWindow::updateTab(CodeEditor *editor)
@@ -719,8 +854,31 @@ bool MainWindow::save(CodeEditor *editor, bool automatic)
 {
     if (!editor)
         return true;
+    const CodeEditor::Disk disk = editor->checkDisk();
+    if (automatic && disk != CodeEditor::Disk::Same) {
+        updateNotice();
+        return false; // the user decides
+    }
+    if (disk == CodeEditor::Disk::Changed) {
+        const QString name = QFileInfo(editor->path()).fileName();
+        QMessageBox box(QMessageBox::Warning, tr("File changed"),
+                        tr("%1 was changed by another program since you opened it.\n\n"
+                           "Replace those changes with your text, or reload the file and lose yours?").arg(name),
+                        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);
+        box.button(QMessageBox::Save)->setText(tr("Replace"));
+        box.button(QMessageBox::Discard)->setText(tr("Reload"));
+        box.setDefaultButton(QMessageBox::Cancel);
+        const int choice = box.exec();
+        if (choice == QMessageBox::Discard)
+            reload(editor);
+        updateNotice();
+        if (choice != QMessageBox::Save)
+            return choice == QMessageBox::Discard && editor->disk() == CodeEditor::Disk::Same;
+    }
     QString error;
     if (editor->save(&error)) {
+        updateNotice();
+        watchFiles();
         if (Intellisense *service = intellisense(editor))
             service->saved();
         if (!automatic)
@@ -738,6 +896,16 @@ bool MainWindow::save(CodeEditor *editor, bool automatic)
     else
         showError(title, error);
     return false;
+}
+
+void MainWindow::saveCurrent()
+{
+    CodeEditor *editor = currentEditor();
+    Intellisense *service = intellisense(editor);
+    if (Settings::formatOnSave() && service && service->canFormat())
+        service->format([this, editor] { save(editor); }); // not called if the editor is gone
+    else
+        save(editor);
 }
 
 void MainWindow::saveAll()
@@ -790,6 +958,7 @@ void MainWindow::removeEditor(CodeEditor *editor)
         service->setClient(nullptr);
     m_tabs->removeTab(m_tabs->indexOf(editor));
     editor->deleteLater();
+    watchFiles();
 }
 
 Intellisense *MainWindow::intellisense(const CodeEditor *editor)
@@ -966,6 +1135,58 @@ bool MainWindow::applyWorkspaceEdit(const QJsonObject &edit)
     return true;
 }
 
+void MainWindow::renameEverywhere(const QJsonObject &edit)
+{
+    const int files = int(edit[u"documentChanges"].isArray() ? edit[u"documentChanges"].toArray().size()
+                                                             : edit[u"changes"].toObject().size());
+    if (applyWorkspaceEdit(edit))
+        statusBar()->showMessage(tr("Renamed in %1 files, which are not saved yet").arg(files), 10000);
+    else
+        showError(tr("Rename Symbol"), tr("Not all of the files could be changed, so nothing was renamed."));
+}
+
+void MainWindow::showReferences(const QString &name, const QJsonArray &locations)
+{
+    m_references->clear();
+    const QDir root(m_project);
+    QMap<QString, QList<QPoint>> files;
+    for (const QJsonValue &location : locations)
+        files[Lsp::pathFromUri(location[u"uri"].toString())] << Lsp::toPoint(location[u"range"][u"start"]);
+    for (auto it = files.begin(); it != files.end(); ++it) {
+        QString text;
+        if (const CodeEditor *editor = editorFor(it.key())) {
+            text = editor->text();
+        } else {
+            TextFile file;
+            QString error;
+            if (TextFile::load(it.key(), &file, &error))
+                text = file.text;
+        }
+        const QStringList lines = text.split(u'\n');
+        auto *parent = new QTreeWidgetItem(m_references, {QStringLiteral("%1  (%2)").arg(root.relativeFilePath(it.key())).arg(it->size())});
+        parent->setData(0, Qt::UserRole, it.key());
+        std::sort(it->begin(), it->end(), [](QPoint a, QPoint b) { return a.y() != b.y() ? a.y() < b.y() : a.x() < b.x(); });
+        for (const QPoint &point : std::as_const(*it)) {
+            auto *item = new QTreeWidgetItem(
+                parent, {QStringLiteral("%1: %2").arg(point.y() + 1).arg(lines.value(point.y()).trimmed().left(200))});
+            item->setData(0, Qt::UserRole, point);
+        }
+        parent->setExpanded(true);
+    }
+    showPanel(m_references);
+    statusBar()->showMessage(tr("%1 references to %2 in %3 files").arg(locations.size()).arg(name).arg(files.size()), 6000);
+}
+
+void MainWindow::quickOpen()
+{
+    // The other open files first, so that Return goes back and forth between two.
+    QStringList first;
+    for (const CodeEditor *editor : editors())
+        if (editor != currentEditor())
+            first << editor->path();
+    m_quickOpen->open(m_project, first);
+}
+
 void MainWindow::showProblems()
 {
     m_problems->clear();
@@ -1071,7 +1292,9 @@ void MainWindow::renameItem(const QString &path)
             affected << editor;
     if (!confirmUnsaved(affected))
         return;
+    unwatch(path);
     if (!QDir().rename(path, target)) {
+        watchFiles();
         showError(tr("Rename"), tr("%1 could not be renamed.").arg(info.fileName()));
         return;
     }
@@ -1094,8 +1317,10 @@ void MainWindow::deleteItem(const QString &path)
                               QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
         != QMessageBox::Yes)
         return;
+    unwatch(path);
     QFile file(path);
     if (!file.moveToTrash()) {
+        watchFiles();
         showError(tr("Delete"), tr("%1 could not be moved to the trash.").arg(name));
         return;
     }

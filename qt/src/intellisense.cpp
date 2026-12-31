@@ -5,14 +5,17 @@
 #include "popuplist.h"
 
 #include <QHelpEvent>
+#include <QInputDialog>
 #include <QJsonArray>
 #include <QLabel>
 #include <QRegularExpression>
+#include <QScrollBar>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QToolTip>
 
 #include <functional>
+#include <memory>
 
 namespace {
 
@@ -606,6 +609,149 @@ void Intellisense::goToDefinition(int documentPosition)
                                   Lsp::pathFromUri(uri),
                                   Lsp::toPoint(location[link ? u"targetSelectionRange" : u"range"][u"start"]));
                       });
+}
+
+QString Intellisense::wordAtCursor() const
+{
+    const QTextCursor cursor = m_editor->textCursor();
+    const QString line = cursor.block().text();
+    const int start = wordStart(line.left(cursor.positionInBlock()));
+    qsizetype end = cursor.positionInBlock();
+    while (end < line.size() && isWord(line[end]))
+        ++end;
+    return line.mid(start, end - start);
+}
+
+void Intellisense::findReferences()
+{
+    if (!isReady() || !m_client->supports(u"referencesProvider")) {
+        emit message(tr("The language server cannot find references"));
+        return;
+    }
+    flush();
+    QJsonObject params = positionParams(m_editor->cursorPosition());
+    params[u"context"] = QJsonObject{{QStringLiteral("includeDeclaration"), true}};
+    m_client->request(QStringLiteral("textDocument/references"), params, this,
+                      [this, name = wordAtCursor()](const QJsonValue &result) {
+                          if (result.toArray().isEmpty())
+                              emit message(tr("No references found"));
+                          else
+                              emit referencesFound(name, result.toArray());
+                      });
+}
+
+void Intellisense::renameSymbol()
+{
+    if (!isReady() || !m_client->supports(u"renameProvider")) {
+        emit message(tr("The language server cannot rename"));
+        return;
+    }
+    flush();
+    const QPoint position = m_editor->cursorPosition();
+    const QString word = wordAtCursor();
+    if (!m_client->canPrepareRename()) {
+        if (!word.isEmpty())
+            askForName(position, word);
+        return;
+    }
+    m_client->request(QStringLiteral("textDocument/prepareRename"), positionParams(position), this,
+                      [this, position, word](const QJsonValue &result) {
+                          if (!result.isObject()) {
+                              emit message(tr("This cannot be renamed"));
+                              return;
+                          }
+                          const QJsonValue range = result[u"range"].isObject() ? result[u"range"] : result;
+                          QString name = result[u"placeholder"].toString();
+                          if (name.isEmpty() && range[u"start"].isObject()) {
+                              const int start = m_editor->positionAt(Lsp::toPoint(range[u"start"]));
+                              name = m_editor->text().mid(start, m_editor->positionAt(Lsp::toPoint(range[u"end"])) - start);
+                          }
+                          askForName(position, name.isEmpty() ? word : name);
+                      });
+}
+
+void Intellisense::askForName(QPoint position, const QString &name)
+{
+    // Not exec(): the window stays alive, and the file may be closed or its server end meanwhile.
+    auto *dialog = new QInputDialog(m_editor->window());
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::WindowModal);
+    dialog->setWindowTitle(tr("Rename Symbol"));
+    dialog->setLabelText(tr("New name:"));
+    dialog->setTextValue(name);
+    connect(dialog, &QInputDialog::textValueSelected, this, [this, position, name](const QString &value) {
+        const QString newName = value.trimmed();
+        if (newName.isEmpty() || newName == name || !isReady())
+            return;
+        flush();
+        QJsonObject params = positionParams(position);
+        params[u"newName"] = newName;
+        m_client->request(QStringLiteral("textDocument/rename"), params, this,
+                          [this, version = m_version](const QJsonValue &result) {
+                              if (m_dirty || version != m_version)
+                                  emit message(tr("Nothing was renamed, because the text changed meanwhile"));
+                              else if (!result.isObject())
+                                  emit message(tr("The language server did not accept that name"));
+                              else
+                                  emit renameRequested(result.toObject());
+                          });
+    });
+    dialog->open();
+}
+
+bool Intellisense::canFormat() const
+{
+    return isReady() && m_client->supports(u"documentFormattingProvider");
+}
+
+void Intellisense::format(std::function<void()> done)
+{
+    // Exactly one of the answer and the timer gets to finish.
+    const auto finished = std::make_shared<bool>(false);
+    const auto finish = [finished, done] {
+        if (*finished)
+            return false;
+        *finished = true;
+        if (done)
+            done();
+        return true;
+    };
+    if (!canFormat()) {
+        if (!done)
+            emit message(tr("The language server cannot format this file"));
+        finish();
+        return;
+    }
+    flush();
+    const Settings::Editor settings = Settings::editor();
+    QJsonObject params = documentParams();
+    params[u"options"] = QJsonObject{{QStringLiteral("tabSize"), settings.tabWidth},
+                                     {QStringLiteral("insertSpaces"), settings.insertSpaces}};
+    const QTextCursor cursor = m_editor->textCursor();
+    // Saving formats the whole file, whatever is selected.
+    const bool range = !done && cursor.hasSelection() && m_client->supports(u"documentRangeFormattingProvider");
+    if (range)
+        params[u"range"] = QJsonObject{{QStringLiteral("start"), Lsp::toJson(m_editor->pointAt(cursor.selectionStart()))},
+                                       {QStringLiteral("end"), Lsp::toJson(m_editor->pointAt(cursor.selectionEnd()))}};
+    m_client->request(range ? QStringLiteral("textDocument/rangeFormatting") : QStringLiteral("textDocument/formatting"),
+                      params, this, [this, finished, finish, version = m_version](const QJsonValue &result) {
+                          if (*finished)
+                              return;
+                          if (!m_dirty && version == m_version) { // else it is for an older text
+                              // Some servers replace the whole text, which would move the cursor.
+                              const QPoint position = m_editor->cursorPosition();
+                              const int scrolled = m_editor->verticalScrollBar()->value();
+                              const QJsonArray edits = result.toArray();
+                              if (!edits.isEmpty())
+                                  m_editor->applyEdits(edits);
+                              if (edits.size() == 1) {
+                                  m_editor->setCursorPosition(position);
+                                  m_editor->verticalScrollBar()->setValue(scrolled);
+                              }
+                          }
+                          finish();
+                      });
+    QTimer::singleShot(3000, this, finish);
 }
 
 void Intellisense::triggerCodeActions()

@@ -1,9 +1,19 @@
 #include "textfile.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QFile>
 #include <QSaveFile>
 #include <QUtf8StringView>
+
+namespace {
+
+QByteArray checksumOf(const QByteArray &bytes)
+{
+    return QCryptographicHash::hash(bytes, QCryptographicHash::Sha1);
+}
+
+} // namespace
 
 bool TextFile::load(const QString &path, TextFile *out, QString *error)
 {
@@ -18,6 +28,7 @@ bool TextFile::load(const QString &path, TextFile *out, QString *error)
         return false;
     }
 
+    out->checksum = checksumOf(bytes);
     out->bom = bytes.startsWith("\xEF\xBB\xBF");
     // Opening these would corrupt them on save.
     if (!QUtf8StringView(bytes).isValidUtf8() || bytes.contains('\0')) {
@@ -32,7 +43,7 @@ bool TextFile::load(const QString &path, TextFile *out, QString *error)
     return true;
 }
 
-bool TextFile::save(const QString &path, QString *error) const
+bool TextFile::save(const QString &path, QString *error)
 {
     QString content = text;
     if (crlf)
@@ -48,5 +59,6 @@ bool TextFile::save(const QString &path, QString *error) const
         *error = file.errorString();
         return false;
     }
+    checksum = checksumOf(bytes);
     return true;
 }

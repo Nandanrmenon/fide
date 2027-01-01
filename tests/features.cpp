@@ -1,3 +1,4 @@
+#include "aboutdialog.h"
 #include "accounts.h"
 #include "agents.h"
 #include "backups.h"
@@ -1776,6 +1777,37 @@ private slots:
         Plugins::install({QStringLiteral("ai-agents")});
         MainWindow::pluginsChanged();
         QVERIFY(side->isTabVisible(side->indexOf(chat)) && action->isEnabled());
+    }
+
+    void aboutFide()
+    {
+        QApplication::setApplicationVersion(QStringLiteral("1.2.3"));
+        const auto reset = qScopeGuard([] { QApplication::setApplicationVersion({}); });
+        bool seen = false;
+        // The dialog is open until this closes it.
+        const auto look = [&] {
+            auto *dialog = qobject_cast<AboutDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            seen = dialog->findChild<QLabel *>(QStringLiteral("details"))->text().contains(QStringLiteral("1.2.3"));
+            QApplication::clipboard()->clear();
+            dialog->findChild<QPushButton *>(QStringLiteral("copy"))->click();
+            dialog->reject();
+        };
+        const auto w = window();
+        QTimer::singleShot(0, this, look);
+        entry(*w, QStringLiteral("help.about"))->trigger();
+        QVERIFY(seen);
+        QCOMPARE(QApplication::clipboard()->text(), AboutDialog::details());
+        QVERIFY(AboutDialog::details().contains(QLatin1String(qVersion())));
+
+        seen = false;
+        WelcomeWindow welcome;
+        welcome.setAttribute(Qt::WA_DeleteOnClose, false);
+        welcome.show();
+        QTimer::singleShot(0, this, look);
+        welcome.findChild<QToolButton *>(QStringLiteral("about"))->click();
+        QVERIFY(seen);
     }
 
     void cloneAddresses()

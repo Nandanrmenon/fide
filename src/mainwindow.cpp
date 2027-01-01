@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include "aboutdialog.h"
 #include "backups.h"
 #include "chatpanel.h"
 #include "clonedialog.h"
@@ -809,6 +810,9 @@ void MainWindow::createMenus()
         if (panels->isEmpty())
             panels->addAction(tr("Get Panels…"), this, [this] { PluginsDialog::manage(this); });
     });
+
+    QMenu *help = menuBar()->addMenu(tr("&Help"));
+    add(help, "help.about", [this] { AboutDialog(this).exec(); })->setMenuRole(QAction::AboutRole);
 }
 
 void MainWindow::fillRecentMenu()

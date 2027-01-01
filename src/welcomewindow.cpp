@@ -1,5 +1,6 @@
 #include "welcomewindow.h"
 
+#include "aboutdialog.h"
 #include "clonedialog.h"
 #include "icons.h"
 #include "listrows.h"
@@ -96,6 +97,9 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
     auto *preferences = button(Icons::Sliders, tr("Preferences…"));
     preferences->setObjectName(QStringLiteral("preferences"));
     connect(preferences, &QToolButton::clicked, this, [this] { MainWindow::showPreferences(this); });
+    auto *about = button(Icons::Info, tr("About Fide"));
+    about->setObjectName(QStringLiteral("about"));
+    connect(about, &QToolButton::clicked, this, [this] { AboutDialog(this).exec(); });
     actions->addStretch(1);
 
     connect(new QShortcut(Shortcuts::keys(QStringLiteral("edit.preferences")), this), &QShortcut::activated, preferences,

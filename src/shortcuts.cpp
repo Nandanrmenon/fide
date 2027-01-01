@@ -143,6 +143,9 @@ QList<Shortcuts::Command> makeCommands()
     add("view.zoomOut", tr("Smaller Text"), C | Qt::Key_Minus);
     add("view.zoomReset", tr("Normal Text Size"), C | Qt::Key_0);
 
+    group = tr("Help");
+    add("help.about", tr("About Fide"));
+
     group = tr("Markdown");
     add("markdown.bold", tr("Bold"), C | Qt::Key_B);
     add("markdown.italic", tr("Italic"), C | Qt::Key_I);

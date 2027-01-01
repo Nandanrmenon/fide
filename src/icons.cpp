@@ -256,6 +256,12 @@ QIcon Icons::get(Shape shape)
             painter.drawPath(back);
             break;
         }
+        case Info:
+            painter.setPen(line(gray));
+            painter.drawEllipse(QPointF(8, 8), 6, 6);
+            painter.drawLine(QPointF(8, 7.5), QPointF(8, 11));
+            painter.drawPoint(QPointF(8, 5.2));
+            break;
         case Chat: {
             QPainterPath bubble;
             bubble.moveTo(5, 11.3);

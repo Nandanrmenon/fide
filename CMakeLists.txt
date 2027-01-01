@@ -12,6 +12,7 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Network Widgets Svg)
 qt_standard_project_setup()
 
 qt_add_library(fidecore STATIC
+  src/aboutdialog.cpp src/aboutdialog.h
   src/accounts.cpp src/accounts.h
   src/acpclient.cpp src/acpclient.h
   src/agents.cpp src/agents.h

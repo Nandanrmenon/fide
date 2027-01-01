@@ -2032,7 +2032,7 @@ private slots:
         const auto saveAll = [&] {
             for (QAction *action : window.findChildren<QAction *>())
                 if (action->text() == Shortcuts::command(QStringLiteral("file.saveAll")).name)
-                    action->trigger();
+                    return action->trigger(); // it makes other actions anew
         };
         const auto shown = [&] {
             QStringList out;

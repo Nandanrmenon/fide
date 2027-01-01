@@ -243,6 +243,8 @@ QString addFile(const QString &path)
 QList<Plugin> suggestedForProject(const QString &root)
 {
     return suggest([&root](const Plugin &plugin) {
+        if (const QJsonValue when = plugin.data[u"suggestFor"]; !when.isUndefined() && Project::matches(when, root))
+            return true;
         for (const QJsonValue &project : plugin.data[u"projects"].toArray())
             if (Project::matches(project[u"when"], root))
                 return true;

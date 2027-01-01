@@ -1,0 +1,8 @@
+{
+  "id": "gitlab",
+  "name": "GitLab",
+  "version": "1.0.0",
+  "description": "Merge requests, issues and pipelines in the Git panel, and a sign-in that also works for push and pull",
+  "category": "Services",
+  "suggestFor": {"contains": {"files": [".git/config"], "pattern": "(?m)^\\s*url = \\S*\\bgitlab\\.[^/:]+(:\\d+)?[:/]"}}
+}

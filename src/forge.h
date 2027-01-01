@@ -35,6 +35,8 @@ struct Forge {
     QUrl file(const QString &commit, const QString &file, int line = -1) const;
     QUrl newRequest(const QString &branch) const;
 
+    // Whether its plugin is installed. Those that only have links need none.
+    bool isInstalled() const;
     // Its own command line program, which has the user's account. Empty if Fide knows none.
     QString program() const;
     QStringList list(View view) const;

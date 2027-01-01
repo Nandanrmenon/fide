@@ -538,7 +538,7 @@ void GitPanel::gitOnline(const QStringList &arguments, Callback callback)
 {
     const QString url = m_remotes.value(remote());
     const Forge server = Forge::parse(url);
-    if (!url.startsWith(u"https://") || !server.canSignIn())
+    if (!url.startsWith(u"https://") || !server.canSignIn() || !server.isInstalled())
         return git(arguments, std::move(callback), true);
     // What works without Fide's account stays as it is. Git's messages are not translated, so that
     // the one about a password is recognized.
@@ -685,12 +685,20 @@ void GitPanel::readRemotes()
             if (line.endsWith(u"(fetch)"))
                 m_remotes[line.section(u'\t', 0, 0)] = line.section(u'\t', 1).chopped(8);
         m_forge = Forge::parse(m_remotes.value(remote()));
-        m_service->setForge(m_forge);
-        m_service->setBranch(m_status.name);
-        m_tabs->setTabText(Service, m_forge.name());
-        m_tabs->setTabVisible(Service, m_forge.kind != Forge::None);
+        updateService();
         updateButtons();
     });
+}
+
+void GitPanel::updateService()
+{
+    const bool shown = m_forge.kind != Forge::None && m_forge.isInstalled();
+    m_service->setForge(shown ? m_forge : Forge());
+    m_service->setBranch(m_status.name);
+    m_tabs->setTabText(Service, m_forge.name());
+    if (!shown && m_tabs->currentIndex() == Service)
+        m_tabs->setCurrentIndex(Changes);
+    m_tabs->setTabVisible(Service, shown);
 }
 
 void GitPanel::readWebAddress(const QString &path, int line, std::function<void(const QUrl &)> done)
@@ -1376,6 +1384,8 @@ void GitPanel::showMore()
         menu->addAction(m_forge.kind == Forge::GitLab ? tr("New Merge Request…") : tr("New Pull Request…"), this,
                         [this] { ForgePage::openUrl(m_forge.newRequest(m_status.name)); })
             ->setEnabled(!m_status.upstream.isEmpty());
+        if (!m_forge.isInstalled())
+            menu->addAction(tr("Get the %1 Plugin…").arg(m_forge.name()), this, &GitPanel::pluginsRequested);
         menu->addSeparator();
     }
     const bool hasServer = !m_remotes.isEmpty();

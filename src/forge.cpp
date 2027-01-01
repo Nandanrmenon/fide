@@ -1,5 +1,7 @@
 #include "forge.h"
 
+#include "plugins.h"
+
 #include "accounts.h"
 #include "icons.h"
 #include "listrows.h"
@@ -59,6 +61,11 @@ Forge Forge::parse(const QString &remote)
     out.host = host + port;
     out.path = path;
     return out;
+}
+
+bool Forge::isInstalled() const
+{
+    return kind == GitHub ? Plugins::isInstalled(QStringLiteral("github")) : kind != GitLab || Plugins::isInstalled(QStringLiteral("gitlab"));
 }
 
 QString Forge::name() const

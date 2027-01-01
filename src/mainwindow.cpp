@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 
 #include "backups.h"
+#include "chatpanel.h"
 #include "codeeditor.h"
 #include "debugger.h"
 #include "debugpanel.h"
@@ -49,6 +50,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTabBar>
@@ -82,7 +84,7 @@ QList<MainWindow *> mainWindows()
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), m_suggestion(new QFrame), m_suggestionText(new QLabel), m_update(new QFrame), m_updateText(new QLabel), m_recovery(new QFrame), m_recoveryText(new QLabel), m_notice(new QFrame), m_noticeText(new QLabel),
       m_noticeReload(new QPushButton), m_noticeKeep(new QPushButton), m_watcher(new QFileSystemWatcher(this)), m_tree(new FileTree), m_tabs(new QTabWidget), m_markdownBar(new MarkdownBar),
-      m_markdownPreview(new MarkdownPreview), m_sidebar(new QTabWidget), m_outline(new Outline),
+      m_markdownPreview(new MarkdownPreview), m_sidebar(new QTabWidget), m_outline(new Outline), m_chat(new ChatPanel),
       m_git(new GitPanel), m_history(new HistoryView(this)), m_conflicts(new QFrame), m_conflictsText(new QLabel), m_resolved(new QPushButton(tr("Mark as Resolved"))), m_diff(new DiffView(this)), m_search(new SearchPanel), m_findBar(new FindBar), m_debugger(new Debugger(this)), m_run(new RunController(m_debugger, this)),
       m_side(new SidePanel),
       m_console(new OutputView(true)), m_output(new OutputView(false)), m_terminals(new TerminalPanel), m_position(new QLabel),
@@ -372,6 +374,8 @@ MainWindow::MainWindow(QWidget *parent)
     SidePanel::addIconTab(m_sidebar, m_git, Icons::get(Icons::Branch), tr("Git"));
     SidePanel::addIconTab(m_sidebar, m_search, Icons::get(Icons::Search), tr("Search"));
     m_side->addFixed(m_outline, Icons::get(Icons::List), tr("Outline"));
+    m_side->addFixed(m_chat, Icons::get(Icons::Chat), tr("Chat"));
+    setUpChat();
     connect(m_side, &QTabWidget::currentChanged, this, &MainWindow::updateOutline);
     splitter->addWidget(m_sidebar);
     splitter->addWidget(editorArea);
@@ -756,6 +760,14 @@ void MainWindow::createMenus()
     m_rightAction = side("view.rightPanel", Icons::RightPanel, m_side, QStringLiteral("rightPanel"));
     updateSides();
     add(view, "view.panel", [this] { togglePanel(); });
+    m_chatAction = add(view, "view.chat", [this] {
+        showSide(m_side);
+        if (m_side->width() < 300)
+            SidePanel::setWidthOf(m_side, 340);
+        m_side->setCurrentWidget(m_chat);
+        m_chat->activate();
+    });
+    updateServices();
     add(view, "view.terminal", [this] { toggleTerminal(); });
     add(view, "view.newTerminal", [this] {
         const bool first = !m_terminals->current();
@@ -863,6 +875,7 @@ void MainWindow::applySettings()
     }
     updateMarkdown(); // its buttons show their keys
     m_terminals->setTerminalFont(settings.font);
+    m_chat->setTerminalFont(settings.font);
     if (!Settings::autoSave())
         m_autoSave.stop();
     else if (!m_autoSave.isActive())
@@ -877,8 +890,21 @@ void MainWindow::pluginsChanged()
         window->reloadPlugins();
 }
 
+// The parts of Fide that are there only with their plugin.
+void MainWindow::updateServices()
+{
+    const bool chat = Plugins::isInstalled(QStringLiteral("ai-agents"));
+    if (!chat)
+        m_chat->newConversation(); // ends the agent
+    m_side->setTabVisible(m_side->indexOf(m_chat), chat);
+    m_chatAction->setVisible(chat);
+    m_chatAction->setEnabled(chat);
+    m_git->updateService();
+}
+
 void MainWindow::reloadPlugins()
 {
+    updateServices();
     stopServers();
     for (CodeEditor *editor : editors()) {
         editor->reloadLanguage();
@@ -979,6 +1005,7 @@ bool MainWindow::openProject(const QString &path)
     updateActions();
     m_git->setRoot(project);
     m_search->setRoot(project);
+    m_chat->setProject(project);
     const Project details = Project::detect(project);
     m_run->setProject(details);
     m_side->setProject(project);
@@ -1325,6 +1352,10 @@ CodeEditor *MainWindow::openFile(const QString &path)
         if (m_outlineEditor == editor)
             m_outline->follow(editor->cursorPosition().y());
     });
+    connect(editor, &QPlainTextEdit::selectionChanged, this, [this, editor] {
+        if (editor == currentEditor())
+            m_chat->updateContext();
+    });
     connect(editor, &CodeEditor::testRequested, this, [this, editor](const TestMark &test, bool debug) { m_run->runTest(test, editor->path(), debug); });
     connect(editor, &CodeEditor::compared, this, [this, editor] {
         findTests(editor);
@@ -1607,6 +1638,7 @@ void MainWindow::pageChanged()
     updateOutline();
     updateConflicts();
     readCommitted();
+    m_chat->updateContext();
 }
 
 void MainWindow::showPage(QWidget *page)
@@ -1756,6 +1788,59 @@ void MainWindow::showHistory(const QString &path, const QString &commit)
     group->setTabText(group->indexOf(m_history), title);
     showPage(m_history);
     m_history->show(m_git->topLevel(), path, commit);
+}
+
+void MainWindow::setUpChat()
+{
+    m_chat->context = [this] {
+        ChatPanel::Context out;
+        const CodeEditor *editor = currentEditor();
+        if (!editor || !ChatPanel::isInside(editor->path(), m_project))
+            return out;
+        out.path = editor->path();
+        const QTextCursor cursor = editor->textCursor();
+        out.firstLine = editor->pointAt(cursor.selectionStart()).y();
+        out.lastLine = editor->pointAt(cursor.selectionEnd()).y();
+        out.selection = cursor.selectedText().replace(QChar::ParagraphSeparator, u'\n');
+        return out;
+    };
+    m_chat->readFile = [this](const QString &path) -> std::optional<QString> {
+        if (const CodeEditor *editor = editorFor(path))
+            return editor->text();
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            return {};
+        return QString::fromUtf8(file.readAll());
+    };
+    m_chat->writeFile = [this](const QString &path, const QString &text) {
+        // In an editor it can be undone.
+        if (CodeEditor *editor = editorFor(path)) {
+            editor->replaceText(text);
+            return save(editor, true) ? QString() : tr("The file was changed by another program");
+        }
+        QDir().mkpath(QFileInfo(path).path());
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(text.toUtf8()) < 0 || !file.commit())
+            return file.errorString();
+        return QString();
+    };
+    connect(m_chat, &ChatPanel::fileRequested, this, [this](const QString &path, int line) {
+        if (QFileInfo(path).isFile())
+            openLocation(path, {0, line});
+    });
+    connect(m_chat, &ChatPanel::patchRequested, this, [this](const QString &title, const QString &patch) {
+        showPatchTab(title);
+        m_history->showText(m_project, patch);
+    });
+    connect(m_chat, &ChatPanel::terminalRequested, this, [this](const QString &command) {
+        showPanel(m_terminals);
+        m_terminals->open()->send(command.toUtf8() + '\r');
+        m_terminals->activate();
+    });
+    connect(m_git, &GitPanel::pluginsRequested, this, [this] { PluginsDialog::manage(this); });
+    connect(m_chat, &ChatPanel::message, this, [this](const QString &text) { statusBar()->showMessage(text, 8000); });
+    connect(m_chat, &ChatPanel::saveRequested, this, &MainWindow::saveAll);
+    connect(m_chat, &ChatPanel::filesChanged, this, &MainWindow::refreshProject);
 }
 
 void MainWindow::showPatchTab(const QString &title)

@@ -1,3 +1,4 @@
+#include "forge.h"
 #include "codeeditor.h"
 #include "diffview.h"
 #include "filetree.h"
@@ -947,10 +948,28 @@ private slots:
 
     // ---- Plugins. Tests called plugin... start without any installed. ----
 
+    void pluginsForServices()
+    {
+        const auto suggested = [this](const char *address) {
+            write(QStringLiteral("p/.git/config"), QByteArray("[core]\n\tbare = false\n[remote \"origin\"]\n\turl = ") + address + "\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n");
+            return ids(Plugins::suggestedForProject(path(QStringLiteral("p"))));
+        };
+        QCOMPARE(suggested("git@github.com:me/app.git"), QStringList({"github"}));
+        QCOMPARE(suggested("https://github.com/me/app"), QStringList({"github"}));
+        QCOMPARE(suggested("https://gitlab.com/me/app.git"), QStringList({"gitlab"}));
+        QCOMPARE(suggested("ssh://git@gitlab.example.com:2222/me/app.git"), QStringList({"gitlab"}));
+        QCOMPARE(suggested("https://example.com/me/github.git"), QStringList());
+        QVERIFY(!Forge::parse(QStringLiteral("https://github.com/me/app")).isInstalled());
+        Plugins::install({QStringLiteral("github")});
+        QVERIFY(Forge::parse(QStringLiteral("https://github.com/me/app")).isInstalled());
+        QVERIFY(!Forge::parse(QStringLiteral("https://gitlab.com/me/app")).isInstalled());
+        QCOMPARE(suggested("https://github.com/me/app"), QStringList());
+    }
+
     void pluginFilesAreValid()
     {
         const QStringList keys = {"id", "name", "version", "description", "category", "requires", "suggests", "languages", "servers", "debuggers", "tests",
-                                  "tools", "paths", "environment", "settings", "projects", "templates", "panels"};
+                                  "tools", "paths", "environment", "settings", "projects", "templates", "panels", "suggestFor"};
         const QStringList commandKeys = {"name", "command", "folder", "when", "each", "options", "devices", "controls", "ask", "preview", "before", "debug"};
         static const QRegularExpression placeholder(QStringLiteral("\\$\\{(\\w+)\\}"));
         QVERIFY(Plugins::all().size() > 30);

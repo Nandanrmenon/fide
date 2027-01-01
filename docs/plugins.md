@@ -37,6 +37,7 @@ Install your own with **Edit > Plugins… > Add from File…**. Fide copies the 
 | `id` | Required. Lower case letters, digits and dashes. |
 | `name`, `description`, `category`, `version` | Shown to the user. `name` is required; `version` is only informative. |
 | `requires` | Ids of plugins this one builds on. They are installed along with it. |
+| `suggestFor` | A [condition](#conditions). Fide offers the plugin in projects that it holds for, as it does for those in `projects`. |
 | `languages`, `servers` | File types and their language servers. |
 | `debuggers` | Debuggers for languages. |
 | `tests` | How to find single tests in a file and run them. |

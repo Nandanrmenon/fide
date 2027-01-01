@@ -10,6 +10,7 @@
 
 #include <functional>
 
+class ChatPanel;
 class CodeEditor;
 class DebugPanel;
 class Debugger;
@@ -145,6 +146,8 @@ private:
     void updateBlame();
     void updateConflicts();
     void setUpDebugger();
+    void setUpChat();
+    void updateServices();
     void findTests(CodeEditor *editor);
     void runTestAtCursor(bool debug);
     void updateUpdate();
@@ -217,6 +220,8 @@ private:
     QList<QTabWidget *> m_groups;
     QTabWidget *m_sidebar;
     Outline *m_outline;
+    ChatPanel *m_chat;
+    QAction *m_chatAction;
     QPointer<CodeEditor> m_outlineEditor; // whose symbols it shows
     QTimer m_outlineTimer;
     GitPanel *m_git;

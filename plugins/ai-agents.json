@@ -1,0 +1,7 @@
+{
+  "id": "ai-agents",
+  "name": "AI Agents",
+  "version": "1.0.0",
+  "description": "A chat with Claude Code, GitHub Copilot, Codex, Gemini, OpenCode and others, which can explain and change your project",
+  "category": "Services"
+}

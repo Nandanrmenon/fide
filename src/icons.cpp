@@ -256,6 +256,23 @@ QIcon Icons::get(Shape shape)
             painter.drawPath(back);
             break;
         }
+        case Chat: {
+            QPainterPath bubble;
+            bubble.moveTo(5, 11.3);
+            bubble.lineTo(5, 14);
+            bubble.lineTo(8, 11.3);
+            bubble.lineTo(12, 11.3);
+            bubble.quadTo(14, 11.3, 14, 9.3);
+            bubble.lineTo(14, 4.7);
+            bubble.quadTo(14, 2.7, 12, 2.7);
+            bubble.lineTo(4, 2.7);
+            bubble.quadTo(2, 2.7, 2, 4.7);
+            bubble.lineTo(2, 9.3);
+            bubble.quadTo(2, 11.3, 4, 11.3);
+            bubble.closeSubpath();
+            painter.drawPath(bubble);
+            break;
+        }
         case LeftPanel:
         case RightPanel: {
             // The side is tinted while the panel is there.

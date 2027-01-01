@@ -13,8 +13,11 @@ qt_standard_project_setup()
 
 qt_add_library(fidecore STATIC
   src/accounts.cpp src/accounts.h
+  src/acpclient.cpp src/acpclient.h
+  src/agents.cpp src/agents.h
   src/backups.cpp src/backups.h
   src/browsermodule.cpp src/browsermodule.h
+  src/chatpanel.cpp src/chatpanel.h
   src/codeeditor.cpp src/codeeditor.h
   src/dapclient.cpp src/dapclient.h
   src/debugger.cpp src/debugger.h

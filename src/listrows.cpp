@@ -182,6 +182,7 @@ QIcon categoryIcon(const QString &category)
                           : category == u"Languages" ? Icons::Code
                           : category == u"Tools" ? Icons::Wrench
                           : category == u"Panels" ? Icons::RightPanel
+                          : category == u"Services" ? Icons::Globe
                                                   : Icons::Plugins);
 }
 

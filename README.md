@@ -20,7 +20,8 @@ Fide is a simple code editor for Linux, Windows and macOS that plugins turn into
 - **Nothing gets lost:** Fide keeps a copy of unsaved text and offers it after a crash.
 - **Markdown:** a live preview next to the text, and buttons and shortcuts for formatting.
 - **Git:** see changes next to the code, choose files and commit, pull, push, discard, merge branches, make tags and solve conflicts. Stash all changes or only some files, and bring them back later. Search the history, and see who changed a line.
-- **GitHub and GitLab:** see pull requests, issues and builds in the Git panel, and open a file or commit on the website. Sign in with a code on the website, or use the program `gh` or `glab` if you have it. Push and pull can use the same sign-in. Fide keeps it in the password store of your system.
+- **GitHub and GitLab** (plugins): see pull requests, issues and builds in the Git panel, and open a file or commit on the website. Sign in with a code on the website, or use the program `gh` or `glab` if you have it. Push and pull can use the same sign-in. Fide keeps it in the password store of your system.
+- **Chat with an agent** (plugin): let Claude Code, Claude, GitHub Copilot, Codex, Gemini, OpenCode or another agent of the [Agent Client Protocol](https://agentclientprotocol.com) explain and change your project. See [below](#agents).
 - **Terminal:** your own shell in the project folder.
 - **Code help:** completion, errors, formatting, renaming, finding definitions and references, and types and parameter names shown in the code, through language servers. The other places of the name at the cursor are marked. Fide can install some of them for you.
 - **Run:** start your project or its tasks with a button. *Project > Edit Project Commands* adds your own to a `.fide.json` file.
@@ -39,12 +40,22 @@ Click left of a line number to set a breakpoint, or right-click there for a cond
 
 A program does not get what you type in the Console while it is debugged. Instead, you can enter expressions there while it is paused. Code that runs in a web browser cannot be debugged yet; use the browser's own tools for it.
 
+### Agents
+
+Install the plugin *AI Agents*, press Ctrl+Alt+I, choose an agent and write what you want. The agent sees which file is open and which lines are selected. Every change it makes is a row that shows the difference when you click it. The mode below the text says what the agent may do without asking you.
+
+- You need an account or an API key of the company behind the agent. Fide keeps keys in the password store of your system.
+- You need [Node.js](https://nodejs.org), unless the program of the agent is installed already. Fide asks before it downloads an agent.
+- An agent sends parts of your project to its company and runs with your rights. Use it with projects you trust.
+- **Claude** works in the chat with an API key or a Claude Console account. With a Claude subscription, choose *Claude Code* in the menu of agents: the program of Anthropic then runs in the same panel, and a button names the open file or the selected lines in your text. Continue your last session or choose an older one with a click.
+
 ## Plugins
 
 The base app stays small, and you add what you need in *Edit > Plugins…*. When you open a project that a plugin fits, Fide offers to install it.
 
 - **Languages:** Python, JavaScript and TypeScript, Dart, Go, Rust, C and C++, C#, Java, Kotlin, PHP, Ruby, Swift, Zig and more.
 - **Frameworks:** Flutter, React, React Native, Next.js, Vue, Svelte, Angular, Django, FastAPI, Laravel, Rails, Spring Boot and more. They come with templates for *File > New Project…*. Flutter also has devices, emulators, hot reload and hot restart.
+- **Services:** *GitHub*, *GitLab* and *AI Agents*. Fide has these features only if you install them.
 - **Panels:** the *Built-in Browser* shows your web app or Flutter DevTools next to the code, and the *Android Emulator* does the same for virtual devices.
 
 SDKs such as Flutter or Node.js are not part of the plugins. *Edit > Preferences…* shows which ones Fide found and lets you choose others.
@@ -116,6 +127,7 @@ It is large, so it is optional: choose it in the Windows installer, or install t
 | Alt+F5, Alt+F6 | Run or debug the test at the cursor |
 | F7, Shift+F7 | Next and previous change |
 | Ctrl+B | Show or hide the left panel; bold in Markdown files |
+| Ctrl+Alt+I | Chat with an agent |
 | Ctrl+Alt+B | Show or hide the right panel, with the outline |
 | Ctrl+I, Ctrl+K | Italic and link in Markdown files |
 | Ctrl+Shift+M | Show or hide the Markdown preview |

@@ -131,6 +131,7 @@ QList<Shortcuts::Command> makeCommands()
     add("view.sidebar", tr("Toggle Left Panel"), C | Qt::Key_B);
     add("view.rightPanel", tr("Toggle Right Panel"), C | A | Qt::Key_B);
     add("view.panel", tr("Toggle Bottom Panel"), C | Qt::Key_J);
+    add("view.chat", tr("Chat with an Agent"), C | A | Qt::Key_I);
     add("view.terminal", tr("Terminal"), terminal | Qt::Key_QuoteLeft);
     add("view.newTerminal", tr("New Terminal"), terminal | S | Qt::Key_QuoteLeft);
     add("view.markdown", tr("Markdown Preview"), C | S | Qt::Key_M);

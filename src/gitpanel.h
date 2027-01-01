@@ -80,6 +80,8 @@ public:
     // The same menu for every list of commits.
     void showCommitMenu(const QString &commit, QPoint position, bool otherBranches);
     const Forge &forge() const { return m_forge; }
+    // After a plugin was installed or removed.
+    void updateService();
     // Where a file is on the website; empty if it is not there.
     void readWebAddress(const QString &path, int line, std::function<void(const QUrl &)> done);
     // Answers with changesRead. The diff is empty if the file has no changes.
@@ -126,6 +128,7 @@ signals:
     void commitRequested(const QString &commit, const QString &subject);
     void patchRequested(const QString &title, const QString &patch);
     void terminalRequested(const QString &command);
+    void pluginsRequested();
     // A command is about to work with the files on disk.
     void saveRequested();
 

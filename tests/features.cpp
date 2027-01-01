@@ -1,8 +1,10 @@
 #include "accounts.h"
+#include "agents.h"
 #include "backups.h"
 #include "intellisense.h"
 #include "macstyle.h"
 #include "snippets.h"
+#include "chatpanel.h"
 #include "codeeditor.h"
 #include "commitlist.h"
 #include "debugger.h"
@@ -29,6 +31,7 @@
 #include "settings.h"
 #include "shortcuts.h"
 #include "sidepanel.h"
+#include "terminalview.h"
 #include "testfinder.h"
 #include "updates.h"
 
@@ -808,7 +811,7 @@ private slots:
                 QVERIFY(side->tabText(i).isEmpty() && !side->tabIcon(i).isNull());
                 names << side->tabToolTip(i);
             }
-        QCOMPARE(names, QStringList({"Files", "Git", "Search", "Outline"}));
+        QCOMPARE(names, QStringList({"Files", "Git", "Search", "Outline", "Chat"}));
 
         // The buttons are at both ends of the bar.
         QAction *leftAction = entry(*w, QStringLiteral("view.sidebar")), *rightAction = entry(*w, QStringLiteral("view.rightPanel"));
@@ -857,12 +860,13 @@ private slots:
         const auto w = window();
         auto *right = w->findChild<SidePanel *>();
         const int width = SidePanel::widthOf(right);
+        const int fixed = right->count();
         right->open(QStringLiteral("android-emulator"));
-        if (right->count() != 2)
+        if (right->count() == fixed)
             QSKIP("no emulator panel");
         QVERIFY(SidePanel::widthOf(right) >= 400);
-        emit right->tabCloseRequested(1);
-        QCOMPARE(right->count(), 1);
+        emit right->tabCloseRequested(fixed);
+        QCOMPARE(right->count(), fixed);
         QVERIFY(qAbs(SidePanel::widthOf(right) - width) < 20);
 
         // If the user does not want the panel, it goes away again with the page.
@@ -871,7 +875,7 @@ private slots:
         right->open(QStringLiteral("android-emulator"));
         QVERIFY(SidePanel::widthOf(right) >= 400);
         QTRY_VERIFY(action->isChecked());
-        emit right->tabCloseRequested(1);
+        emit right->tabCloseRequested(fixed);
         QVERIFY(right->isHidden());
         QTRY_VERIFY(!action->isChecked());
     }
@@ -1399,6 +1403,294 @@ private slots:
         tokens.clear();
         accounts->token(lab, [&](const QString &token) { tokens << token; });
         QCOMPARE(tokens, QStringList({QString()}));
+    }
+
+    void agentRegistry()
+    {
+        const QList<Agent> agents = Agents::parse("{\"agents\":["
+            "{\"id\":\"a\",\"name\":\"A\",\"distribution\":{\"npx\":{\"package\":\"@x/a@1.2.3\",\"args\":[\"--acp\"],\"env\":{\"K\":\"v\"}}}},"
+            "{\"id\":\"b\",\"name\":\"B\",\"distribution\":{\"npx\":{\"package\":\"--call=rm\"}}},"
+            "{\"id\":\"c\",\"name\":\"C\",\"distribution\":{\"npx\":{\"package\":\"https://example.com/c@1\"}}},"
+            "{\"id\":\"d\",\"name\":\"D\",\"distribution\":{\"binary\":{}}}]}");
+        QCOMPARE(agents.size(), 1);
+        QCOMPARE(agents[0].package, QStringLiteral("@x/a@1.2.3"));
+        QCOMPARE(agents[0].arguments, QStringList({QStringLiteral("--acp")}));
+        QCOMPARE(agents[0].variables.value(QStringLiteral("K")), QStringLiteral("v"));
+        // A subscription of Claude must not be used by other programs.
+        QVERIFY(Agents::instance()->find(QStringLiteral("claude-acp"))->arguments.contains(QStringLiteral("--hide-claude-auth")));
+    }
+
+    void chatHelpers()
+    {
+        QCOMPARE(ChatPanel::patch(QStringLiteral("a.txt"), QStringLiteral("1\n2\n3\n4\n5\n6\n"), QStringLiteral("1\n2\n3\n4\nfive\n6\n7\n")),
+                 QStringLiteral("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -2,5 +2,6 @@\n 2\n 3\n 4\n-5\n+five\n 6\n+7\n"));
+        QVERIFY(ChatPanel::patch(QStringLiteral("n"), {}, QStringLiteral("x\n")).endsWith(QStringLiteral("\n+x\n")));
+        QCOMPARE(ChatPanel::quoted({QStringLiteral("/a/b"), QStringLiteral("it's"), QStringLiteral("$(x)")}), QStringLiteral("/a/b 'it'\\''s' '$(x)'"));
+        write(QStringLiteral("p/in.txt"), "x");
+        write(QStringLiteral("other/out.txt"), "x");
+        const QString project = path(QStringLiteral("p"));
+        QVERIFY(ChatPanel::isInside(project + QStringLiteral("/in.txt"), project));
+        QVERIFY(ChatPanel::isInside(project + QStringLiteral("/new/deep.txt"), project));
+        QVERIFY(!ChatPanel::isInside(project + QStringLiteral("/../other/out.txt"), project));
+        QVERIFY(!ChatPanel::isInside(project + QStringLiteral("x/in.txt"), project));
+        QVERIFY(!ChatPanel::isInside(QStringLiteral("in.txt"), project));
+#ifndef Q_OS_WIN
+        QVERIFY(QFile::link(path(QStringLiteral("other")), project + QStringLiteral("/link")));
+        QVERIFY(!ChatPanel::isInside(project + QStringLiteral("/link/out.txt"), project));
+        QVERIFY(!ChatPanel::isInside(project + QStringLiteral("/link/new.txt"), project));
+        QVERIFY(QFile::link(path(QStringLiteral("nowhere")), project + QStringLiteral("/broken")));
+        QVERIFY(!ChatPanel::isInside(project + QStringLiteral("/broken"), project));
+#endif
+    }
+
+    void chatWithAgent()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("uses a shell script");
+#endif
+        write(QStringLiteral("p/a.txt"), "old\n");
+        write(QStringLiteral("secret.txt"), "secret\n");
+        // A stand-in for an agent, which notes what it gets.
+        write(QStringLiteral("bin/copilot"), "#!/bin/bash\n"
+            "log=\"$(dirname \"$0\")/log\"; cwd=$PWD\n"
+            "say() { printf '%s\\n' \"$1\"; }\n"
+            "update() { say '{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":'\"$1\"'}}'; }\n"
+            "echo 'not a message'\n"
+            "while read -r line; do printf '%s\\n' \"$line\" >> \"$log\"\n"
+            "id=$(printf '%s' \"$line\" | sed -n 's/^{\"id\":\\([0-9]*\\),.*/\\1/p')\n"
+            "ok() { say '{\"jsonrpc\":\"2.0\",\"id\":'$id',\"result\":'\"$1\"'}'; }\n"
+            "case \"$line\" in\n"
+            "*'\"method\":\"initialize\"'*) can='{}'; [ -e \"$(dirname \"$0\")/status\" ] && can='{\"auth\":{\"status\":{}}}'\n"
+            "  ok '{\"protocolVersion\":1,\"agentCapabilities\":'\"$can\"',\"authMethods\":[{\"id\":\"web\",\"name\":\"Log in\"}]}' ;;\n"
+            "*'\"method\":\"session/new\"'*) ok '{\"sessionId\":\"s\",\"modes\":{\"currentModeId\":\"ask\",\"availableModes\":[{\"id\":\"ask\",\"name\":\"Ask first\"},{\"id\":\"all\",\"name\":\"All\"}]}}' ;;\n"
+            "*'\"auth/status\"'*) ok '{\"state\":\"authenticated\",\"accounts\":[{\"label\":\"Old\"},{\"label\":\"Console\",\"active\":true,\"email\":\"a@example.com\"}]}' ;;\n"
+            "*'\"text\":\"wait\"'*) waiting=$id ;;\n"
+            "*'\"session/cancel\"'*) id=$waiting; ok '{\"stopReason\":\"cancelled\"}' ;;\n"
+            "*'\"text\":\"account\"'*) say '{\"jsonrpc\":\"2.0\",\"id\":'$id',\"error\":{\"code\":-32000,\"message\":\"Nobody is here\"}}' ;;\n"
+            "*'\"text\":\"crash\"'*) echo 'out of luck' >&2; exit 3 ;;\n"
+            "*'\"session/prompt\"'*)\n"
+            "  update '{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"Some **bold** \"}}'\n"
+            "  update '{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"words\"}}'\n"
+            "  update '{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"t\",\"title\":\"Edit <b>a.txt</b>\",\"kind\":\"edit\",\"status\":\"pending\",\"content\":[{\"type\":\"diff\",\"path\":\"'$cwd'/a.txt\",\"oldText\":\"old\\n\",\"newText\":\"new\\n\"}]}'\n"
+            "  say '{\"jsonrpc\":\"2.0\",\"id\":\"q\",\"method\":\"session/request_permission\",\"params\":{\"sessionId\":\"s\",\"toolCall\":{\"toolCallId\":\"t\"},\"options\":[{\"optionId\":\"y\",\"name\":\"Yes\",\"kind\":\"allow_once\"},{\"optionId\":\"n\",\"name\":\"No\",\"kind\":\"reject_once\"}]}}'\n"
+            "  read -r line; printf '%s\\n' \"$line\" >> \"$log\"\n"
+            "  for what in 'read_text_file\",\"params\":{\"path\":\"'$cwd'/a.txt\"' 'read_text_file\",\"params\":{\"path\":\"'$cwd'/../secret.txt\"' \\\n"
+            "      'write_text_file\",\"params\":{\"path\":\"'$cwd'/a.txt\",\"content\":\"new\\n\"' 'write_text_file\",\"params\":{\"path\":\"'$cwd'/sub/b.txt\",\"content\":\"b\\n\"'; do\n"
+            "    say '{\"jsonrpc\":\"2.0\",\"id\":\"f\",\"method\":\"fs/'\"$what\"'}}'; read -r line; printf '%s\\n' \"$line\" >> \"$log\"; done\n"
+            "  update '{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"t\",\"status\":\"completed\"}'\n"
+            "  ok '{\"stopReason\":\"end_turn\"}' ;;\n"
+            "*'\"id\":'*) ok '{}' ;;\nesac; done\n");
+        QFile::setPermissions(path(QStringLiteral("bin/copilot")), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QByteArray before = qgetenv("PATH");
+        qputenv("PATH", path(QStringLiteral("bin")).toUtf8() + ':' + before);
+        QHash<const char *, QByteArray> tokens;
+        for (const char *name : {"COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "COPILOT_HOME"}) {
+            tokens[name] = qgetenv(name);
+            qunsetenv(name);
+        }
+        qputenv("COPILOT_HOME", path(QStringLiteral("copilot")).toUtf8());
+        write(QStringLiteral("bin/gh"), "#!/bin/sh\nprintf 'github.com\\n  Logged in to github.com account ada-l (keyring)\\n'\n");
+        QFile::setPermissions(path(QStringLiteral("bin/gh")), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const auto restore = qScopeGuard([&] {
+            qputenv("PATH", before);
+            for (auto it = tokens.cbegin(); it != tokens.cend(); ++it)
+                it->isEmpty() ? qunsetenv(it.key()) : qputenv(it.key(), *it);
+        });
+        const auto log = [&] { return read(QStringLiteral("bin/log")); };
+
+        const auto w = window();
+        w->openFile(path(QStringLiteral("p/a.txt")));
+        auto *chat = w->findChild<ChatPanel *>();
+        const auto shows = [&](const QString &text) {
+            for (const QLabel *label : chat->findChildren<QLabel *>())
+                if (label->text().contains(text))
+                    return true;
+            return false;
+        };
+        const auto button = [&](const QString &text) -> QAbstractButton * {
+            for (QAbstractButton *one : chat->findChildren<QAbstractButton *>())
+                if (one->text() == text && !one->isHidden())
+                    return one;
+            return nullptr;
+        };
+        chat->choose(QStringLiteral("github-copilot-cli"));
+        QTRY_VERIFY(button(QStringLiteral("Ask first ▾")));
+
+        // Whose account it is: of gh, of its own sign-in, or as the agent says.
+        auto *account = chat->findChild<QLabel *>(QStringLiteral("account"));
+        QTRY_COMPARE(account->text(), QStringLiteral("Account: ada-l, signed in with the program gh"));
+        write(QStringLiteral("copilot/config.json"), "// Managed by Copilot\n{\"loggedInUsers\":[{\"host\":\"https://github.com\",\"login\":\"grace\"}]}");
+        chat->choose(QStringLiteral("github-copilot-cli"));
+        QVERIFY(account->isHidden());
+        QTRY_COMPARE(account->text(), QStringLiteral("Account: grace"));
+        write(QStringLiteral("bin/status"), "");
+        chat->choose(QStringLiteral("github-copilot-cli"));
+        QTRY_COMPARE(account->text(), QStringLiteral("Account: a@example.com (Console)"));
+
+        // What is not saved yet is, and the agent is told about the open file.
+        auto *editor = w->findChild<CodeEditor *>();
+        editor->replaceText(QStringLiteral("old\nmore\n"));
+        chat->findChild<QPlainTextEdit *>(QStringLiteral("prompt"))->setPlainText(QStringLiteral("change it"));
+        QTest::keyClick(chat->findChild<QPlainTextEdit *>(QStringLiteral("prompt")), Qt::Key_Return);
+        QTRY_VERIFY(button(QStringLiteral("Yes")));
+        QCOMPARE(read(QStringLiteral("p/a.txt")), QByteArray("old\nmore\n"));
+        QVERIFY(log().contains("\"resource_link\""));
+        QVERIFY(chat->isWorking());
+        QVERIFY(shows(QStringLiteral("Edit <b>a.txt</b>")));
+        QTRY_COMPARE(chat->findChild<ChatText *>()->toPlainText(), QStringLiteral("Some bold words"));
+        QSignalSpy patches(chat, &ChatPanel::patchRequested);
+        button(QStringLiteral("Show Changes"))->click();
+        QCOMPARE(patches.size(), 1);
+        QVERIFY(patches[0][1].toString().contains(QStringLiteral("--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,1 @@\n-old\n+new\n")));
+        button(QStringLiteral("Yes"))->click();
+        QTRY_VERIFY(!chat->isWorking());
+        QVERIFY(log().contains("\"result\":{\"outcome\":{\"optionId\":\"y\",\"outcome\":\"selected\"}}"));
+        QVERIFY(log().contains("{\"content\":\"old\\nmore\\n\"}"));
+        QVERIFY(log().contains("The file is not in the project"));
+        QVERIFY(!log().contains("secret\\n"));
+        QCOMPARE(read(QStringLiteral("p/a.txt")), QByteArray("new\n"));
+        QCOMPARE(read(QStringLiteral("p/sub/b.txt")), QByteArray("b\n"));
+        QCOMPARE(editor->text(), QStringLiteral("new\n"));
+        editor->undo();
+        QCOMPARE(editor->text(), QStringLiteral("old\nmore\n"));
+
+        // Stopping while it works, and while it asks.
+        chat->send(QStringLiteral("wait"));
+        QTRY_VERIFY(log().contains("\"text\":\"wait\""));
+        chat->stop();
+        QTRY_VERIFY(!chat->isWorking());
+        QVERIFY(shows(QStringLiteral("Stopped.")));
+        chat->send(QStringLiteral("again"));
+        QTRY_VERIFY(button(QStringLiteral("Yes")));
+        chat->stop();
+        QTRY_VERIFY(log().contains("{\"outcome\":{\"outcome\":\"cancelled\"}}"));
+        QVERIFY(!button(QStringLiteral("Yes")));
+        QTRY_VERIFY(!chat->isWorking());
+
+        // Without an account the text is kept.
+        chat->send(QStringLiteral("account"));
+        QTRY_VERIFY(button(QStringLiteral("Log in")));
+        QVERIFY(shows(QStringLiteral("Nobody is here")));
+        QCOMPARE(chat->findChild<QPlainTextEdit *>(QStringLiteral("prompt"))->toPlainText(), QStringLiteral("account"));
+
+        // It may end at any time, and starts again with the next text.
+        chat->send(QStringLiteral("crash"));
+        QTRY_VERIFY(shows(QStringLiteral("out of luck")));
+        QVERIFY(!chat->isWorking());
+        chat->send(QStringLiteral("once more"));
+        QTRY_VERIFY(button(QStringLiteral("Yes")));
+        chat->newConversation();
+        QVERIFY(!chat->isWorking());
+        QVERIFY(!shows(QStringLiteral("once more")));
+    }
+
+    void claudeSubscription()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("uses a shell script");
+#endif
+        write(QStringLiteral("p/a.txt"), "a\n");
+        write(QStringLiteral("bin/npx"), "#!/bin/bash\n"
+            "[ \"$2\" = @anthropic-ai/claude-code ] && { echo \"Hello from $PWD $3\"; read -r line; echo \"$line\" > said; exit 0; }\n"
+            "while read -r line; do case \"$line\" in\n"
+            "*'\"initialize\"'*) echo '{\"id\":0,\"result\":{\"authMethods\":[{\"id\":\"c\",\"name\":\"Anthropic Console\",\"type\":\"terminal\"}]}}' ;;\n"
+            "*'\"session/new\"'*) echo '{\"id\":1,\"error\":{\"code\":-32000,\"message\":\"Not supported\",\"data\":{\"reason\":\"claude_subscription_not_supported\"}}}' ;;\n"
+            "esac; done\n");
+        QFile::setPermissions(path(QStringLiteral("bin/npx")), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QByteArray before = qgetenv("PATH");
+        // Only the basics, as Claude Code may be installed.
+        qputenv("PATH", path(QStringLiteral("bin")).toUtf8() + ":/usr/bin:/bin");
+        const auto restore = qScopeGuard([&] { qputenv("PATH", before); });
+        if (!Tools::find(QStringLiteral("claude")).isEmpty())
+            QSKIP("Claude Code is installed");
+        Agents::accept(QStringLiteral("claude-acp"));
+        Agents::accept(QStringLiteral("@anthropic-ai/claude-code"));
+        const auto w = window();
+        auto *chat = w->findChild<ChatPanel *>();
+        chat->choose(QStringLiteral("claude-acp"));
+        const auto buttons = [&] {
+            QStringList out;
+            for (const QPushButton *button : chat->findChildren<QPushButton *>())
+                out << button->text();
+            return out;
+        };
+        QTRY_VERIFY(buttons().contains(QStringLiteral("Anthropic Console")));
+        bool explained = false;
+        for (const QLabel *label : chat->findChildren<QLabel *>())
+            explained |= label->text().contains(QStringLiteral("signed in with a Claude subscription"));
+        QVERIFY(explained);
+
+        // Claude Code runs in the same place.
+        w->openFile(path(QStringLiteral("p/a.txt")));
+        for (QPushButton *button : chat->findChildren<QPushButton *>())
+            if (button->text() == QStringLiteral("Use Claude Code Here"))
+                button->click();
+        QTRY_VERIFY(chat->findChild<TerminalView *>());
+        auto *terminal = chat->findChild<TerminalView *>();
+        QTRY_VERIFY(terminal->text().contains(QStringLiteral("Hello from")));
+        QVERIFY(chat->findChild<QPlainTextEdit *>(QStringLiteral("prompt"))->parentWidget()->isHidden());
+        auto *mention = chat->findChild<QToolButton *>(QStringLiteral("mention"));
+        QCOMPARE(mention->text(), QStringLiteral("Add a.txt"));
+        w->findChild<CodeEditor *>()->selectAll();
+        QCOMPARE(mention->text(), QStringLiteral("Add a.txt:1–2"));
+        mention->click();
+        terminal->send("\r");
+        QTRY_COMPARE(read(QStringLiteral("p/said")).trimmed(), QByteArray("@a.txt#L1-2"));
+        // It can be started again after it ended.
+        QTRY_VERIFY(!chat->findChild<TerminalView *>());
+        QTRY_VERIFY(chat->findChild<QPushButton *>(QStringLiteral("startClaudeCode")));
+        chat->findChild<QPushButton *>(QStringLiteral("startClaudeCode"))->click();
+        QTRY_VERIFY(chat->findChild<TerminalView *>());
+        chat->newConversation();
+        chat->findChild<QPushButton *>(QStringLiteral("continueClaudeCode"))->click();
+        QTRY_VERIFY(chat->findChild<TerminalView *>() && chat->findChild<TerminalView *>()->text().contains(QStringLiteral("--continue")));
+        chat->choose(QStringLiteral("claude-acp"));
+        QVERIFY(!chat->findChild<TerminalView *>());
+        QCOMPARE(ChatPanel::mentioned(QStringLiteral("my file.txt"), -1, -1), QStringLiteral("@\"my file.txt\""));
+    }
+
+    void optionalServices()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("git")).isEmpty())
+            QSKIP("git is not installed");
+        for (const char *arguments : {"init -b main", "remote add origin https://github.com/me/app.git"}) {
+            QProcess process;
+            process.setWorkingDirectory(path(QStringLiteral("p")));
+            process.startCommand(QStringLiteral("git ") + QString::fromLatin1(arguments));
+            process.waitForFinished();
+        }
+        const auto remove = [](const char *id) {
+            Plugins::remove(QString::fromLatin1(id));
+            MainWindow::pluginsChanged();
+        };
+        remove("github");
+        const auto w = window();
+        auto *side = w->findChild<SidePanel *>();
+        auto *chat = w->findChild<ChatPanel *>();
+        auto *git = w->findChild<GitPanel *>();
+        auto *tabs = git->findChild<QTabBar *>();
+        QAction *action = entry(*w, QStringLiteral("view.chat"));
+        QVERIFY(side->isTabVisible(side->indexOf(chat)) && action->isVisible());
+        QTRY_COMPARE(git->forge().kind, Forge::GitHub);
+        QVERIFY(!tabs->isTabVisible(2));
+        Plugins::install({QStringLiteral("github")});
+        MainWindow::pluginsChanged();
+        QVERIFY(tabs->isTabVisible(2));
+        remove("github");
+        QVERIFY(!tabs->isTabVisible(2));
+
+        action->trigger();
+        QCOMPARE(side->currentWidget(), chat);
+        remove("ai-agents");
+        QVERIFY(!side->isTabVisible(side->indexOf(chat)) && !action->isVisible() && !action->isEnabled());
+        QVERIFY(side->currentWidget() != chat);
+        // Also in a new window.
+        const auto other = window();
+        auto *otherSide = other->findChild<SidePanel *>();
+        QVERIFY(!otherSide->isTabVisible(otherSide->indexOf(other->findChild<ChatPanel *>())));
+        Plugins::install({QStringLiteral("ai-agents")});
+        MainWindow::pluginsChanged();
+        QVERIFY(side->isTabVisible(side->indexOf(chat)) && action->isEnabled());
     }
 
     void gitPanelActions()

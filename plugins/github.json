@@ -1,0 +1,8 @@
+{
+  "id": "github",
+  "name": "GitHub",
+  "version": "1.0.0",
+  "description": "Pull requests, issues and builds in the Git panel, and a sign-in that also works for push and pull",
+  "category": "Services",
+  "suggestFor": {"contains": {"files": [".git/config"], "pattern": "(?m)^\\s*url = \\S*\\bgithub\\.com[:/]"}}
+}

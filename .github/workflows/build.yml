@@ -148,9 +148,16 @@ jobs:
           Stop-Process $fide
       # As Fide does it, see Updates::finish(). It has to find the folder and the browser by itself.
       - name: Update it
+        timeout-minutes: 5
         run: |
           Remove-Item C:\FideTest\fide.exe, C:\FideTest\fide_browser.dll
-          $setup = Start-Process -Wait -PassThru (Get-Item dist\fide-*-setup.exe).FullName -ArgumentList "/SILENT", "/NORESTART", "/UPDATE=1"
+          # Not with -Wait, which would also wait for the Fide that the installer starts.
+          $setup = Start-Process -PassThru (Get-Item dist\fide-*-setup.exe).FullName -ArgumentList "/SILENT", "/NORESTART", "/UPDATE=1"
+          $null = $setup.Handle # or there is no exit code
+          if (-not $setup.WaitForExit(120000)) {
+            Get-Process | Where-Object MainWindowTitle | Format-Table Name, MainWindowTitle
+            throw "The update did not end"
+          }
           if ($setup.ExitCode) { throw "The update failed with $($setup.ExitCode)" }
           if (-not (Test-Path C:\FideTest\fide_browser.dll)) { throw "The update lost the browser" }
           Start-Sleep 8

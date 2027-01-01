@@ -1432,6 +1432,54 @@ private slots:
         QCOMPARE(completionScore(QStringLiteral("t"), QStringLiteral("setState")), -1);
     }
 
+    // The details of an item are asked for a moment after it is selected. The list may be gone by then.
+    void typingOnAfterCompletions()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("the server is a shell script");
+#endif
+        makeProgram(QStringLiteral("server"), "#!/bin/sh\n"
+                    "while read -r name length; do\n"
+                    "    read -r blank\n"
+                    "    body=$(dd bs=1 count=\"${length%?}\" 2>/dev/null)\n"
+                    "    id=$(printf %s \"$body\" | sed 's/^{\"id\":\\([0-9]*\\),.*/\\1/')\n"
+                    "    case $body in\n"
+                    "    *'\"method\":\"initialize\"'*) result='{\"capabilities\":{\"completionProvider\":{}}}' ;;\n"
+                    "    *'\"method\":\"textDocument/completion\"'*) result='[{\"label\":\"func\",\"data\":1}]' ;;\n"
+                    "    *'\"method\":\"completionItem/resolve\"'*) result='{\"label\":\"func\",\"detail\":\"resolved\"}' ;;\n"
+                    "    *) continue ;;\n"
+                    "    esac\n"
+                    "    answer=\"{\\\"id\\\":$id,\\\"result\\\":$result}\"\n"
+                    "    printf 'Content-Length: %d\\r\\n\\r\\n%s' ${#answer} \"$answer\"\n"
+                    "done\n");
+        CodeEditor editor(path(QStringLiteral("a.go")));
+        editor.resize(600, 400);
+        editor.show();
+        LspClient client;
+        Intellisense service(&editor);
+        service.setClient(&client);
+        QSignalSpy opened(&service, &Intellisense::opened);
+        client.start({path(QStringLiteral("server"))}, m_dir->path());
+        QTRY_COMPARE(opened.size(), 1);
+
+        const auto list = [&]() -> PopupList * {
+            const QList<PopupList *> popups = editor.findChildren<PopupList *>();
+            for (PopupList *popup : popups)
+                if (popup->isVisible())
+                    return popup;
+            return nullptr;
+        };
+        QTest::keyClicks(&editor, QStringLiteral("f"));
+        QVERIFY(QTest::qWaitFor([&] { return list() != nullptr; })); // looks more often than QTRY_VERIFY
+        QTest::keyClicks(&editor, QStringLiteral(" ")); // closes the list before the details are asked for
+        QVERIFY(!list());
+        QTest::qWait(300);
+
+        QTest::keyClicks(&editor, QStringLiteral("f"));
+        QTRY_VERIFY(list());
+        QTRY_COMPARE(list()->findChild<QLabel *>()->text(), QStringLiteral("resolved"));
+    }
+
     void editsUseOriginalCoordinates()
     {
         CodeEditor editor(path(QStringLiteral("a.dart")));

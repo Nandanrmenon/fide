@@ -157,7 +157,9 @@ Intellisense::Intellisense(CodeEditor *editor)
     m_resolveTimer.setInterval(120);
     connect(&m_resolveTimer, &QTimer::timeout, this, [this] {
         const int id = m_completion->currentId();
-        if (!isReady() || id < 0 || m_resolved.contains(id) || !m_session.items[id].contains(u"data"))
+        // The list may have been closed, and its items dropped, since the timer was started.
+        if (!isReady() || !m_completion->isVisible() || id < 0 || id >= m_session.items.size() || m_resolved.contains(id)
+            || !m_session.items[id].contains(u"data"))
             return;
         const int request = m_completionRequest;
         flush();

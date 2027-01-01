@@ -5,6 +5,7 @@
 #include <QPainterPath>
 #include <QStyleOption>
 #include <QTabBar>
+#include <QToolBar>
 
 namespace {
 
@@ -496,6 +497,10 @@ QSize FlatStyle::sizeFromContents(ContentsType type, const QStyleOption *option,
     case CT_MenuBarItem:
         out.rheight() += 4;
         break;
+    case CT_ToolButton: // the icons are small, the place to click should not be
+        if (widget && qobject_cast<const QToolBar *>(widget->parentWidget()))
+            out = out.expandedTo({28, 28});
+        break;
     case CT_MenuItem:
         if (const auto *item = qstyleoption_cast<const QStyleOptionMenuItem *>(option))
             out.rheight() += item->menuItemType == QStyleOptionMenuItem::Separator ? 2 : 4;
@@ -546,17 +551,14 @@ QIcon FlatStyle::standardIcon(StandardPixmap icon, const QStyleOption *option, c
     switch (icon) {
     case SP_DirIcon: {
         static const QIcon folder = drawnIcon([](QPainter &painter) {
-            QPainterPath back;
-            back.addRoundedRect(QRectF(1.5, 2.5, 6.5, 6), 1.2, 1.2);
-            back.addRoundedRect(QRectF(1.5, 4.2, 13, 9.3), 1.4, 1.4);
-            back.setFillRule(Qt::WindingFill);
-            painter.fillPath(back, QColor(0x5b, 0x9b, 0xe0));
+            painter.setPen(QPen(QColor(0x5b, 0x9b, 0xe0), 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.drawPolygon(QPolygonF({{1.7, 3}, {6, 3}, {7.6, 5}, {14.3, 5}, {14.3, 13.2}, {1.7, 13.2}}));
         });
         return folder;
     }
     case SP_FileIcon: {
         static const QIcon file = drawnIcon([gray](QPainter &painter) {
-            painter.setPen(QPen(gray, 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.setPen(QPen(gray, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             painter.drawPolygon(QPolygonF({{3.5, 2}, {9, 2}, {12.5, 5.5}, {12.5, 14}, {3.5, 14}}));
             painter.drawPolyline(QPolygonF({{9, 2}, {9, 5.5}, {12.5, 5.5}}));
         });

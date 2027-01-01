@@ -148,15 +148,14 @@ QSize MacStyle::sizeFromContents(ContentsType type, const QStyleOption *option, 
 {
     if ((type == CT_TabBarTab || type == CT_TabWidget) && isTabs(widget))
         return m_flat.sizeFromContents(type, option, size, widget);
-    return QProxyStyle::sizeFromContents(type, option, size, widget);
+    const QSize out = QProxyStyle::sizeFromContents(type, option, size, widget);
+    return type == CT_ToolButton && isBarButton(widget) && qobject_cast<const QToolBar *>(widget->parentWidget()) ? out.expandedTo({28, 28}) : out;
 }
 
 int MacStyle::pixelMetric(PixelMetric metric, const QStyleOption *option, const QWidget *widget) const
 {
     if (metric == PM_SplitterWidth)
         return 1;
-    if (metric == PM_ToolBarIconSize)
-        return 20;
     return isTabs(widget) ? m_flat.pixelMetric(metric, option, widget) : QProxyStyle::pixelMetric(metric, option, widget);
 }
 

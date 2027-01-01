@@ -5,98 +5,97 @@
 
 namespace {
 
-void arrowArc(QPainter &painter, const QColor &color)
+// All icons are lines of this width, so that they look like one set.
+constexpr qreal kLine = 1.3;
+
+QPen line(const QColor &color)
+{
+    return QPen(color, kLine, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+}
+
+void arrowArc(QPainter &painter)
 {
     QPainterPath arc;
-    arc.arcMoveTo(QRectF(3, 3, 10, 10), 40);
-    arc.arcTo(QRectF(3, 3, 10, 10), 40, 290);
-    painter.strokePath(arc, QPen(color, 2));
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(color);
-    painter.drawPolygon(QPolygonF({{14.5, 1.5}, {14.5, 7.5}, {8.5, 7.5}}));
+    arc.arcMoveTo(QRectF(2.5, 2.5, 11, 11), 30);
+    arc.arcTo(QRectF(2.5, 2.5, 11, 11), 30, 300);
+    painter.drawPath(arc);
+    painter.drawPolyline(QPolygonF({{13.3, 1.8}, {12.8, 5.3}, {9.3, 4.9}}));
 }
 
 } // namespace
 
 QIcon Icons::get(Shape shape)
 {
-    const QColor gray(0x88, 0x8a, 0x8e);
+    const QColor gray(0x88, 0x8a, 0x8e), green(0x2e, 0xa0, 0x5a), red(0xd9, 0x4f, 0x4f), blue(0x3a, 0x8f, 0xdc);
     QIcon icon;
-    for (const int size : {16, 24, 32, 48, 64}) {
+    const auto draw = [&](int size, QIcon::State state) {
         QPixmap pixmap(size, size);
         pixmap.fill(Qt::transparent);
         QPainter painter(&pixmap);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.scale(size / 16.0, size / 16.0);
-        painter.setPen(Qt::NoPen);
-        const QPen outline(gray, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        painter.setPen(line(gray));
         switch (shape) {
         case Play:
-            painter.setBrush(QColor(0x2e, 0xa0, 0x5a));
-            painter.drawPolygon(QPolygonF({{4, 2}, {14, 8}, {4, 14}}));
+            painter.setPen(line(green));
+            painter.drawPolygon(QPolygonF({{4, 2.5}, {13.2, 8}, {4, 13.5}}));
             break;
         case Stop:
-            painter.setBrush(QColor(0xd9, 0x4f, 0x4f));
-            painter.drawRoundedRect(QRectF(3, 3, 10, 10), 1, 1);
+            painter.setPen(line(red));
+            painter.drawRoundedRect(QRectF(3, 3, 10, 10), 1.5, 1.5);
             break;
         case Bolt:
-            painter.setBrush(QColor(0xd1, 0x8b, 0x0f));
-            painter.drawPolygon(QPolygonF({{9.5, 1}, {3, 9}, {7.5, 9}, {6.5, 15}, {13, 7}, {8.5, 7}}));
+            painter.setPen(line(QColor(0xd1, 0x8b, 0x0f)));
+            painter.drawPolygon(QPolygonF({{9.3, 1.7}, {3.2, 9}, {7.5, 9}, {6.7, 14.3}, {12.8, 7}, {8.5, 7}}));
             break;
         case Restart:
-            arrowArc(painter, QColor(0x3a, 0x8f, 0xdc));
+            painter.setPen(line(blue));
+            arrowArc(painter);
             break;
         case Back:
-            painter.setPen(outline);
             painter.drawPolygon(QPolygonF({{12, 3}, {4, 8}, {12, 13}}));
             break;
         case Forward:
-            painter.setPen(outline);
             painter.drawPolygon(QPolygonF({{4, 3}, {12, 8}, {4, 13}}));
             break;
         case Home:
-            painter.setPen(outline);
-            painter.drawEllipse(QRectF(3, 3, 10, 10));
+            painter.drawEllipse(QRectF(2.5, 2.5, 11, 11));
             break;
         case Overview:
-            painter.setPen(outline);
-            painter.drawRoundedRect(QRectF(3.5, 3.5, 9, 9), 1, 1);
+            painter.drawRoundedRect(QRectF(3, 3, 10, 10), 1.5, 1.5);
             break;
         case Rotate:
-            arrowArc(painter, gray);
+            arrowArc(painter);
             break;
         case Copy:
-            painter.setPen(QPen(gray, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             painter.drawRoundedRect(QRectF(5.5, 5.5, 8, 8), 1.5, 1.5);
             painter.drawPolyline(QPolygonF({{3, 10.5}, {2.5, 10}, {2.5, 3}, {3, 2.5}, {10, 2.5}, {10.5, 3}}));
             break;
         case Check:
-            painter.setPen(QPen(QColor(0x2e, 0xa0, 0x5a), 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.setPen(line(green));
             painter.drawPolyline(QPolygonF({{3, 8.5}, {6.5, 12}, {13, 4.5}}));
             break;
         case Bug:
-            painter.setPen(QPen(QColor(0x2e, 0xa0, 0x5a), 1.3, Qt::SolidLine, Qt::RoundCap));
-            for (const int side : {-1, 1})
-                for (const qreal y : {-2.5, 0.5, 3.5})
-                    painter.drawLine(QPointF(8 + side * 3, 8.5 + y * 0.8), QPointF(8 + side * 6.2, 8.5 + y * 1.3));
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(QColor(0x2e, 0xa0, 0x5a));
-            painter.drawEllipse(QRectF(4.3, 5, 7.4, 9));
-            painter.drawEllipse(QRectF(5.6, 1.8, 4.8, 4.4));
+            painter.setPen(line(green));
+            painter.drawRoundedRect(QRectF(4.8, 5.2, 6.4, 8.8), 3.2, 3.2);
+            painter.drawArc(QRectF(5.8, 2.2, 4.4, 5.6), 10 * 16, 160 * 16); // the head
+            painter.drawLine(QPointF(8, 8), QPointF(8, 14));
+            for (const int side : {-1, 1}) {
+                painter.drawPolyline(QPolygonF({QPointF(8 + side * 3.2, 7.6), QPointF(8 + side * 5.2, 6.6), QPointF(8 + side * 5.8, 4.8)}));
+                painter.drawLine(QPointF(8 + side * 3.2, 9.8), QPointF(8 + side * 6.2, 9.8));
+                painter.drawPolyline(QPolygonF({QPointF(8 + side * 3, 11.8), QPointF(8 + side * 5.2, 12.6), QPointF(8 + side * 5.8, 14.2)}));
+            }
             break;
         case Pause:
-            painter.setBrush(QColor(0x3a, 0x8f, 0xdc));
-            painter.drawRoundedRect(QRectF(3.5, 3, 3, 10), 0.8, 0.8);
-            painter.drawRoundedRect(QRectF(9.5, 3, 3, 10), 0.8, 0.8);
+            painter.setPen(line(blue));
+            painter.drawRoundedRect(QRectF(3.2, 3, 3.2, 10), 1, 1);
+            painter.drawRoundedRect(QRectF(9.6, 3, 3.2, 10), 1, 1);
             break;
         case StepOver:
         case StepInto:
-        case StepOut: {
-            const QColor blue(0x3a, 0x8f, 0xdc);
-            painter.setBrush(gray);
-            painter.drawEllipse(QPointF(8, 13), 1.8, 1.8);
-            painter.setPen(QPen(blue, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            painter.setBrush(Qt::NoBrush);
+        case StepOut:
+            painter.drawEllipse(QPointF(8, 12.7), 1.6, 1.6);
+            painter.setPen(line(blue));
             if (shape == StepOver) {
                 painter.drawArc(QRectF(2.5, 4, 11, 9), 20 * 16, 140 * 16);
                 painter.drawPolyline(QPolygonF({{13.6, 3.4}, {13.2, 7.2}, {9.6, 6.6}}));
@@ -105,15 +104,78 @@ QIcon Icons::get(Shape shape)
                 painter.drawPolyline(shape == StepInto ? QPolygonF({{5, 6}, {8, 9}, {11, 6}}) : QPolygonF({{5, 4.6}, {8, 1.6}, {11, 4.6}}));
             }
             break;
+        case Files:
+            painter.drawPolygon(QPolygonF({{1.7, 3}, {6, 3}, {7.6, 5}, {14.3, 5}, {14.3, 13.2}, {1.7, 13.2}}));
+            break;
+        case Branch: {
+            painter.drawLine(QPointF(4.5, 5.4), QPointF(4.5, 10.6));
+            QPainterPath branch({11.5, 5.4});
+            branch.cubicTo(11.5, 8.6, 4.5, 7.2, 4.5, 10.6);
+            painter.drawPath(branch);
+            for (const QPointF &commit : {QPointF(4.5, 3.5), QPointF(11.5, 3.5), QPointF(4.5, 12.5)})
+                painter.drawEllipse(commit, 1.9, 1.9);
+            break;
+        }
+        case Search:
+            painter.drawEllipse(QPointF(6.8, 6.8), 4.8, 4.8);
+            painter.drawLine(QPointF(10.3, 10.3), QPointF(14, 14));
+            break;
+        case List: // with steps, as an outline has them
+            for (const QPointF &start : {QPointF(2, 3.5), QPointF(5.5, 6.5), QPointF(5.5, 9.5), QPointF(2, 12.5)})
+                painter.drawLine(start, QPointF(14, start.y()));
+            break;
+        case Globe:
+            painter.drawEllipse(QPointF(8, 8), 6.2, 6.2);
+            painter.drawEllipse(QPointF(8, 8), 2.7, 6.2);
+            painter.drawLine(QPointF(1.8, 8), QPointF(14.2, 8));
+            break;
+        case Phone:
+            painter.drawRoundedRect(QRectF(4, 1.5, 8, 13), 1.6, 1.6);
+            painter.drawLine(QPointF(7.2, 12), QPointF(8.8, 12));
+            break;
+        case NewFolder:
+            painter.drawPolygon(QPolygonF({{1.7, 3}, {6, 3}, {7.6, 5}, {14.3, 5}, {14.3, 13.2}, {1.7, 13.2}}));
+            painter.drawLine(QPointF(8, 7), QPointF(8, 11.2));
+            painter.drawLine(QPointF(5.9, 9.1), QPointF(10.1, 9.1));
+            break;
+        case Plugins: // blocks, one of which is being added
+            for (const QPointF &corner : {QPointF(2, 3.6), QPointF(2, 9), QPointF(7.4, 9)})
+                painter.drawRect(QRectF(corner, QSizeF(5.4, 5.4)));
+            painter.drawRect(QRectF(9.6, 1.6, 4.8, 4.8));
+            break;
+        case Sliders:
+            for (const QPointF &knob : {QPointF(10.5, 3.5), QPointF(5.5, 8), QPointF(10.5, 12.5)}) {
+                painter.drawLine(QPointF(2, knob.y()), QPointF(knob.x() - 1.7, knob.y()));
+                painter.drawEllipse(knob, 1.7, 1.7);
+                painter.drawLine(QPointF(knob.x() + 1.7, knob.y()), QPointF(14, knob.y()));
+            }
+            break;
+        case LeftPanel:
+        case RightPanel: {
+            // The side is tinted while the panel is there.
+            QPainterPath window, side;
+            window.addRoundedRect(QRectF(1.7, 2.7, 12.6, 10.6), 2, 2);
+            side.addRect(shape == LeftPanel ? QRectF(1, 2, 5.2, 12) : QRectF(9.8, 2, 5.2, 12));
+            if (state == QIcon::On)
+                painter.fillPath(window & side, QColor(gray.red(), gray.green(), gray.blue(), 110));
+            painter.drawPath(window);
+            const qreal x = shape == LeftPanel ? 6.2 : 9.8;
+            painter.drawLine(QPointF(x, 2.7), QPointF(x, 13.3));
+            break;
         }
         case Power:
-            painter.setPen(QPen(QColor(0xd9, 0x4f, 0x4f), 1.8, Qt::SolidLine, Qt::RoundCap));
-            painter.drawArc(QRectF(3, 3.5, 10, 10), 125 * 16, 290 * 16);
+            painter.setPen(line(red));
+            painter.drawArc(QRectF(2.8, 3.3, 10.4, 10.4), 125 * 16, 290 * 16);
             painter.drawLine(QPointF(8, 1.8), QPointF(8, 7.5));
             break;
         }
         painter.end();
-        icon.addPixmap(pixmap);
+        icon.addPixmap(pixmap, QIcon::Normal, state);
+    };
+    for (const int size : {16, 24, 32, 48, 64}) {
+        draw(size, QIcon::Off);
+        if (shape == LeftPanel || shape == RightPanel)
+            draw(size, QIcon::On);
     }
     return icon;
 }

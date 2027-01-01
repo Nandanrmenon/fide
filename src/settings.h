@@ -51,6 +51,9 @@ void setFormatOnSave(bool on);
 void setAutoClose(bool on);
 void setSameNames(bool on);
 void setHints(bool on);
+// Whether the user wants "leftPanel" or "rightPanel" in the window.
+bool panelShown(const QString &panel);
+void setPanelShown(const QString &panel, bool on);
 bool markdownPreview();
 void setMarkdownPreview(bool on);
 // Changes the font size of the editors; 0 goes back to the normal one.

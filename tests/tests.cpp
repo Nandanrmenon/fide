@@ -46,6 +46,7 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPushButton>
 #include <QComboBox>
 #include <QSignalSpy>
@@ -861,8 +862,32 @@ private slots:
             found = dialog->findChild<QLineEdit *>(QStringLiteral("androidSdk")) && dialog->findChild<QLineEdit *>(QStringLiteral("git"));
             dialog->close();
         });
-        window.findChild<QPushButton *>(QStringLiteral("preferences"))->click();
+        window.findChild<QAbstractButton *>(QStringLiteral("preferences"))->click();
         QVERIFY(found);
+    }
+
+    void recentProjectsInTheWelcomeWindow()
+    {
+        {
+            WelcomeWindow window;
+            window.setAttribute(Qt::WA_DeleteOnClose, false);
+            window.show();
+            QVERIFY(window.findChild<QListWidget *>()->isHidden());
+        }
+        for (const QString &name : {QStringLiteral("one"), QStringLiteral("two")}) {
+            QDir().mkpath(path(name));
+            Settings::addRecentProject(path(name));
+        }
+        WelcomeWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.show();
+        const auto *list = window.findChild<QListWidget *>();
+        QVERIFY(list->isVisible());
+        QCOMPARE(list->count(), 2);
+        QVERIFY(!list->item(0)->icon().isNull());
+        QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), path(QStringLiteral("two"))); // the last one
+        for (const QAbstractButton *button : window.findChildren<QToolButton *>())
+            QVERIFY(!button->icon().isNull());
     }
 
     // Everything a plugin starts can be set in the preferences.

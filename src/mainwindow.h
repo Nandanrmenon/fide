@@ -67,6 +67,7 @@ public:
 protected:
     void changeEvent(QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void createMenus();
@@ -104,6 +105,10 @@ private:
 
     void fileSymbols(std::function<void(const QList<Symbol> &)> done);
     void updateOutline();
+    // The panels to the left and right of the editor.
+    void showSide(QWidget *side);
+    void toggleSide(QWidget *side, const QString &setting);
+    void updateSides();
     bool save(CodeEditor *editor, bool automatic = false);
     void saveAll();
     // Saves the current file for the user, formatted first if they want that.
@@ -203,6 +208,9 @@ private:
     MarkdownPreview *m_markdownPreview;
     QAction *m_markdownAction = nullptr;
     QAction *m_hintsAction = nullptr;
+    QAction *m_leftAction = nullptr;
+    QAction *m_rightAction = nullptr;
+    QAction *m_toolBarSpace = nullptr; // keeps the last button at the right
     QList<QTabWidget *> m_groups;
     QTabWidget *m_sidebar;
     Outline *m_outline;

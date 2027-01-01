@@ -2,18 +2,24 @@
 
 #include "browsermodule.h"
 #include "emulatorpanel.h"
+#include "icons.h"
 #include "plugins.h"
 #include "processrunner.h"
 #include "project.h"
+#include "settings.h"
 
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QLabel>
 #include <QMenu>
 #include <QRegularExpression>
+#include <QSplitter>
+#include <QTabBar>
 
 namespace {
 
 const QString kBrowser = QStringLiteral("browser"); // the plugin, and the panel for the user's own app
+constexpr int kOutlineWidth = 260, kPluginWidth = 440;
 
 } // namespace
 
@@ -25,6 +31,58 @@ SidePanel::SidePanel(QWidget *parent) : QTabWidget(parent)
     setMovable(true);
     hide();
     connect(this, &QTabWidget::tabCloseRequested, this, [this](int index) { remove(widget(index)); });
+}
+
+int SidePanel::addIconTab(QTabWidget *tabs, QWidget *page, const QIcon &icon, const QString &name)
+{
+    const int index = tabs->addTab(page, icon, {});
+    tabs->setTabToolTip(index, name);
+    tabs->tabBar()->setAccessibleTabName(index, name); // for screen readers
+    return index;
+}
+
+void SidePanel::addFixed(QWidget *page, const QIcon &icon, const QString &name)
+{
+    const int index = addIconTab(this, page, icon, name);
+    for (const auto side : {QTabBar::LeftSide, QTabBar::RightSide})
+        tabBar()->setTabButton(index, side, nullptr);
+}
+
+int SidePanel::widthOf(const QWidget *side)
+{
+    const auto *splitter = qobject_cast<const QSplitter *>(side->parentWidget());
+    return splitter && !side->isHidden() ? splitter->sizes().value(splitter->indexOf(const_cast<QWidget *>(side))) : 0;
+}
+
+void SidePanel::setWidthOf(QWidget *side, int width)
+{
+    auto *splitter = qobject_cast<QSplitter *>(side->parentWidget());
+    if (!splitter)
+        return;
+    QList<int> sizes = splitter->sizes();
+    int &now = sizes[splitter->indexOf(side)];
+    sizes[1] = qMax(0, sizes[1] + now - width); // the editor is in the middle
+    now = width;
+    splitter->setSizes(sizes);
+}
+
+void SidePanel::reveal(QWidget *side, int width)
+{
+    side->show();
+    if (!side->isVisible())
+        return; // neither is the window, so there are no widths yet
+    // The splitter would only make room for it later.
+    QCoreApplication::sendPostedEvents(side->parentWidget(), QEvent::LayoutRequest);
+    if (widthOf(side) < width)
+        setWidthOf(side, width);
+}
+
+bool SidePanel::hasPluginPages() const
+{
+    for (int i = 0; i < count(); ++i)
+        if (!widget(i)->property("panel").toString().isEmpty())
+            return true;
+    return false;
 }
 
 bool SidePanel::hasBrowser()
@@ -64,7 +122,10 @@ void SidePanel::setProject(const QString &root)
         m_command = {};
     }
     for (int i = count() - 1; i >= 0; --i) {
-        const QJsonObject current = panel(widget(i)->property("panel").toString());
+        const QString id = widget(i)->property("panel").toString();
+        if (id.isEmpty())
+            continue; // not from a plugin
+        const QJsonObject current = panel(id);
         const bool web = current[u"type"].toString() == u"web";
         if (current.isEmpty() || (web && (changed || !hasBrowser())))
             remove(widget(i));
@@ -93,7 +154,13 @@ QWidget *SidePanel::add(const QJsonObject &panel)
     if (!added)
         return nullptr;
     added->setProperty("panel", id);
-    addTab(added, panel[u"name"].toString());
+    const QString name = panel[u"name"].toString();
+    if (panel[u"type"].toString() == u"android-emulator")
+        addIconTab(this, added, Icons::get(Icons::Phone), name);
+    else if (id == kBrowser)
+        addIconTab(this, added, Icons::get(Icons::Globe), name);
+    else
+        addTab(added, name); // nobody could tell several web pages apart by an icon
     return added;
 }
 
@@ -101,7 +168,13 @@ void SidePanel::remove(QWidget *page)
 {
     removeTab(indexOf(page));
     page->deleteLater(); // and with it the program that serves it
-    setVisible(count() > 0);
+    if (hasPluginPages())
+        return;
+    // As it was before the plugin needed it.
+    if (m_narrow > 0 && widthOf(this) > 0)
+        setWidthOf(this, m_narrow);
+    m_narrow = 0;
+    setVisible(count() > 0 && Settings::panelShown(QStringLiteral("rightPanel")));
 }
 
 void SidePanel::open(const QString &id)
@@ -110,6 +183,7 @@ void SidePanel::open(const QString &id)
     if (description.isEmpty())
         return;
     QWidget *existing = page(id);
+    const bool first = !hasPluginPages();
     QWidget *shown = existing ? existing : add(description);
     const QUrl url = m_links.value(id, QUrl(description[u"url"].toString()));
     if (!shown) {
@@ -117,7 +191,9 @@ void SidePanel::open(const QString &id)
             QDesktopServices::openUrl(url);
         return;
     }
-    show();
+    if (first)
+        m_narrow = widthOf(this) > 0 ? widthOf(this) : kOutlineWidth;
+    reveal(this, first ? kPluginWidth : 80);
     setCurrentWidget(shown);
     if (existing || description[u"type"].toString() != u"web")
         return;

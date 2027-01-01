@@ -367,17 +367,23 @@ MainWindow::MainWindow(QWidget *parent)
 
     auto *splitter = new QSplitter;
     m_sidebar->setDocumentMode(true);
-    m_sidebar->addTab(m_tree, tr("Files"));
-    m_sidebar->addTab(m_git, tr("Git"));
-    m_sidebar->addTab(m_search, tr("Search"));
-    m_sidebar->addTab(m_outline, tr("Outline"));
-    connect(m_sidebar, &QTabWidget::currentChanged, this, &MainWindow::updateOutline);
+    SidePanel::addIconTab(m_sidebar, m_tree, Icons::get(Icons::Files), tr("Files"));
+    SidePanel::addIconTab(m_sidebar, m_git, Icons::get(Icons::Branch), tr("Git"));
+    SidePanel::addIconTab(m_sidebar, m_search, Icons::get(Icons::Search), tr("Search"));
+    m_side->addFixed(m_outline, Icons::get(Icons::List), tr("Outline"));
+    connect(m_side, &QTabWidget::currentChanged, this, &MainWindow::updateOutline);
     splitter->addWidget(m_sidebar);
     splitter->addWidget(editorArea);
     splitter->addWidget(m_side);
     splitter->setStretchFactor(1, 1);
-    splitter->setSizes({280, 1120, 440});
+    splitter->setSizes({280, 860, 260});
     splitter->setCollapsible(1, false);
+    m_sidebar->setVisible(Settings::panelShown(QStringLiteral("leftPanel")));
+    m_side->setVisible(Settings::panelShown(QStringLiteral("rightPanel")));
+    // They are also shown by what needs them, and can be dragged shut.
+    m_sidebar->installEventFilter(this);
+    m_side->installEventFilter(this);
+    connect(splitter, &QSplitter::splitterMoved, this, &MainWindow::updateSides);
     setCentralWidget(splitter);
     m_problemsButton->setAutoRaise(true);
     m_problemsButton->setToolTip(tr("Show or hide the problems panel"));
@@ -495,7 +501,7 @@ MainWindow::MainWindow(QWidget *parent)
         auto *action = new QAction(tr("Open %1").arg(name), this);
         action->setToolTip(url.toDisplayString());
         connect(action, &QAction::triggered, m_side, [this, id, url] { m_side->openUrl(id, url); });
-        m_run->toolBar()->addAction(action);
+        m_run->toolBar()->insertAction(m_toolBarSpace, action);
         m_linkActions << action;
     });
     connect(m_run, &RunController::consoleOutput, m_console, &OutputView::append);
@@ -519,6 +525,14 @@ MainWindow::MainWindow(QWidget *parent)
     connect(&m_backupTimer, &QTimer::timeout, this, &MainWindow::backUp);
 
     createMenus();
+    QToolBar *bar = m_run->toolBar();
+    auto *gap = new QWidget;
+    gap->setFixedWidth(6);
+    bar->insertAction(bar->insertWidget(bar->actions().constFirst(), gap), m_leftAction);
+    auto *space = new QWidget;
+    space->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    m_toolBarSpace = bar->addWidget(space);
+    bar->addAction(m_rightAction);
     setUpDebugger();
     applySettings();
     updateActions();
@@ -598,7 +612,7 @@ void MainWindow::createMenus()
                            [this] { m_findBar->step(-1); });
     add(edit, "edit.findInFiles", [this] {
         const QString selected = currentEditor() ? currentEditor()->textCursor().selectedText() : QString();
-        m_sidebar->show();
+        showSide(m_sidebar);
         m_sidebar->setCurrentWidget(m_search);
         m_search->activate(selected.contains(QChar::ParagraphSeparator) ? QString() : selected);
     });
@@ -651,7 +665,7 @@ void MainWindow::createMenus()
 
     QMenu *gitMenu = menuBar()->addMenu(tr("&Git"));
     add(gitMenu, "git.commit", [this] {
-        m_sidebar->show();
+        showSide(m_sidebar);
         m_sidebar->setCurrentWidget(m_git);
         m_git->focusMessage();
     });
@@ -704,7 +718,17 @@ void MainWindow::createMenus()
     QMenu *view = menuBar()->addMenu(tr("&View"));
     add(view, "view.commands", [this] { quickOpen(QStringLiteral(">")); });
     view->addSeparator();
-    add(view, "view.sidebar", [this] { m_sidebar->setVisible(m_sidebar->isHidden()); });
+    const auto side = [&](const char *id, Icons::Shape shape, QWidget *panel, const QString &setting) {
+        QAction *action = add(view, id, [this, panel, setting] { toggleSide(panel, setting); });
+        action->setIcon(Icons::get(shape));
+        action->setIconVisibleInMenu(false);
+        action->setCheckable(true);
+        Shortcuts::showInToolTip(action);
+        return action;
+    };
+    m_leftAction = side("view.sidebar", Icons::LeftPanel, m_sidebar, QStringLiteral("leftPanel"));
+    m_rightAction = side("view.rightPanel", Icons::RightPanel, m_side, QStringLiteral("rightPanel"));
+    updateSides();
     add(view, "view.panel", [this] { togglePanel(); });
     add(view, "view.terminal", [this] { toggleTerminal(); });
     add(view, "view.newTerminal", [this] {
@@ -739,11 +763,6 @@ void MainWindow::createMenus()
         m_side->fillMenu(panels);
         if (panels->isEmpty())
             panels->addAction(tr("Get Panels…"), this, [this] { PluginsDialog::manage(this); });
-        if (m_side->count()) {
-            panels->addSeparator();
-            panels->addAction(m_side->isHidden() ? tr("Show") : tr("Hide"), this,
-                              [this] { m_side->setVisible(m_side->isHidden()); });
-        }
     });
 }
 
@@ -1674,7 +1693,7 @@ void MainWindow::fileSymbols(std::function<void(const QList<Symbol> &)> done)
 
 void MainWindow::updateOutline()
 {
-    if (m_sidebar->isHidden() || m_sidebar->currentWidget() != m_outline)
+    if (m_side->isHidden() || m_side->currentWidget() != m_outline)
         return;
     const QPointer<CodeEditor> editor = currentEditor();
     if (editor != m_outlineEditor) {
@@ -2143,6 +2162,46 @@ void MainWindow::showPanel(QWidget *page)
     m_panel->setCurrentWidget(page);
     if (m_panel->isHidden())
         togglePanel();
+}
+
+void MainWindow::showSide(QWidget *side)
+{
+    if (SidePanel::widthOf(side) == 0) // also after it was dragged shut
+        SidePanel::reveal(side, 200);
+    updateSides();
+}
+
+void MainWindow::toggleSide(QWidget *side, const QString &setting)
+{
+    const bool show = SidePanel::widthOf(side) == 0;
+    Settings::setPanelShown(setting, show);
+    if (show)
+        showSide(side);
+    else
+        side->hide();
+    updateSides(); // the click already changed the button
+}
+
+void MainWindow::updateSides()
+{
+    if (!m_rightAction)
+        return;
+    // Before the window is shown nothing has a width yet.
+    const auto shown = [this](const QWidget *side) { return isVisible() ? SidePanel::widthOf(side) > 0 : !side->isHidden(); };
+    m_leftAction->setChecked(shown(m_sidebar));
+    m_rightAction->setChecked(shown(m_side));
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if ((watched == m_sidebar || watched == m_side) && (event->type() == QEvent::ShowToParent || event->type() == QEvent::HideToParent)) {
+        // Once the splitter has made room.
+        QMetaObject::invokeMethod(this, [this] {
+            updateSides();
+            updateOutline();
+        }, Qt::QueuedConnection);
+    }
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::togglePanel()

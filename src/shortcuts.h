@@ -37,6 +37,8 @@ bool isUsable(const QKeySequence &keys);
 // A new action for the command that follows changes of its keys.
 QAction *action(const QString &id, QObject *parent);
 void bind(QAction *action, const QString &id);
+// For buttons: the name and the keys, also after a change.
+void showInToolTip(QAction *action);
 
 bool matches(const QKeyEvent *event, const QString &id);
 // The command of the menus that has the pressed keys, or an empty string.

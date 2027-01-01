@@ -37,12 +37,7 @@ RunController::RunController(Debugger *debugger, QWidget *window)
     const auto action = [&](const char *id, Icons::Shape shape, auto slot) {
         QAction *a = Shortcuts::action(QString::fromLatin1(id), this);
         a->setIcon(Icons::get(shape));
-        const auto showKeys = [a] {
-            const QString keys = a->shortcut().toString(QKeySequence::NativeText);
-            a->setToolTip(keys.isEmpty() ? a->text() : QStringLiteral("%1 (%2)").arg(a->text(), keys));
-        };
-        showKeys();
-        connect(a, &QAction::changed, a, showKeys);
+        Shortcuts::showInToolTip(a);
         connect(a, &QAction::triggered, this, slot);
         return a;
     };
@@ -63,6 +58,7 @@ RunController::RunController(Debugger *debugger, QWidget *window)
 
     m_toolBar->setObjectName(QStringLiteral("runToolBar"));
     m_toolBar->setMovable(false);
+    m_toolBar->setIconSize({16, 16}); // as on the tabs, so that the lines are equally thick
     m_toolBar->addWidget(m_targets);
     m_deviceItem = m_toolBar->addWidget(m_deviceList);
     m_toolBar->addActions({m_runAction, m_debugAction, m_stopAction, m_reloadAction, m_restartAction});

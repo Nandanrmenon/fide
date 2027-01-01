@@ -114,7 +114,8 @@ It is large, so it is optional: choose it in the Windows installer, or install t
 | F10, F11, Shift+F11 | Step over, into and out |
 | Alt+F5, Alt+F6 | Run or debug the test at the cursor |
 | F7, Shift+F7 | Next and previous change |
-| Ctrl+B | Show or hide the sidebar; bold in Markdown files |
+| Ctrl+B | Show or hide the left panel; bold in Markdown files |
+| Ctrl+Alt+B | Show or hide the right panel, with the outline |
 | Ctrl+I, Ctrl+K | Italic and link in Markdown files |
 | Ctrl+Shift+M | Show or hide the Markdown preview |
 | Ctrl+J | Show or hide the bottom panel |

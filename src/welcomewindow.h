@@ -2,6 +2,7 @@
 
 #include <QWidget>
 
+class QLabel;
 class QListWidget;
 
 class WelcomeWindow : public QWidget
@@ -16,4 +17,5 @@ private:
     void fillRecent();
 
     QListWidget *m_recent;
+    QLabel *m_noRecent; // instead of an empty list
 };

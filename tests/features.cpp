@@ -23,6 +23,7 @@
 #include "runcontroller.h"
 #include "settings.h"
 #include "shortcuts.h"
+#include "sidepanel.h"
 #include "testfinder.h"
 #include "updates.h"
 
@@ -45,11 +46,13 @@
 #include <QRandomGenerator>
 #include <QSignalSpy>
 #include <QScrollBar>
+#include <QSplitter>
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
+#include <QToolBar>
 #include <QTreeWidget>
 
 // Tests of what makes the editor an IDE: editing, navigation, Git and debugging.
@@ -775,6 +778,92 @@ private slots:
         QVERIFY(visible().startsWith(QStringLiteral("+-")));
     }
 
+    void panelsOnBothSides()
+    {
+        write(QStringLiteral("p/a.md"), "# One\n\n# Two\n");
+        auto w = window();
+        w->openFile(path(QStringLiteral("p/a.md")));
+        auto *outline = w->findChild<Outline *>();
+        auto *right = w->findChild<SidePanel *>();
+        QVERIFY(right->isAncestorOf(outline));
+        QTRY_COMPARE(outline->topLevelItemCount(), 2);
+
+        // Icons on the tabs, with the names in the tool tips.
+        auto *tabs = qobject_cast<QTabWidget *>(qobject_cast<QSplitter *>(right->parentWidget())->widget(0));
+        QStringList names;
+        for (const QTabWidget *side : {tabs, static_cast<QTabWidget *>(right)})
+            for (int i = 0; i < side->count(); ++i) {
+                QVERIFY(side->tabText(i).isEmpty() && !side->tabIcon(i).isNull());
+                names << side->tabToolTip(i);
+            }
+        QCOMPARE(names, QStringList({"Files", "Git", "Search", "Outline"}));
+
+        // The buttons are at both ends of the bar.
+        QAction *leftAction = entry(*w, QStringLiteral("view.sidebar")), *rightAction = entry(*w, QStringLiteral("view.rightPanel"));
+        const QList<QAction *> bar = w->findChild<RunController *>()->toolBar()->actions();
+        QCOMPARE(bar.first(), leftAction);
+        QCOMPARE(bar.last(), rightAction);
+        auto *splitter = qobject_cast<QSplitter *>(right->parentWidget());
+        QWidget *left = splitter->widget(0);
+        QVERIFY(leftAction->isChecked() && rightAction->isChecked());
+        QVERIFY(SidePanel::widthOf(left) > 150 && SidePanel::widthOf(right) > 150);
+
+        const int width = SidePanel::widthOf(right);
+        rightAction->trigger();
+        QVERIFY(right->isHidden() && !rightAction->isChecked() && leftAction->isChecked());
+        rightAction->trigger();
+        QVERIFY(!right->isHidden() && rightAction->isChecked());
+        QVERIFY(qAbs(SidePanel::widthOf(right) - width) < 20);
+
+        // Dragged shut, one click brings it back.
+        SidePanel::setWidthOf(right, 0);
+        emit splitter->splitterMoved(0, 2);
+        QVERIFY(!rightAction->isChecked());
+        rightAction->trigger();
+        QVERIFY(rightAction->isChecked() && SidePanel::widthOf(right) >= 200);
+
+        // What needs a panel shows it, and the button follows.
+        leftAction->trigger();
+        QVERIFY(left->isHidden());
+        entry(*w, QStringLiteral("edit.findInFiles"))->trigger();
+        QVERIFY(SidePanel::widthOf(left) >= 200 && leftAction->isChecked());
+
+        // Another project closes the panels of plugins, but not the outline.
+        QDir().mkpath(path(QStringLiteral("other")));
+        right->setProject(path(QStringLiteral("other")));
+        QVERIFY(right->isAncestorOf(outline));
+
+        // The next window is as the user left this one.
+        rightAction->trigger();
+        w = window();
+        QVERIFY(w->findChild<SidePanel *>()->isHidden());
+        QVERIFY(!entry(*w, QStringLiteral("view.rightPanel"))->isChecked());
+    }
+
+    void pluginPagesGetMoreRoom()
+    {
+        const auto w = window();
+        auto *right = w->findChild<SidePanel *>();
+        const int width = SidePanel::widthOf(right);
+        right->open(QStringLiteral("android-emulator"));
+        if (right->count() != 2)
+            QSKIP("no emulator panel");
+        QVERIFY(SidePanel::widthOf(right) >= 400);
+        emit right->tabCloseRequested(1);
+        QCOMPARE(right->count(), 1);
+        QVERIFY(qAbs(SidePanel::widthOf(right) - width) < 20);
+
+        // If the user does not want the panel, it goes away again with the page.
+        QAction *action = entry(*w, QStringLiteral("view.rightPanel"));
+        action->trigger();
+        right->open(QStringLiteral("android-emulator"));
+        QVERIFY(SidePanel::widthOf(right) >= 400);
+        QTRY_VERIFY(action->isChecked());
+        emit right->tabCloseRequested(1);
+        QVERIFY(right->isHidden());
+        QTRY_VERIFY(!action->isChecked());
+    }
+
     void markdownOutline()
     {
         const QList<Symbol> symbols = markdownSymbols(QStringLiteral("# A\ntext\n### B #\n```\n# no\n```\n## C\n"));
@@ -801,8 +890,6 @@ private slots:
         const auto w = window();
         w->openFile(path(QStringLiteral("p/lib/a.dart")));
         auto *outline = w->findChild<Outline *>();
-        auto *sidebar = qobject_cast<QTabWidget *>(outline->parentWidget()->parentWidget());
-        sidebar->setCurrentWidget(outline);
         QTRY_COMPARE_WITH_TIMEOUT(outline->topLevelItemCount(), 2, 30000);
         QCOMPARE(outline->topLevelItem(0)->childCount(), 2);
         emit outline->itemClicked(outline->topLevelItem(1), 0);

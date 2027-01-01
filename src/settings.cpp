@@ -196,6 +196,16 @@ void setHints(bool on)
     setPluginState(QStringLiteral("hints"), on);
 }
 
+bool panelShown(const QString &panel)
+{
+    return pluginState()[panel].toBool(true);
+}
+
+void setPanelShown(const QString &panel, bool on)
+{
+    setPluginState(panel, on);
+}
+
 void zoom(int steps)
 {
     // The size in the preferences stays the normal one.

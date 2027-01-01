@@ -122,7 +122,8 @@ QList<Shortcuts::Command> makeCommands()
 
     group = tr("View");
     add("view.commands", tr("All Commands…"), C | S | Qt::Key_P);
-    add("view.sidebar", tr("Toggle Sidebar"), C | Qt::Key_B);
+    add("view.sidebar", tr("Toggle Left Panel"), C | Qt::Key_B);
+    add("view.rightPanel", tr("Toggle Right Panel"), C | A | Qt::Key_B);
     add("view.panel", tr("Toggle Bottom Panel"), C | Qt::Key_J);
     add("view.terminal", tr("Terminal"), terminal | Qt::Key_QuoteLeft);
     add("view.newTerminal", tr("New Terminal"), terminal | S | Qt::Key_QuoteLeft);
@@ -270,6 +271,16 @@ QAction *action(const QString &id, QObject *parent)
     auto *action = new QAction(command(id).name, parent);
     bind(action, id);
     return action;
+}
+
+void showInToolTip(QAction *action)
+{
+    const auto show = [action] {
+        const QString keys = action->shortcut().toString(QKeySequence::NativeText);
+        action->setToolTip(keys.isEmpty() ? action->text() : QStringLiteral("%1 (%2)").arg(action->text(), keys));
+    };
+    show();
+    QObject::connect(action, &QAction::changed, action, show);
 }
 
 bool matches(const QKeyEvent *event, const QString &id)

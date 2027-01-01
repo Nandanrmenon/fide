@@ -6,7 +6,8 @@
 // dark toolbar. These colors are readable on both light and dark ones.
 namespace Icons {
 
-enum Shape { Play, Stop, Bolt, Restart, Back, Forward, Home, Overview, Rotate, Power, Copy, Check, Bug, Pause, StepOver, StepInto, StepOut };
+enum Shape { Play, Stop, Bolt, Restart, Back, Forward, Home, Overview, Rotate, Power, Copy, Check, Bug, Pause, StepOver, StepInto, StepOut, LeftPanel, RightPanel,
+             Files, Branch, Search, List, Globe, Phone, NewFolder, Plugins, Sliders };
 
 QIcon get(Shape shape);
 

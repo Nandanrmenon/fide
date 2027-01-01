@@ -212,6 +212,7 @@ EmulatorPanel::EmulatorPanel(QWidget *parent)
     top->setContentsMargins(6, 4, 6, 4);
     top->addWidget(m_devices, 1);
     top->addWidget(m_start);
+    m_buttons->setIconSize({16, 16});
     top->addWidget(m_buttons);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);

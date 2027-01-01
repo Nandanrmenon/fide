@@ -1,3 +1,4 @@
+#include "shortcuts.h"
 #include "forge.h"
 #include "codeeditor.h"
 #include "diffview.h"
@@ -2011,6 +2012,73 @@ private slots:
         QCOMPARE(read(QStringLiteral("p/node_modules/m.js")), QByteArray("old\n"));
         answer(QMessageBox::Discard);
         window.close();
+    }
+
+    void searchResultsFollowChanges()
+    {
+        write(QStringLiteral("p/a.txt"), "find me\nother\nfind me\n");
+        write(QStringLiteral("p/b.txt"), "nothing\n");
+        write(QStringLiteral("p/c.txt"), "find me\n");
+        write(QStringLiteral("p/node_modules/m.js"), "find me\n");
+        MainWindow window;
+        window.setAttribute(Qt::WA_DeleteOnClose, false);
+        window.show();
+        window.openProject(path(QStringLiteral("p")));
+        auto *panel = window.findChild<SearchPanel *>();
+        auto *results = panel->findChild<QTreeWidget *>();
+        auto *tabs = qobject_cast<QTabWidget *>(panel->parentWidget()->parentWidget());
+        QVERIFY(tabs);
+        tabs->setCurrentWidget(panel);
+        const auto saveAll = [&] {
+            for (QAction *action : window.findChildren<QAction *>())
+                if (action->text() == Shortcuts::command(QStringLiteral("file.saveAll")).name)
+                    action->trigger();
+        };
+        const auto shown = [&] {
+            QStringList out;
+            for (int i = 0; i < results->topLevelItemCount(); ++i)
+                out << results->topLevelItem(i)->text(0);
+            return out;
+        };
+        panel->findChildren<QLineEdit *>()[0]->setText(QStringLiteral("find me"));
+        QTRY_COMPARE(shown(), QStringList({"a.txt  (2)", "c.txt  (1)"}));
+        results->topLevelItem(1)->setExpanded(false);
+
+        // Code is removed and saved.
+        CodeEditor *editor = window.openFile(path(QStringLiteral("p/a.txt")));
+        editor->replaceText(QStringLiteral("new\nother\nfind me\n"));
+        QTRY_COMPARE(shown(), QStringList({"a.txt  (1)", "c.txt  (1)"}));
+        QCOMPARE(results->topLevelItem(0)->child(0)->text(0), QStringLiteral("3: find me"));
+        QVERIFY(results->topLevelItem(0)->isExpanded() && !results->topLevelItem(1)->isExpanded());
+        editor->replaceText(QStringLiteral("gone\n"));
+        saveAll();
+        QTRY_COMPARE(shown(), QStringList({"c.txt  (1)"}));
+
+        // Text is added, in the order of the files.
+        editor->replaceText(QStringLiteral("find me\n"));
+        CodeEditor *other = window.openFile(path(QStringLiteral("p/b.txt")));
+        other->replaceText(QStringLiteral("find me, find me\n"));
+        QTRY_COMPARE(shown(), QStringList({"a.txt  (1)", "b.txt  (2)", "c.txt  (1)"}));
+        saveAll();
+
+        // Other programs change files, and the user is at another page meanwhile.
+        tabs->setCurrentIndex(0);
+        write(QStringLiteral("p/c.txt"), "no\n");
+        write(QStringLiteral("p/d.txt"), "find me\n");
+        emit window.findChild<GitPanel *>()->pulled();
+        QTest::qWait(400);
+        QCOMPARE(results->topLevelItemCount(), 3);
+        tabs->setCurrentWidget(panel);
+        QTRY_COMPARE(shown(), QStringList({"a.txt  (1)", "b.txt  (2)", "d.txt  (1)"}));
+
+        // Files that are not searched stay out.
+        window.openFile(path(QStringLiteral("p/node_modules/m.js")))->replaceText(QStringLiteral("find me twice: find me\n"));
+        saveAll();
+        QTest::qWait(700);
+        QCOMPARE(shown(), QStringList({"a.txt  (1)", "b.txt  (2)", "d.txt  (1)"}));
+        for (const QLabel *label : panel->findChildren<QLabel *>())
+            if (!label->text().isEmpty())
+                QCOMPARE(label->text(), QStringLiteral("4 results in 3 files"));
     }
 
     void gitStatusParsing()

@@ -336,6 +336,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (m_project.isEmpty())
             return;
         m_tree->refresh();
+        m_search->refresh();
         m_git->refresh();
         m_checkFiles.start();
     });
@@ -1021,6 +1022,7 @@ void MainWindow::refreshProject()
     if (m_project.isEmpty())
         return;
     m_tree->refresh();
+    m_search->refresh();
     m_git->refresh();
     m_checkFiles.start();
     m_run->setProject(Project::detect(m_project));
@@ -1136,6 +1138,7 @@ void MainWindow::changeEvent(QEvent *event)
     // Pick up files changed by other programs while Fide was in the background.
     if (event->type() == QEvent::ActivationChange && isActiveWindow() && !m_project.isEmpty()) {
         m_tree->refresh();
+        m_search->refresh();
         m_git->refresh();
         m_checkFiles.start();
     }
@@ -1340,10 +1343,11 @@ CodeEditor *MainWindow::openFile(const QString &path)
         if (!modified)
             Backups::remove(editor->path());
     });
-    connect(editor, &QPlainTextEdit::textChanged, this, [this] {
+    connect(editor, &QPlainTextEdit::textChanged, this, [this, editor] {
         if (!m_backupTimer.isActive()) // also while the user keeps on typing
             m_backupTimer.start();
         m_outlineTimer.start();
+        m_search->fileChanged(editor->path());
     });
     connect(editor, &QPlainTextEdit::cursorPositionChanged, this, [this, editor] {
         if (editor != currentEditor())
@@ -1517,6 +1521,7 @@ bool MainWindow::save(CodeEditor *editor, bool automatic)
             || QFileInfo(editor->path()).path() == m_project) // a manifest may have changed
             m_run->setProject(Project::detect(m_project));
         m_git->refresh();
+        m_search->fileChanged(editor->path());
         return true;
     }
     const QString title = tr("Could not save %1").arg(QFileInfo(editor->path()).fileName());
@@ -2010,6 +2015,7 @@ void MainWindow::removeEditor(CodeEditor *editor)
     Backups::remove(editor->path());
     removePage(editor);
     editor->deleteLater();
+    m_search->fileChanged(editor->path()); // what was not saved is gone
     watchFiles();
 }
 
@@ -2394,6 +2400,7 @@ void MainWindow::createItem(const QString &folder, bool isFolder)
     }
     m_tree->expandFolder(folder);
     m_tree->refresh();
+    m_search->refresh();
     m_git->refresh();
     if (!isFolder)
         openFile(path);
@@ -2452,6 +2459,7 @@ void MainWindow::renameItem(const QString &path)
     watchFiles();
     updateActions();
     m_tree->refresh();
+    m_search->refresh();
     m_git->refresh();
 }
 
@@ -2482,5 +2490,6 @@ void MainWindow::deleteItem(const QString &path)
         if (isWithin(image->path(), path))
             removeImage(image);
     m_tree->refresh();
+    m_search->refresh();
     m_git->refresh();
 }

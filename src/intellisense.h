@@ -77,7 +77,7 @@ private:
     QJsonObject positionParams(QPoint position) const;
 
     void update(bool manual);
-    void requestCompletion(QPoint position, int startColumn, QChar trigger);
+    void requestCompletion(QPoint position, int startColumn, QChar trigger, int attempts = 6);
     void showCompletions();
     void completionSelected();
     void accept(QJsonObject item);

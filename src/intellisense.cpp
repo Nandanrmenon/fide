@@ -337,7 +337,7 @@ void Intellisense::update(bool manual)
     requestCompletion(cursor, start, triggered && prefix.isEmpty() ? previous : QChar());
 }
 
-void Intellisense::requestCompletion(QPoint position, int startColumn, QChar trigger)
+void Intellisense::requestCompletion(QPoint position, int startColumn, QChar trigger, int attempts)
 {
     flush();
     QJsonObject params = positionParams(position);
@@ -360,6 +360,12 @@ void Intellisense::requestCompletion(QPoint position, int startColumn, QChar tri
                               m_session.items << ownSnippets(m_editor);
                           m_resolved.clear();
                           showCompletions();
+                          // A busy server gives up early and says so. Nobody would ask again until the next key.
+                          if (items.isEmpty() && m_session.incomplete && attempts > 1)
+                              QTimer::singleShot(400, this, [=, this] {
+                                  if (request == m_completionRequest && isReady() && m_editor->cursorPosition() == position)
+                                      requestCompletion(position, startColumn, trigger, attempts - 1);
+                              });
                       });
 }
 

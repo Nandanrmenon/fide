@@ -42,6 +42,13 @@ struct Forge {
     QStringList checkOut(const QString &number) const;
     QStringList signIn() const;
 
+    // Whether the user is signed in there with Fide itself, or can be.
+    bool canSignIn() const;
+    bool isSignedIn() const;
+    // Where the changes of a request are on the server, and how the branch for them is called here.
+    QString requestRef(const QString &number) const;
+    QString requestBranch(const QString &number) const;
+
 private:
     QUrl page(const QString &rest, const QString &query = {}, const QString &fragment = {}) const;
     QStringList repository() const;
@@ -56,7 +63,10 @@ struct ForgeItem {
     QUrl url;
     State state = Open;
 
+    // Reads what the programs print.
     static QList<ForgeItem> parse(Forge::Kind kind, Forge::View view, const QJsonArray &json);
+    // Turns what the website itself answers into that.
+    static QJsonArray fromWebsite(Forge::Kind kind, Forge::View view, const QByteArray &answer);
 };
 
 // The page of the Git panel with them.
@@ -83,6 +93,9 @@ signals:
     void checkOutRequested(const QStringList &arguments);
     // The program asks things in a terminal.
     void signInRequested(const QString &command);
+    // The same with git alone.
+    void requestCheckOutRequested(const QString &number);
+    void noteRead(const QString &text);
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -90,6 +103,12 @@ protected:
 private:
     void showItems(const QList<ForgeItem> &items);
     void showNote(const QString &text, bool signIn = false);
+    void startSignIn();
+    void endSignIn();
+    void showCode(const QString &code, const QUrl &page);
+    void showAccountMenu();
+    void askProgram(int request, Forge::View view);
+    void askWebsite(int request, Forge::View view);
     void showMenu(const QPoint &at);
     void showChanges(const ForgeItem &item);
 
@@ -102,6 +121,11 @@ private:
     QWidget *m_message;
     QLabel *m_note;
     QPushButton *m_signIn;
+    QToolButton *m_account;
+    QLabel *m_code; // to enter on the website
+    QPushButton *m_cancel;
+    QString m_signingIn; // the server
+    QUrl m_codePage;
     QList<ForgeItem> m_items;
     int m_request = 0;
     bool m_loaded = false;

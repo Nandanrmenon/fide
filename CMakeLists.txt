@@ -12,6 +12,7 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Network Widgets Svg)
 qt_standard_project_setup()
 
 qt_add_library(fidecore STATIC
+  src/accounts.cpp src/accounts.h
   src/backups.cpp src/backups.h
   src/browsermodule.cpp src/browsermodule.h
   src/codeeditor.cpp src/codeeditor.h
@@ -46,6 +47,7 @@ qt_add_library(fidecore STATIC
   src/newprojectdialog.cpp src/newprojectdialog.h
   src/outline.cpp src/outline.h
   src/outputview.cpp src/outputview.h
+  src/passwordstore.cpp src/passwordstore.h
   src/plugins.cpp src/plugins.h
   src/pluginsdialog.cpp src/pluginsdialog.h
   src/popuplist.cpp src/popuplist.h
@@ -78,6 +80,15 @@ else()
 endif()
 if(UNIX AND NOT APPLE)
   target_link_libraries(fidecore PUBLIC util) # openpty, with older C libraries
+endif()
+# For the password store of the system.
+if(WIN32)
+  target_link_libraries(fidecore PUBLIC advapi32)
+elseif(APPLE)
+  target_link_libraries(fidecore PUBLIC "-framework Security" "-framework CoreFoundation")
+else()
+  find_package(Qt6 6.8 REQUIRED COMPONENTS DBus)
+  target_link_libraries(fidecore PUBLIC Qt6::DBus)
 endif()
 # The official plugins are part of the program, so installing one needs no network.
 file(GLOB FIDE_PLUGINS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS plugins/*.json)

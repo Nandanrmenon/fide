@@ -1,5 +1,6 @@
 #include "forge.h"
 
+#include "accounts.h"
 #include "icons.h"
 #include "listrows.h"
 #include "tools.h"
@@ -165,6 +166,54 @@ QStringList Forge::signIn() const
     return {program(), QStringLiteral("auth"), QStringLiteral("login"), QStringLiteral("--hostname"), host};
 }
 
+bool Forge::canSignIn() const
+{
+    return secure && Accounts::supports(host);
+}
+
+bool Forge::isSignedIn() const
+{
+    return canSignIn() && !Accounts::instance()->user(host).isEmpty();
+}
+
+QString Forge::requestRef(const QString &number) const
+{
+    return (kind == GitLab ? QStringLiteral("refs/merge-requests/%1/head") : QStringLiteral("refs/pull/%1/head")).arg(number);
+}
+
+QString Forge::requestBranch(const QString &number) const
+{
+    return (kind == GitLab ? QStringLiteral("mr-%1") : QStringLiteral("pr-%1")).arg(number);
+}
+
+QJsonArray ForgeItem::fromWebsite(Forge::Kind kind, Forge::View view, const QByteArray &answer)
+{
+    const QJsonDocument json = QJsonDocument::fromJson(answer);
+    if (kind != Forge::GitHub)
+        return json.array(); // glab prints it as it is
+    QJsonArray out;
+    if (view == Forge::Requests) {
+        for (const QJsonValue &node : json[u"data"][u"repository"][u"pullRequests"][u"nodes"].toArray()) {
+            QJsonObject item = node.toObject();
+            const QJsonValue checks = node[u"commits"][u"nodes"][0][u"commit"][u"statusCheckRollup"];
+            item[u"statusCheckRollup"] = checks.isObject() ? QJsonArray{checks} : QJsonArray();
+            out << item;
+        }
+    } else if (view == Forge::Issues) {
+        for (const QJsonValue &issue : json.array())
+            if (!issue[u"pull_request"].isObject()) // GitHub counts these as issues too
+                out << QJsonObject{{QStringLiteral("number"), issue[u"number"]}, {QStringLiteral("title"), issue[u"title"]}, {QStringLiteral("author"), issue[u"user"]},
+                                   {QStringLiteral("url"), issue[u"html_url"]}, {QStringLiteral("updatedAt"), issue[u"updated_at"]}};
+    } else {
+        for (const QJsonValue &run : json[u"workflow_runs"].toArray())
+            out << QJsonObject{{QStringLiteral("displayTitle"), run[u"display_title"]}, {QStringLiteral("workflowName"), run[u"name"]},
+                               {QStringLiteral("status"), run[u"status"]}, {QStringLiteral("conclusion"), run[u"conclusion"]},
+                               {QStringLiteral("headBranch"), run[u"head_branch"]}, {QStringLiteral("url"), run[u"html_url"]},
+                               {QStringLiteral("createdAt"), run[u"created_at"]}};
+    }
+    return out;
+}
+
 QList<ForgeItem> ForgeItem::parse(Forge::Kind kind, Forge::View view, const QJsonArray &json)
 {
     const bool gitHub = kind == Forge::GitHub;
@@ -216,13 +265,28 @@ QList<ForgeItem> ForgeItem::parse(Forge::Kind kind, Forge::View view, const QJso
 
 ForgePage::ForgePage(QWidget *parent)
     : QWidget(parent), m_view(new QComboBox), m_refresh(new QToolButton), m_new(new QPushButton), m_list(new QListWidget),
-      m_note(new QLabel), m_signIn(new QPushButton(tr("Sign In…")))
+      m_note(new QLabel), m_signIn(new QPushButton(tr("Sign In…"))), m_account(new QToolButton), m_code(new QLabel),
+      m_cancel(new QPushButton(tr("Cancel")))
 {
     setObjectName(QStringLiteral("forge"));
     m_refresh->setIcon(Icons::get(Icons::Rotate));
     m_refresh->setIconSize({16, 16});
     m_refresh->setAutoRaise(true);
     m_refresh->setToolTip(tr("Ask again"));
+    m_account->setObjectName(QStringLiteral("account"));
+    m_account->setIcon(Icons::get(Icons::More));
+    m_account->setIconSize({16, 16});
+    m_account->setAutoRaise(true);
+    m_account->setToolTip(tr("Account"));
+    m_signIn->setObjectName(QStringLiteral("signIn"));
+    m_code->setObjectName(QStringLiteral("code"));
+    m_code->setAlignment(Qt::AlignCenter);
+    m_code->setTextFormat(Qt::PlainText);
+    m_code->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    QFont large = m_code->font();
+    large.setBold(true);
+    large.setPointSizeF(large.pointSizeF() * 1.6);
+    m_code->setFont(large);
     m_list->setItemDelegate(new RowDelegate(m_list));
     m_list->setFrameShape(QFrame::NoFrame);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -235,6 +299,7 @@ ForgePage::ForgePage(QWidget *parent)
     auto *top = new QHBoxLayout;
     top->addWidget(m_view, 1);
     top->addWidget(m_refresh);
+    top->addWidget(m_account);
     auto *head = new QVBoxLayout;
     head->setContentsMargins(8, 8, 8, 8);
     head->addLayout(top);
@@ -243,7 +308,9 @@ ForgePage::ForgePage(QWidget *parent)
     auto *message = new QVBoxLayout(m_message);
     message->setContentsMargins(20, 20, 20, 20);
     message->addWidget(m_note);
+    message->addWidget(m_code);
     message->addWidget(m_signIn, 0, Qt::AlignCenter);
+    message->addWidget(m_cancel, 0, Qt::AlignCenter);
     message->addStretch();
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -258,7 +325,42 @@ ForgePage::ForgePage(QWidget *parent)
     });
     connect(m_refresh, &QToolButton::clicked, this, &ForgePage::load);
     connect(m_new, &QPushButton::clicked, this, [this] { openUrl(m_forge.newRequest(m_branch)); });
-    connect(m_signIn, &QPushButton::clicked, this, [this] { emit signInRequested(m_forge.signIn().join(u' ')); });
+    connect(m_account, &QToolButton::clicked, this, &ForgePage::showAccountMenu);
+    connect(m_signIn, &QPushButton::clicked, this, [this] {
+        if (!m_signingIn.isEmpty()) {
+            QApplication::clipboard()->setText(m_code->text());
+            openUrl(m_codePage);
+        } else if (m_forge.canSignIn()) {
+            startSignIn();
+        } else {
+            emit signInRequested(m_forge.signIn().join(u' '));
+        }
+    });
+    connect(m_cancel, &QPushButton::clicked, this, [this] {
+        Accounts::instance()->cancel();
+        endSignIn();
+        load();
+    });
+    Accounts *accounts = Accounts::instance();
+    connect(accounts, &Accounts::codeReady, this, [this](const QString &host, const QString &code, const QUrl &page) {
+        if (host == m_signingIn)
+            showCode(code, page);
+    });
+    connect(accounts, &Accounts::finished, this, [this](const QString &host, const QString &error, const QString &note) {
+        if (host != m_signingIn)
+            return;
+        endSignIn();
+        if (!error.isEmpty())
+            showNote(tr("Signing in to %1 did not work.\n\n%2").arg(m_forge.name(), error), true);
+        if (!note.isEmpty())
+            emit noteRead(note);
+    });
+    connect(accounts, &Accounts::changed, this, [this](const QString &host) {
+        if (host != m_forge.host)
+            return;
+        m_loaded = false;
+        load();
+    });
     connect(m_list, &QListWidget::customContextMenuRequested, this, &ForgePage::showMenu);
     connect(m_list, &QListWidget::itemActivated, this, [this](const QListWidgetItem *chosen) {
         const ForgeItem item = m_items.value(m_list->row(chosen));
@@ -280,6 +382,10 @@ void ForgePage::setForge(const Forge &forge)
 {
     if (forge == m_forge)
         return;
+    if (!m_signingIn.isEmpty()) {
+        Accounts::instance()->cancel();
+        endSignIn();
+    }
     m_forge = forge;
     {
         const QSignalBlocker blocker(m_view);
@@ -306,7 +412,7 @@ void ForgePage::showEvent(QShowEvent *event)
 void ForgePage::load()
 {
     const int request = ++m_request;
-    if (!isVisible() || m_forge.kind == Forge::None)
+    if (!isVisible() || m_forge.kind == Forge::None || !m_signingIn.isEmpty())
         return;
     m_loaded = true;
     m_items.clear();
@@ -314,15 +420,28 @@ void ForgePage::load()
     const QString program = m_forge.program();
     m_view->setVisible(!program.isEmpty());
     m_refresh->setVisible(!program.isEmpty());
+    m_account->setVisible(m_forge.canSignIn());
     if (program.isEmpty())
         return showNote(tr("Fide cannot list what is on %1 yet. The More menu has links to the website.").arg(m_forge.name()));
-    if (Tools::find(program).isEmpty())
+    const auto view = Forge::View(m_view->currentIndex());
+    const bool signedIn = m_forge.isSignedIn();
+    if (!signedIn && Tools::find(program).isEmpty()) {
+        if (m_forge.canSignIn())
+            return showNote(tr("Sign in to see what is on %1.").arg(m_forge.name()), true);
         return showNote(tr("To see them here, install the program %1 (%2) and sign in with it.")
                             .arg(program, m_forge.kind == Forge::GitHub ? QStringLiteral("https://cli.github.com")
                                                                        : QStringLiteral("https://gitlab.com/gitlab-org/cli")));
+    }
     showNote(tr("Asking %1…").arg(m_forge.name()));
-    const auto view = Forge::View(m_view->currentIndex());
-    run(program, m_forge.list(view), [this, request, view](bool ok, const QByteArray &output, const QByteArray &errors) {
+    if (signedIn)
+        askWebsite(request, view);
+    else
+        askProgram(request, view);
+}
+
+void ForgePage::askProgram(int request, Forge::View view)
+{
+    run(m_forge.program(), m_forge.list(view), [this, request, view](bool ok, const QByteArray &output, const QByteArray &errors) {
         if (request != m_request)
             return;
         const QJsonDocument json = QJsonDocument::fromJson(output);
@@ -334,6 +453,87 @@ void ForgePage::load()
         }
         showItems(ForgeItem::parse(m_forge.kind, view, json.array()));
     });
+}
+
+void ForgePage::askWebsite(int request, Forge::View view)
+{
+    const auto done = [this, request, view](int status, const QByteArray &output) {
+        if (request != m_request)
+            return;
+        const QJsonDocument json = QJsonDocument::fromJson(output);
+        QString text = json[u"message"].toVariant().toString();
+        if (text.isEmpty())
+            text = json[u"errors"][0][u"message"].toString();
+        if (status == 200 && text.isEmpty())
+            return showItems(ForgeItem::parse(m_forge.kind, view, ForgeItem::fromWebsite(m_forge.kind, view, output)));
+        if (status == 401)
+            return showNote(tr("Your sign-in to %1 could not be used. Sign in again.").arg(m_forge.name()), true);
+        if (!status)
+            text = tr("There is no connection to the server.");
+        else if (status == 404)
+            text = tr("This repository is not there, or your account may not see it.");
+        showNote(tr("%1 could not be asked.\n\n%2").arg(m_forge.name(), text.isEmpty() ? QString::number(status) : text.left(600)));
+    };
+    Accounts *accounts = Accounts::instance();
+    if (m_forge.kind == Forge::GitLab) {
+        const QString project = QStringLiteral("/projects/") + QString::fromLatin1(QUrl::toPercentEncoding(m_forge.path));
+        accounts->ask(m_forge.host, project + (view == Forge::Requests ? QStringLiteral("/merge_requests?state=opened&per_page=50")
+                                                   : view == Forge::Issues ? QStringLiteral("/issues?state=opened&per_page=50")
+                                                                           : QStringLiteral("/pipelines?per_page=50")), done);
+    } else if (view == Forge::Requests) {
+        // The older kind of question does not tell about reviews and checks.
+        const QJsonObject names{{QStringLiteral("owner"), m_forge.path.section(u'/', 0, 0)}, {QStringLiteral("name"), m_forge.path.section(u'/', 1)}};
+        const QString query = QStringLiteral(
+            "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:50,orderBy:{field:CREATED_AT,direction:DESC}){"
+            "nodes{number title isDraft reviewDecision url updatedAt author{login} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}");
+        accounts->ask(m_forge.host, QStringLiteral("/graphql"), done, "application/json",
+                      QJsonDocument(QJsonObject{{QStringLiteral("query"), query}, {QStringLiteral("variables"), names}}).toJson(QJsonDocument::Compact));
+    } else {
+        accounts->ask(m_forge.host, QStringLiteral("/repos/") + QString::fromLatin1(QUrl::toPercentEncoding(m_forge.path, "/"))
+                          + (view == Forge::Issues ? QStringLiteral("/issues?state=open&per_page=50") : QStringLiteral("/actions/runs?per_page=50")), done);
+    }
+}
+
+// ---- Signing in ----
+
+void ForgePage::startSignIn()
+{
+    ++m_request; // what was asked before does not matter now
+    m_signingIn = m_forge.host;
+    showNote(tr("Asking %1…").arg(m_forge.name()));
+    m_cancel->show();
+    Accounts::instance()->signIn(m_forge.host);
+}
+
+void ForgePage::showCode(const QString &code, const QUrl &page)
+{
+    m_codePage = page;
+    m_code->setText(code);
+    m_signIn->setText(tr("Copy Code and Open %1").arg(m_forge.name()));
+    showNote(tr("Enter this code on %1 and allow Fide to use your account. Never enter a code that somebody else sent you.").arg(m_forge.name()), true);
+    m_code->show();
+    m_cancel->show();
+}
+
+void ForgePage::endSignIn()
+{
+    m_signingIn.clear();
+    m_code->clear();
+    m_codePage.clear();
+    m_signIn->setText(tr("Sign In…"));
+}
+
+void ForgePage::showAccountMenu()
+{
+    QMenu menu;
+    Accounts *accounts = Accounts::instance();
+    if (const QString name = accounts->user(m_forge.host); !name.isEmpty()) {
+        menu.addAction(tr("Signed in as %1").arg(QString(name).replace(u'&', QStringLiteral("&&"))))->setEnabled(false);
+        menu.addAction(tr("Sign Out"), this, [&] { accounts->signOut(m_forge.host); });
+    } else {
+        menu.addAction(tr("Sign In…"), this, &ForgePage::startSignIn)->setEnabled(m_signingIn.isEmpty());
+    }
+    menu.exec(m_account->mapToGlobal(QPoint(0, m_account->height())));
 }
 
 void ForgePage::showItems(const QList<ForgeItem> &items)
@@ -362,10 +562,21 @@ void ForgePage::showNote(const QString &text, bool signIn)
     m_message->setVisible(!text.isEmpty());
     m_list->setVisible(text.isEmpty());
     m_signIn->setVisible(signIn);
+    m_code->hide();
+    m_cancel->hide();
 }
 
 void ForgePage::showChanges(const ForgeItem &item)
 {
+    if (m_forge.isSignedIn()) {
+        const bool gitLab = m_forge.kind == Forge::GitLab;
+        const QString path = gitLab ? QStringLiteral("/projects/%1/merge_requests/%2/raw_diffs").arg(QString::fromLatin1(QUrl::toPercentEncoding(m_forge.path)), item.number)
+                                    : QStringLiteral("/repos/%1/pulls/%2").arg(QString::fromLatin1(QUrl::toPercentEncoding(m_forge.path, "/")), item.number);
+        Accounts::instance()->ask(m_forge.host, path, [this, item](int status, const QByteArray &output) {
+            emit patchRead(u'#' + item.number, status == 200 ? QString::fromUtf8(output) : tr("The changes could not be read."));
+        }, gitLab ? "text/plain" : "application/vnd.github.diff");
+        return;
+    }
     run(m_forge.program(), m_forge.changes(item.number), [this, item](bool ok, const QByteArray &output, const QByteArray &errors) {
         emit patchRead(u'#' + item.number, QString::fromUtf8(ok ? output : errors));
     });
@@ -380,7 +591,12 @@ void ForgePage::showMenu(const QPoint &at)
     QMenu menu;
     if (m_view->currentIndex() == Forge::Requests) {
         menu.addAction(tr("Show Changes"), this, [&] { showChanges(item); });
-        menu.addAction(tr("Check Out"), this, [&] { emit checkOutRequested(m_forge.checkOut(item.number)); })
+        menu.addAction(tr("Check Out"), this, [&] {
+            if (m_forge.isSignedIn())
+                emit requestCheckOutRequested(item.number);
+            else
+                emit checkOutRequested(m_forge.checkOut(item.number));
+        })
             ->setToolTip(tr("Switches to its branch"));
     }
     menu.addAction(tr("Open on %1").arg(m_forge.name()), this, [&] { openUrl(item.url); });

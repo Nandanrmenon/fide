@@ -20,7 +20,7 @@ Fide is a simple code editor for Linux, Windows and macOS that plugins turn into
 - **Nothing gets lost:** Fide keeps a copy of unsaved text and offers it after a crash.
 - **Markdown:** a live preview next to the text, and buttons and shortcuts for formatting.
 - **Git:** see changes next to the code, choose files and commit, pull, push, discard, merge branches, make tags and solve conflicts. Stash all changes or only some files, and bring them back later. Search the history, and see who changed a line.
-- **GitHub and GitLab:** see pull requests, issues and builds in the Git panel, and open a file or commit on the website. The lists need the program `gh` or `glab`, signed in.
+- **GitHub and GitLab:** see pull requests, issues and builds in the Git panel, and open a file or commit on the website. Sign in with a code on the website, or use the program `gh` or `glab` if you have it. Push and pull can use the same sign-in. Fide keeps it in the password store of your system.
 - **Terminal:** your own shell in the project folder.
 - **Code help:** completion, errors, formatting, renaming, finding definitions and references, and types and parameter names shown in the code, through language servers. The other places of the name at the cursor are marked. Fide can install some of them for you.
 - **Run:** start your project or its tasks with a button. *Project > Edit Project Commands* adds your own to a `.fide.json` file.

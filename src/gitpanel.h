@@ -105,7 +105,7 @@ public:
 
     using Callback = std::function<void(bool ok, const QByteArray &output)>;
     // Runs a git command that only reads.
-    void git(const QStringList &arguments, Callback callback, bool mergeErrors = false);
+    void git(const QStringList &arguments, Callback callback, bool mergeErrors = false, const QHash<QString, QString> &variables = {});
     // The text of a file in the last commit, and who wrote it. Not ok if it is not in there.
     void readCommitted(const QString &path, std::function<void(bool ok, const QString &text)> done);
     void readBlame(const QString &path, Callback done);
@@ -141,6 +141,9 @@ private:
     using Result = std::function<void(bool ok, const QByteArray &output, const QByteArray &errors)>;
     void execute(const QString &program, const QStringList &arguments, Result done);
     void start(const QString &program, const QStringList &arguments, std::function<void(bool ok, const QString &output)> done);
+    // For commands that talk to a server. If git has no password for it, the account of Fide is used.
+    void gitOnline(const QStringList &arguments, Callback callback);
+    void checkOutRequest(const QString &number);
     void readStatus();
     void readRemotes();
     QWidget *stashBox();

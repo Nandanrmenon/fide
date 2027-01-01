@@ -1,3 +1,4 @@
+#include "accounts.h"
 #include "backups.h"
 #include "intellisense.h"
 #include "macstyle.h"
@@ -17,6 +18,7 @@
 #include "mainwindow.h"
 #include "outline.h"
 #include "outputview.h"
+#include "passwordstore.h"
 #include "plugins.h"
 #include "popuplist.h"
 #include "preferencesdialog.h"
@@ -30,6 +32,8 @@
 #include "testfinder.h"
 #include "updates.h"
 
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
@@ -1239,6 +1243,162 @@ private slots:
             json("[{'iid': 3, 'title': 'M', 'author': {'username': 'eve'}, 'draft': false, 'web_url': 'https://gitlab.com/x'}]"));
         QCOMPARE(merge.value(0).detail, QStringLiteral("#3 · eve"));
         QCOMPARE(merge.value(0).url, QUrl(QStringLiteral("https://gitlab.com/x")));
+    }
+
+    void noPasswordStore()
+    {
+#ifndef Q_OS_LINUX
+        QSKIP("only Linux may have none");
+#endif
+        // In a process of its own, as the connection is kept: nobody may wait for an answer forever.
+        if (qEnvironmentVariableIsSet("FIDE_NO_STORE")) {
+            int written = -1;
+            QString secret = QStringLiteral("none");
+            PasswordStore::write(QStringLiteral("test.example"), QStringLiteral("x"), [&](bool ok) { written = ok; });
+            QTRY_COMPARE(written, 0);
+            PasswordStore::read(QStringLiteral("test.example"), [&](const QString &text) { secret = text; });
+            QTRY_COMPARE(secret, QString());
+            return;
+        }
+        QProcess process;
+        QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+        environment.insert(QStringLiteral("FIDE_NO_STORE"), QStringLiteral("1"));
+        environment.insert(QStringLiteral("DBUS_SESSION_BUS_ADDRESS"), QStringLiteral("unix:path=/nonexistent"));
+        process.setProcessEnvironment(environment);
+        process.start(QCoreApplication::applicationFilePath(), {QStringLiteral("noPasswordStore")});
+        QVERIFY(process.waitForFinished());
+        QCOMPARE(process.exitCode(), 0);
+    }
+
+    void accounts()
+    {
+        // A stand-in for the websites.
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QStringList asked;
+        QHash<QString, QList<QByteArray>> answers; // the last one stays
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            QTcpSocket *socket = server.nextPendingConnection();
+            auto text = std::make_shared<QByteArray>();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket, text] {
+                *text += socket->readAll();
+                const qsizetype head = text->indexOf("\r\n\r\n");
+                static const QRegularExpression length(QStringLiteral("content-length: (\\d+)"), QRegularExpression::CaseInsensitiveOption);
+                if (head < 0 || text->size() < head + 4 + length.match(QString::fromLatin1(text->first(head))).captured(1).toInt())
+                    return;
+                const QString all = QString::fromUtf8(*text), target = all.section(u' ', 1, 1).section(u'?', 0, 0);
+                asked << all;
+                QList<QByteArray> &list = answers[target];
+                QByteArray body = list.isEmpty() ? QByteArray("404 {}") : list.size() > 1 ? list.takeFirst() : list.first();
+                const QByteArray status = body.first(3);
+                body = body.mid(4).replace('\'', '"');
+                socket->write("HTTP/1.1 " + status + " X\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        Accounts::setServerForTesting(QUrl(QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort())));
+        Accounts *accounts = Accounts::instance();
+        const QString hub = QStringLiteral("github.com"), lab = QStringLiteral("gitlab.com");
+        QVERIFY(Accounts::supports(hub) && Accounts::supports(lab) && !Accounts::supports(QStringLiteral("github.com.evil.org")));
+        QSignalSpy codes(accounts, &Accounts::codeReady), ends(accounts, &Accounts::finished);
+
+        // The page: a code, some waiting, and the lists of the account.
+        answers[QStringLiteral("/login/device/code")] = {"200 {'device_code':'dev','user_code':'AB-12','verification_uri':'https://github.com/login/device','expires_in':900,'interval':1}"};
+        answers[QStringLiteral("/login/oauth/access_token")] = {"200 {'error':'authorization_pending'}", "200 {'error':'slow_down'}", "200 {'access_token':'hubtoken','token_type':'bearer'}"};
+        answers[QStringLiteral("/user")] = {"200 {'login':'ada'}"};
+        answers[QStringLiteral("/graphql")] = {"200 {'data':{'repository':{'pullRequests':{'nodes':[{'number':7,'title':'Fix','isDraft':false,'reviewDecision':'APPROVED','url':'https://github.com/me/app/pull/7','updatedAt':'2020-01-02T00:00:00Z','author':{'login':'bob'},'commits':{'nodes':[{'commit':{'statusCheckRollup':{'state':'SUCCESS'}}}]}}]}}}}"};
+        answers[QStringLiteral("/repos/me/app/issues")] = {"200 [{'number':1,'title':'Bug','user':{'login':'eve'},'html_url':'https://github.com/me/app/issues/1'},{'number':7,'title':'Fix','pull_request':{}}]"};
+        answers[QStringLiteral("/repos/me/app/actions/runs")] = {"200 {'workflow_runs':[{'display_title':'Push','name':'Build','status':'completed','conclusion':'failure','head_branch':'main'}]}"};
+        answers[QStringLiteral("/repos/me/app/pulls/7")] = {"200 the diff"};
+        ForgePage page;
+        QStringList programs;
+        page.run = [&](const QString &program, const QStringList &, ForgePage::Answer answer) { programs << program; answer(false, {}, "gh auth login"); };
+        page.resize(300, 500);
+        page.show();
+        page.setForge(Forge::parse(QStringLiteral("https://github.com/me/app.git")));
+        auto *list = page.findChild<QListWidget *>();
+        auto *button = page.findChild<QPushButton *>(QStringLiteral("signIn"));
+        auto *code = page.findChild<QLabel *>(QStringLiteral("code"));
+        QVERIFY(button->isVisible() && !code->isVisible());
+        button->click();
+        QTRY_COMPARE(codes.size(), 1);
+        QVERIFY(code->isVisible());
+        QCOMPARE(code->text(), QStringLiteral("AB-12"));
+        QTRY_COMPARE(list->count(), 1);
+        QVERIFY(!code->isVisible() && !button->isVisible());
+        QCOMPARE(accounts->user(hub), QStringLiteral("ada"));
+        QVERIFY(list->item(0)->data(RowDelegate::DetailRole).toString().endsWith(u" · approved · checks passed"));
+        QVERIFY(asked.last().contains(QStringLiteral("Bearer hubtoken")));
+        QVERIFY(asked.first().contains(QStringLiteral("scope=repo%20workflow")));
+        programs.clear();
+        QSignalSpy patches(&page, &ForgePage::patchRead);
+        emit list->itemActivated(list->item(0));
+        QTRY_COMPARE(patches.size(), 1);
+        QCOMPARE(patches[0][1].toString(), QStringLiteral("the diff"));
+        page.findChild<QComboBox *>()->setCurrentIndex(Forge::Issues);
+        QTRY_VERIFY(list->count() == 1 && list->item(0)->text() == u"Bug");
+        page.findChild<QComboBox *>()->setCurrentIndex(Forge::Runs);
+        QTRY_VERIFY(list->count() == 1 && list->item(0)->text() == u"Push");
+        QVERIFY(programs.isEmpty());
+        // The token is not in any file of Fide.
+        for (QDirIterator it(path(QStringLiteral("config")), QDir::Files, QDirIterator::Subdirectories); it.hasNext();) {
+            QFile file(it.next());
+            QVERIFY(file.open(QIODevice::ReadOnly) && !file.readAll().contains("hubtoken"));
+        }
+
+        // What git gets.
+        const auto credentials = [&](const QByteArray &host) {
+            QProcess git;
+            QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+            environment.insert(QStringLiteral("FIDE_TOKEN"), QStringLiteral("hubtoken"));
+            environment.insert(QStringLiteral("GIT_TERMINAL_PROMPT"), QStringLiteral("0"));
+            environment.insert(QStringLiteral("GIT_ASKPASS"), QString());
+            git.setProcessEnvironment(environment);
+            git.start(QStringLiteral("git"), Accounts::gitArguments(hub) + QStringList{QStringLiteral("credential"), QStringLiteral("fill")});
+            git.write("protocol=https\nhost=" + host + "\n\n");
+            git.closeWriteChannel();
+            git.waitForFinished();
+            return git.readAllStandardOutput();
+        };
+        if (!QStandardPaths::findExecutable(QStringLiteral("git")).isEmpty()) {
+            QVERIFY(credentials("github.com").contains("password=hubtoken"));
+            QVERIFY(!credentials("example.com").contains("hubtoken"));
+        }
+        accounts->signOut(hub);
+        QVERIFY(accounts->user(hub).isEmpty());
+        QTRY_VERIFY(button->isVisible());
+
+        // Refused, a page elsewhere, and given up.
+        answers[QStringLiteral("/login/oauth/access_token")] = {"200 {'error':'access_denied'}"};
+        ends.clear();
+        accounts->signIn(hub);
+        QTRY_COMPARE(ends.size(), 1);
+        QVERIFY(!ends[0][1].toString().isEmpty() && accounts->user(hub).isEmpty());
+        answers[QStringLiteral("/login/device/code")] = {"200 {'device_code':'dev','user_code':'AB-12','verification_uri':'https://evil.org/','expires_in':900,'interval':1}"};
+        codes.clear();
+        accounts->signIn(hub);
+        QTRY_COMPARE(ends.size(), 2);
+        QVERIFY(codes.isEmpty());
+
+        // GitLab's tokens run out. All who ask get the new one, which is asked for once.
+        answers[QStringLiteral("/oauth/authorize_device")] = {"200 {'device_code':'dev','user_code':'CD','verification_uri':'https://gitlab.com/oauth/device','expires_in':300,'interval':1}"};
+        answers[QStringLiteral("/oauth/token")] = {"400 {'error':'authorization_pending'}", "200 {'access_token':'old','refresh_token':'r1','expires_in':1}", "200 {'access_token':'new','refresh_token':'r2','expires_in':7200}"};
+        answers[QStringLiteral("/api/v4/user")] = {"200 {'username':'eve'}"};
+        answers[QStringLiteral("/oauth/revoke")] = {"200 {}"};
+        accounts->signIn(lab);
+        QTRY_COMPARE(accounts->user(lab), QStringLiteral("eve"));
+        asked.clear();
+        QStringList tokens;
+        for (int i = 0; i < 2; ++i)
+            accounts->token(lab, [&](const QString &token) { tokens << token; });
+        QTRY_COMPARE(tokens, QStringList({QStringLiteral("new"), QStringLiteral("new")}));
+        QCOMPARE(asked.size(), 1);
+        QVERIFY(asked[0].contains(QStringLiteral("refresh_token=r1")));
+        accounts->signOut(lab);
+        QTRY_VERIFY(asked.last().contains(QStringLiteral("token=new")));
+        tokens.clear();
+        accounts->token(lab, [&](const QString &token) { tokens << token; });
+        QCOMPARE(tokens, QStringList({QString()}));
     }
 
     void gitPanelActions()

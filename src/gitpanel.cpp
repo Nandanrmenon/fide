@@ -1,5 +1,6 @@
 #include "gitpanel.h"
 
+#include "accounts.h"
 #include "commitlist.h"
 #include "icons.h"
 #include "listrows.h"
@@ -305,6 +306,8 @@ GitPanel::GitPanel(QWidget *parent)
     m_service->run = [this](const QString &program, const QStringList &arguments, ForgePage::Answer answer) { execute(program, arguments, std::move(answer)); };
     connect(m_service, &ForgePage::patchRead, this, &GitPanel::patchRequested);
     connect(m_service, &ForgePage::signInRequested, this, &GitPanel::terminalRequested);
+    connect(m_service, &ForgePage::noteRead, this, &GitPanel::message);
+    connect(m_service, &ForgePage::requestCheckOutRequested, this, &GitPanel::checkOutRequest);
     connect(m_service, &ForgePage::checkOutRequested, this, [this](const QStringList &arguments) {
         emit saveRequested();
         start(m_forge.program(), arguments, {});
@@ -439,7 +442,7 @@ void GitPanel::setRoot(const QString &path)
     refresh();
 }
 
-void GitPanel::git(const QStringList &arguments, Callback callback, bool mergeErrors)
+void GitPanel::git(const QStringList &arguments, Callback callback, bool mergeErrors, const QHash<QString, QString> &variables)
 {
     const QString program = Tools::find(QStringLiteral("git"));
     if (program.isEmpty()) {
@@ -448,7 +451,10 @@ void GitPanel::git(const QStringList &arguments, Callback callback, bool mergeEr
     }
     auto *process = new QProcess(this);
     process->setWorkingDirectory(m_root);
-    process->setProcessEnvironment(Tools::environment());
+    QProcessEnvironment environment = Tools::environment();
+    for (auto it = variables.begin(); it != variables.end(); ++it)
+        environment.insert(it.key(), it.value());
+    process->setProcessEnvironment(environment);
     if (mergeErrors)
         process->setProcessChannelMode(QProcess::MergedChannels);
     connect(process, &QProcess::finished, this, [process, callback](int code, QProcess::ExitStatus status) {
@@ -519,10 +525,52 @@ void GitPanel::start(const QString &program, const QStringList &arguments, std::
         updateButtons();
         refresh();
     };
-    if (program == u"git")
+    static const QStringList online = {QStringLiteral("fetch"), QStringLiteral("pull"), QStringLiteral("push")};
+    if (program == u"git" && online.contains(arguments.value(0)))
+        gitOnline(arguments, [finished](bool ok, const QByteArray &text) { finished(ok, QString::fromUtf8(text)); });
+    else if (program == u"git")
         git(arguments, [finished](bool ok, const QByteArray &text) { finished(ok, QString::fromUtf8(text)); }, true);
     else
         execute(program, arguments, [finished](bool ok, const QByteArray &text, const QByteArray &errors) { finished(ok, QString::fromUtf8(text + errors)); });
+}
+
+void GitPanel::gitOnline(const QStringList &arguments, Callback callback)
+{
+    const QString url = m_remotes.value(remote());
+    const Forge server = Forge::parse(url);
+    if (!url.startsWith(u"https://") || !server.canSignIn())
+        return git(arguments, std::move(callback), true);
+    // What works without Fide's account stays as it is. Git's messages are not translated, so that
+    // the one about a password is recognized.
+    QHash<QString, QString> variables = {{QStringLiteral("LANGUAGE"), QStringLiteral("en")}, {QStringLiteral("GIT_TERMINAL_PROMPT"), QStringLiteral("0")}};
+    if (server.isSignedIn())
+        variables[QStringLiteral("GIT_ASKPASS")] = QString(); // no window that asks for a password
+    git(arguments, [this, arguments, callback, server, variables](bool ok, const QByteArray &output) {
+        static const QRegularExpression refused(QStringLiteral("could not read (Username|Password)|Authentication failed|Repository not found|returned error: 40[13]"));
+        if (ok || !refused.match(QString::fromUtf8(output)).hasMatch())
+            return callback(ok, output);
+        const auto hint = [server] {
+            return tr("\nSign in on the %1 page of the Git panel, so that Fide can use your account for this.\n").arg(server.name()).toUtf8();
+        };
+        if (!server.isSignedIn())
+            return callback(false, output + hint());
+        Accounts::instance()->token(server.host, [this, arguments, callback, server, variables, output, hint](const QString &token) {
+            if (token.isEmpty())
+                return callback(false, output + hint());
+            QHash<QString, QString> all = variables;
+            all[QStringLiteral("FIDE_TOKEN")] = token;
+            git(Accounts::gitArguments(server.host) + arguments, callback, true, all);
+        });
+    }, true, variables);
+}
+
+void GitPanel::checkOutRequest(const QString &number)
+{
+    // Never over commits that are only here: git refuses to fetch then.
+    const QString branch = m_forge.requestBranch(number);
+    emit saveRequested();
+    command({QStringLiteral("fetch"), remote(), m_forge.requestRef(number) + QStringLiteral(":refs/heads/") + branch},
+            [this, branch] { QTimer::singleShot(0, this, [this, branch] { command({QStringLiteral("switch"), branch}); }); });
 }
 
 void GitPanel::command(const QStringList &arguments, std::function<void()> onSuccess)

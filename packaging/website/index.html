@@ -49,6 +49,17 @@ code, pre { font-family: var(--mono); font-size: .88em }
 
 section { padding-block: clamp(3rem, 7vw, 5.5rem) }
 section + section { border-top: 1px solid var(--line) }
+.looks { display: grid; gap: clamp(3rem, 6vw, 4.5rem); margin-top: clamp(2rem, 5vw, 3rem) }
+.look { display: grid; gap: 1.25rem 3rem; align-items: center; margin: 0 }
+.look h3 { font-size: 1.3rem }
+.look p { margin-top: .5rem; color: var(--muted) }
+.look img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 24px #0000001a }
+@media (min-width: 56rem) {
+  .look { grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr) }
+  .look:nth-child(even) { grid-template-columns: minmax(0, 2.1fr) minmax(0, 1fr) }
+  .look:nth-child(even) figcaption { order: 1 }
+  .look.small, .look.small:nth-child(even) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) }
+}
 .lead { margin-top: .75rem; color: var(--muted) }
 .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 2rem 3rem; margin: 2.5rem 0 0 }
 .features p { margin-top: .35rem; color: var(--muted) }
@@ -98,6 +109,7 @@ footer p { margin-right: auto }
   <div class="wrap top">
     <a class="brand" href="/"><img src="fide.svg" alt="" width="36" height="36">Fide</a>
     <nav>
+      <a class="wide" href="#looks">Pictures</a>
       <a class="wide" href="#features">Features</a>
       <a href="#install">Install</a>
       <a href="https://github.com/Nandanrmenon/fide">GitHub</a>
@@ -122,18 +134,61 @@ footer p { margin-right: auto }
 </header>
 
 <main>
+<section id="looks">
+  <div class="wrap">
+    <h2>A closer look</h2>
+    <div class="looks">
+      <figure class="look">
+        <figcaption><h3>Git without leaving the editor</h3><p>Commit, push, pull, stash and switch branches. Search the history, and click a commit to see what it changed. Plugins add pull requests, issues and builds from GitHub and GitLab.</p></figcaption>
+        <picture>
+          <source srcset="git-dark.webp" media="(prefers-color-scheme: dark)">
+          <img src="git-light.webp" width="2200" height="1360" loading="lazy" alt="The Git panel with a list of commits, and the changes of the chosen one next to it.">
+        </picture>
+      </figure>
+      <figure class="look">
+        <figcaption><h3>Chat with the agent you choose</h3><p>Claude Code, GitHub Copilot, Codex, Gemini and others can explain and change your project. They can ask before they change a file, and you see the change first. This is a plugin too, so it is only there if you want it.</p></figcaption>
+        <picture>
+          <source srcset="chat-dark.webp" media="(prefers-color-scheme: dark)">
+          <img src="chat-light.webp" width="2200" height="1360" loading="lazy" alt="The chat next to the code. An example agent asks whether it may edit a file, and the change is shown.">
+        </picture>
+      </figure>
+      <figure class="look small">
+        <figcaption><h3>Start from a repository</h3><p>Search your own repositories and those of others on GitHub and GitLab, or paste any address. When you push a new project, Fide can create its repository for you.</p></figcaption>
+        <picture>
+          <source srcset="clone-dark.webp" media="(prefers-color-scheme: dark)">
+          <img src="clone-light.webp" width="1200" height="1000" loading="lazy" alt="The window for cloning, with a list of repositories and the folder to save to.">
+        </picture>
+      </figure>
+      <figure class="look">
+        <figcaption><h3>Write Markdown and see the result</h3><p>The preview follows while you type and scrolls along. Buttons add headings, lists, links and tasks, and code has a button to copy it.</p></figcaption>
+        <picture>
+          <source srcset="markdown-dark.webp" media="(prefers-color-scheme: dark)">
+          <img src="markdown-light.webp" width="2200" height="1360" loading="lazy" alt="A README in the editor with its preview beside it.">
+        </picture>
+      </figure>
+      <figure class="look small">
+        <figcaption><h3>Plugins for what you work with</h3><p>Choose languages, frameworks, services and tools from one list, and remove them as easily.</p></figcaption>
+        <picture>
+          <source srcset="plugins-dark.webp" media="(prefers-color-scheme: dark)">
+          <img src="plugins-light.webp" width="1720" height="1200" loading="lazy" alt="The list of plugins with buttons to install and remove them.">
+        </picture>
+      </figure>
+    </div>
+  </div>
+</section>
+
 <section id="features">
   <div class="wrap">
-    <h2>What Fide does</h2>
+    <h2>What else Fide does</h2>
     <div class="features">
       <div><h3>Editing</h3><p>Syntax highlighting, several cursors, folding, and two files side by side, in a light or a dark theme.</p></div>
       <div><h3>Code help</h3><p>Completion, errors, renaming, formatting and going to definitions. Fide can install some language servers for you.</p></div>
       <div><h3>Debugger</h3><p>Breakpoints, stepping, variables and watches for Python, Node.js, Dart, Flutter, Go, Rust, C and C++.</p></div>
       <div><h3>Tests</h3><p>Run or debug a single test with the mark next to it.</p></div>
-      <div><h3>Git</h3><p>Changes next to the code, commits, branches, stashes, history, and help with merge conflicts.</p></div>
+      <div><h3>Commands by name</h3><p>Press Ctrl+Shift+P and type a part of its name to run any command.</p></div>
       <div><h3>Terminal</h3><p>Your own shell, already in the project folder.</p></div>
-      <div><h3>Markdown</h3><p>A live preview next to the text, with buttons for formatting.</p></div>
-      <div><h3>Search</h3><p>Go to a file or symbol, and search and replace in the whole project.</p></div>
+      <div><h3>Snippets</h3><p>A short word and Tab give you a longer text to fill in. You can write your own.</p></div>
+      <div><h3>Search</h3><p>Go to a file or symbol, and search and replace in the whole project. The results follow while you edit.</p></div>
       <div><h3>Backups</h3><p>Fide keeps a copy of unsaved text and offers it after a crash.</p></div>
     </div>
   </div>

@@ -17,15 +17,22 @@ fi
 (cd dist && sha256sum -- *.exe *.dmg *.deb *.rpm | tee SHA256SUMS)
 
 key=$(mktemp)
-trap 'rm -f "$key"' EXIT
+notes=$(mktemp)
+trap 'rm -f "$key" "$notes"' EXIT
 printf '%s\n' "$FIDE_SIGNING_KEY" > "$key"
 bash packaging/repository.sh dist site https://fide.blatfiron.com "$key"
 cp dist/SHA256SUMS site/
 tar -czf dist/site.tar.gz -C site .
 
+{
+  bash packaging/notes.sh "${tag#v}"
+  printf '\n## Install\n\n'
+  cat packaging/release-notes.md
+} > "$notes"
+
 # A job that failed halfway can be run again.
 gh release view "$tag" > /dev/null 2>&1 ||
-  gh release create "$tag" --verify-tag --draft --title "Fide ${tag#v}" --notes-file packaging/release-notes.md
+  gh release create "$tag" --verify-tag --draft --title "Fide ${tag#v}" --notes-file "$notes"
 gh release upload "$tag" --clobber "${installers[@]}" "${images[@]}" "${debs[@]}" "${rpms[@]}" dist/SHA256SUMS \
   dist/site.tar.gz site/latest.json
 gh release edit "$tag" --draft=false

@@ -26,6 +26,7 @@
 #include "pluginsdialog.h"
 #include "preferencesdialog.h"
 #include "project.h"
+#include "releasenotes.h"
 #include "quickopen.h"
 #include "runcontroller.h"
 #include "searchpanel.h"
@@ -84,7 +85,7 @@ QList<MainWindow *> mainWindows()
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
-    : QMainWindow(parent), m_suggestion(new QFrame), m_suggestionText(new QLabel), m_update(new QFrame), m_updateText(new QLabel), m_recovery(new QFrame), m_recoveryText(new QLabel), m_notice(new QFrame), m_noticeText(new QLabel),
+    : QMainWindow(parent), m_suggestion(new QFrame), m_suggestionText(new QLabel), m_update(new QFrame), m_updateText(new QLabel), m_updateButton(new QPushButton), m_updateSkip(new QPushButton), m_recovery(new QFrame), m_recoveryText(new QLabel), m_notice(new QFrame), m_noticeText(new QLabel),
       m_noticeReload(new QPushButton), m_noticeKeep(new QPushButton), m_watcher(new QFileSystemWatcher(this)), m_tree(new FileTree), m_tabs(new QTabWidget), m_markdownBar(new MarkdownBar),
       m_markdownPreview(new MarkdownPreview), m_sidebar(new QTabWidget), m_outline(new Outline), m_chat(new ChatPanel),
       m_git(new GitPanel), m_history(new HistoryView(this)), m_conflicts(new QFrame), m_conflictsText(new QLabel), m_resolved(new QPushButton(tr("Mark as Resolved"))), m_diff(new DiffView(this)), m_search(new SearchPanel), m_findBar(new FindBar), m_debugger(new Debugger(this)), m_run(new RunController(m_debugger, this)),
@@ -227,13 +228,31 @@ MainWindow::MainWindow(QWidget *parent)
     auto *updateRow = new QHBoxLayout(m_update);
     updateRow->setContentsMargins(12, 6, 12, 6);
     m_updateText->setWordWrap(true);
-    auto *download = new QPushButton(tr("Open Download Page"));
-    auto *skip = new QPushButton(tr("Skip This Version"));
+    m_updateText->setTextFormat(Qt::RichText);
+    m_updateText->setOpenExternalLinks(true);
     updateRow->addWidget(m_updateText, 1);
-    updateRow->addWidget(download);
-    updateRow->addWidget(skip);
-    connect(download, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(QUrl(Updates::page())); });
-    connect(skip, &QPushButton::clicked, this, [] { Updates::skip(Updates::available()); });
+    updateRow->addWidget(m_updateButton);
+    updateRow->addWidget(m_updateSkip);
+    connect(m_updateButton, &QPushButton::clicked, this, [this] {
+        if (!Updates::canInstall()) {
+            QDesktopServices::openUrl(QUrl(Updates::page()));
+        } else if (Updates::instance()->state() == Updates::Ready) {
+            QStringList projects;
+            for (const MainWindow *window : mainWindows())
+                if (!window->project().isEmpty())
+                    projects << window->project();
+            if (quit())
+                Updates::instance()->installAtExit(projects);
+        } else {
+            Updates::instance()->download();
+        }
+    });
+    connect(m_updateSkip, &QPushButton::clicked, this, [] {
+        if (Updates::instance()->state() == Updates::Downloading)
+            Updates::instance()->cancel();
+        else
+            Updates::skip(Updates::available());
+    });
     connect(Updates::instance(), &Updates::changed, this, &MainWindow::updateUpdate);
     updateUpdate();
     Updates::instance()->check();
@@ -812,6 +831,7 @@ void MainWindow::createMenus()
     });
 
     QMenu *help = menuBar()->addMenu(tr("&Help"));
+    add(help, "help.notes", [this] { ReleaseNotes(ReleaseNotes::all(), tr("Release Notes"), this).exec(); });
     add(help, "help.about", [this] { AboutDialog(this).exec(); })->setMenuRole(QAction::AboutRole);
 }
 
@@ -938,8 +958,29 @@ void MainWindow::reloadPlugins()
 void MainWindow::updateUpdate()
 {
     const QString version = Updates::available();
-    m_updateText->setText(tr("Fide %1 is available. You have %2.").arg(version, QCoreApplication::applicationVersion()));
     m_update->setHidden(version.isEmpty());
+    if (version.isEmpty())
+        return;
+    const auto link = [](const QString &address, const QString &text) { return QStringLiteral(" <a href=\"%1\">%2</a>").arg(address, text); };
+    const Updates *updates = Updates::instance();
+    const Updates::State state = updates->state();
+    QString text = tr("Fide %1 is available. You have %2.").arg(version, QCoreApplication::applicationVersion());
+    if (state == Updates::Downloading)
+        text = updates->progress().isEmpty() ? tr("Downloading Fide %1…").arg(version) : tr("Downloading Fide %1, %2").arg(version, updates->progress());
+    else if (state == Updates::Unpacking)
+        text = tr("Unpacking Fide %1…").arg(version);
+    else if (state == Updates::Ready)
+        text = tr("Fide %1 is ready to be installed. Your projects open again afterwards.").arg(version);
+    else if (!updates->error().isEmpty())
+        text = tr("Fide %1 could not be installed.").arg(version) + u' ' + updates->error().toHtmlEscaped() + link(Updates::page(), tr("Download page"));
+    m_updateText->setText(text + link(Updates::notesPage(version), tr("What is new")));
+    m_updateButton->setText(!Updates::canInstall()          ? tr("Open Download Page")
+                            : state == Updates::Ready       ? tr("Restart and Update")
+                            : !updates->error().isEmpty()   ? tr("Try Again")
+                                                            : tr("Update"));
+    m_updateButton->setVisible(state == Updates::Idle || state == Updates::Ready);
+    m_updateSkip->setText(state == Updates::Downloading ? tr("Cancel") : tr("Skip This Version"));
+    m_updateSkip->setVisible(state == Updates::Idle || state == Updates::Downloading);
 }
 
 void MainWindow::suggestPlugins()
@@ -1129,17 +1170,18 @@ void MainWindow::closeEvent(QCloseEvent *event)
     event->accept();
 }
 
-void MainWindow::quit()
+bool MainWindow::quit()
 {
     const QList<MainWindow *> windows = mainWindows();
     for (MainWindow *window : windows) {
         window->m_showWelcomeOnClose = false;
         if (!window->close()) {
             window->m_showWelcomeOnClose = true;
-            return;
+            return false;
         }
     }
     QApplication::quit();
+    return true;
 }
 
 void MainWindow::changeEvent(QEvent *event)

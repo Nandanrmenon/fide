@@ -1,5 +1,3 @@
-Fide is a simple code editor that grows with plugins.
-
 **Windows 10 (1809) or newer:** download and run the `setup.exe`. It needs no administrator. Windows may warn about an unknown publisher, because the installer is not signed: choose *More info*, then *Run anyway*.
 
 **macOS 13 or newer:** download the `.dmg`, open it and drag Fide to *Applications*. Apple has not checked Fide, so macOS blocks it the first time: try to open it, then choose *Open Anyway* in *System Settings > Privacy & Security*.

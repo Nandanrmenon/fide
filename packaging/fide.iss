@@ -50,3 +50,11 @@ Name: "{autodesktop}\Fide"; Filename: "{app}\fide.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\fide.exe"; Description: "{cm:LaunchProgram,Fide}"; Flags: nowait postinstall skipifsilent
+; Fide itself runs the installer with /SILENT /UPDATE=1, see src/updates.cpp.
+Filename: "{app}\fide.exe"; Flags: nowait runasoriginaluser skipifnotsilent; Check: IsUpdate
+
+[Code]
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;

@@ -89,7 +89,7 @@ On all of them, new versions come with the usual updates of your system. Start F
 
 ### Windows 10 (1809) or newer
 
-Download `fide-…-setup.exe` from the [download page](https://fide.blatfiron.com) and run it. It needs no administrator. To update, run the installer of the new version; Fide looks for one once a day and tells you. You can turn this off in *Edit > Preferences…*.
+Download `fide-…-setup.exe` from the [download page](https://fide.blatfiron.com) and run it. It needs no administrator. Fide looks for a new version once a day and installs it if you want. You can turn this off in *Edit > Preferences…*.
 
 Windows may warn about an unknown publisher, because the installer is not signed. Choose *More info*, then *Run anyway*.
 
@@ -98,6 +98,8 @@ Windows may warn about an unknown publisher, because the installer is not signed
 Download the `.dmg` from the [download page](https://fide.blatfiron.com), open it and drag Fide to *Applications*. It works on Macs with an Apple chip and with an Intel one.
 
 Apple has not checked Fide, so macOS blocks it the first time. After you have tried to open it, go to *System Settings > Privacy & Security* and choose *Open Anyway*.
+
+Fide looks for a new version once a day and installs it if you want, as on Windows.
 
 ### Built-in browser
 

@@ -31,6 +31,7 @@
 #include "publishdialog.h"
 #include "tools.h"
 #include "quickopen.h"
+#include "releasenotes.h"
 #include "runcontroller.h"
 #include "settings.h"
 #include "shortcuts.h"
@@ -49,6 +50,7 @@
 #include <QClipboard>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -75,6 +77,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBlock>
+#include <QTextBrowser>
 #include <QToolBar>
 #include <QTreeWidget>
 
@@ -2718,6 +2721,133 @@ private slots:
         QCOMPARE(Updates::available(), QStringLiteral("2.9.2"));
         Updates::setEnabled(false);
         QCOMPARE(Updates::available(), QString());
+
+        const QString sum(64, u'a');
+        const QByteArray answer = "{\"version\": \"2.10.1\", \"sha256\": {\"windows\": \"" + sum.toLatin1() + "\", \"macos\": \"../x\"}}";
+        QCOMPARE(Updates::checksumIn(answer, QStringLiteral("windows")), sum);
+        QCOMPARE(Updates::checksumIn(answer, QStringLiteral("macos")), QString());
+        QCOMPARE(Updates::checksumIn("{\"version\": \"2.10.1\"}", QStringLiteral("windows")), QString());
+    }
+
+    void downloadsNewVersion()
+    {
+        // On macOS it is a disk image with an app, elsewhere any file will do.
+        QByteArray installer = QByteArray("installer").repeated(50000);
+#ifdef Q_OS_MACOS
+        const auto makeApp = [this](const QString &app, const QByteArray &text) {
+            write(app + QStringLiteral("/Contents/MacOS/fide"), "#!/bin/sh\necho " + text + "\n");
+            QFile::setPermissions(path(app + QStringLiteral("/Contents/MacOS/fide")), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+            write(app + QStringLiteral("/Contents/Info.plist"), "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>fide</string>"
+                                                                "<key>CFBundleIdentifier</key><string>test.fide</string></dict></plist>");
+            QCOMPARE(QProcess::execute(QStringLiteral("codesign"), {QStringLiteral("--force"), QStringLiteral("--sign"), QStringLiteral("-"), path(app)}), 0);
+        };
+        makeApp(QStringLiteral("image/Fide.app"), "new");
+        makeApp(QStringLiteral("apps/Fide.app"), "old");
+        QCOMPARE(QProcess::execute(QStringLiteral("hdiutil"), {QStringLiteral("create"), QStringLiteral("-quiet"), QStringLiteral("-srcfolder"), path(QStringLiteral("image")),
+                                                               path(QStringLiteral("fide.dmg"))}), 0);
+        installer = read(QStringLiteral("fide.dmg"));
+        Updates::appForTesting = path(QStringLiteral("apps/Fide.app"));
+        const auto reset = qScopeGuard([] { Updates::appForTesting.clear(); });
+#endif
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        bool slow = false;
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            QTcpSocket *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                const bool found = socket->readAll().contains("fide.dmg");
+                socket->write(found ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 404 No\r\n");
+                socket->write("Connection: close\r\nContent-Length: " + QByteArray::number(found ? installer.size() : 0) + "\r\n\r\n");
+                if (slow) { // progress is only reported now and then
+                    socket->write(installer.first(1000));
+                    return QTimer::singleShot(300, socket, [&, socket] { socket->write(installer.sliced(1000, 1000)); });
+                }
+                if (found)
+                    socket->write(installer);
+                socket->disconnectFromHost();
+            });
+        });
+        const QString address = QStringLiteral("http://127.0.0.1:%1/").arg(server.serverPort());
+        const QUrl file(address + QStringLiteral("fide.dmg"));
+        const QString sum = QString::fromLatin1(QCryptographicHash::hash(installer, QCryptographicHash::Sha256).toHex());
+        Updates *updates = Updates::instance();
+        const auto stop = qScopeGuard([&] { updates->cancel(); });
+
+        // Nothing stays if it is not the expected file, or not there.
+        for (const auto &[url, expected] : {std::pair(file, QString(64, u'0')), std::pair(file, QString()), std::pair(QUrl(address + QStringLiteral("missing")), sum)}) {
+            updates->download(url, expected);
+            QCOMPARE(updates->state(), Updates::Downloading);
+            QTRY_COMPARE(updates->state(), Updates::Idle);
+            QVERIFY(!updates->error().isEmpty());
+        }
+        slow = true;
+        updates->download(file, sum);
+        QTRY_VERIFY(!updates->progress().isEmpty());
+        updates->cancel();
+        QCOMPARE(updates->state(), Updates::Idle);
+        QCOMPARE(updates->error(), QString());
+
+        slow = false;
+        updates->download(file, sum);
+        QTRY_VERIFY_WITH_TIMEOUT(updates->state() == Updates::Ready || updates->state() == Updates::Idle, 60000);
+        QCOMPARE(updates->error(), QString());
+        QCOMPARE(updates->state(), Updates::Ready);
+        QCOMPARE(updates->finish(), QString()); // the user has not asked for it yet
+#ifdef Q_OS_MACOS
+        QVERIFY(read(QStringLiteral("apps/Fide.app/Contents/MacOS/fide")).contains("old"));
+#endif
+#ifndef Q_OS_WIN // it would start the installer
+        updates->installAtExit({path(QStringLiteral("p")), path(QStringLiteral("q"))});
+        QCOMPARE(updates->finish(), QString());
+#ifdef Q_OS_MACOS
+        QVERIFY(read(QStringLiteral("apps/Fide.app/Contents/MacOS/fide")).contains("new"));
+#endif
+        QCOMPARE(Updates::projectsToOpen(), QStringList({path(QStringLiteral("p")), path(QStringLiteral("q"))}));
+        QCOMPARE(Updates::projectsToOpen(), QStringList());
+#endif
+        delete updates; // removes what it downloaded
+        QCOMPARE(QDir(path(QStringLiteral("apps"))).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot).size(),
+                 Updates::appForTesting.isEmpty() ? 0 : 1);
+    }
+
+    void replacesProgram()
+    {
+        const auto fresh = [this] { return read(QStringLiteral("Fide.app/x")); };
+        write(QStringLiteral("Fide.app/x"), "old");
+        QVERIFY(!Updates::replace(path(QStringLiteral("Fide.app")), path(QStringLiteral("none.app")), path(QStringLiteral("old.app"))));
+        QCOMPARE(fresh(), QByteArray("old"));
+        write(QStringLiteral("new.app/x"), "new");
+        QVERIFY(Updates::replace(path(QStringLiteral("Fide.app")), path(QStringLiteral("new.app")), path(QStringLiteral("old.app"))));
+        QCOMPARE(fresh(), QByteArray("new"));
+        QCOMPARE(read(QStringLiteral("old.app/x")), QByteArray("old"));
+    }
+
+    void releaseNotes()
+    {
+        const QString log = QStringLiteral("# Notes\n\nIntro\n\n## 2.10.0\n\n- ten\n\n## 2.9.1\n\n- nine\n\n## 2.9.0\n\n- old\n");
+        const auto between = [&log](const char *after, const char *upTo) { return ReleaseNotes::between(log, QString::fromLatin1(after), QString::fromLatin1(upTo)); };
+        QCOMPARE(between("2.9.0", "2.10.0"), QStringLiteral("## 2.10.0\n\n- ten\n\n## 2.9.1\n\n- nine"));
+        QCOMPARE(between("2.9.0", "2.9.1"), QStringLiteral("## 2.9.1\n\n- nine"));
+        QCOMPARE(between("", "2.9.0"), QStringLiteral("## 2.9.0\n\n- old"));
+        QCOMPARE(between("2.10.0", "2.9.0"), QString());
+
+        const auto reset = qScopeGuard([] { QCoreApplication::setApplicationVersion({}); });
+        QCoreApplication::setApplicationVersion(QStringLiteral("2.1.1"));
+        QCOMPARE(ReleaseNotes::unseen(), QString()); // Fide was just installed
+        QCoreApplication::setApplicationVersion(QStringLiteral("2.2.1"));
+        const QString notes = ReleaseNotes::unseen();
+        QVERIFY(notes.startsWith(u"## 2.2.1") && notes.contains(u"## 2.2.0") && !notes.contains(u"## 2.1.1"));
+        QCOMPARE(ReleaseNotes::unseen(), QString()); // only once
+        QVERIFY(ReleaseNotes::all().contains(u"## 2.0.0"));
+
+        // From a version that did not write down which one it was.
+        Settings::setPluginState(QStringLiteral("notes"), {});
+        Settings::addRecentProject(path(QStringLiteral("p")));
+        const QString own = ReleaseNotes::unseen();
+        QVERIFY(own.startsWith(u"## 2.2.1") && !own.contains(u"## 2.2.0"));
+
+        ReleaseNotes dialog(notes, QStringLiteral("New"));
+        QVERIFY(dialog.findChild<QTextBrowser *>()->toPlainText().contains(QStringLiteral("Chat with AI agents")));
     }
 };
 

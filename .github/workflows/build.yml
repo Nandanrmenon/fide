@@ -38,6 +38,9 @@ jobs:
             echo "The tag is $GITHUB_REF_NAME, but CMakeLists.txt has version $version."
             exit 1
           fi
+      - name: There are release notes
+        if: github.ref_type == 'tag'
+        run: bash packaging/notes.sh "${GITHUB_REF_NAME#v}"
       # The one that the computers of the users trust. With another one, their updates would stop.
       - name: The signing key is the right one
         env:
@@ -142,6 +145,17 @@ jobs:
           $fide = Start-Process -PassThru C:\FideTest\fide.exe
           Start-Sleep 8
           if ($fide.HasExited) { throw "The installed Fide ended with $($fide.ExitCode)" }
+          Stop-Process $fide
+      # As Fide does it, see Updates::finish(). It has to find the folder and the browser by itself.
+      - name: Update it
+        run: |
+          Remove-Item C:\FideTest\fide.exe, C:\FideTest\fide_browser.dll
+          $setup = Start-Process -Wait -PassThru (Get-Item dist\fide-*-setup.exe).FullName -ArgumentList "/SILENT", "/NORESTART", "/UPDATE=1"
+          if ($setup.ExitCode) { throw "The update failed with $($setup.ExitCode)" }
+          if (-not (Test-Path C:\FideTest\fide_browser.dll)) { throw "The update lost the browser" }
+          Start-Sleep 8
+          $fide = Get-Process fide
+          if ($fide.Path -ne "C:\FideTest\fide.exe") { throw "The update started $($fide.Path)" }
           Stop-Process $fide
       - uses: actions/upload-artifact@v7
         with:

@@ -159,7 +159,8 @@ private:
     // Asks about unsaved changes; false means cancel.
     bool confirmUnsaved(const QList<CodeEditor *> &editors);
     void saveWorkspace() const;
-    void quit();
+    // Returns false if the user wants to keep a window.
+    bool quit();
 
     void newProject();
     void refreshProject();
@@ -200,6 +201,8 @@ private:
     QStringList m_suggested; // plugin ids
     QFrame *m_update; // a new version of Fide
     QLabel *m_updateText;
+    QPushButton *m_updateButton;
+    QPushButton *m_updateSkip; // or cancel
     QFrame *m_recovery;
     QLabel *m_recoveryText;
     QFrame *m_notice; // the current file was changed by another program

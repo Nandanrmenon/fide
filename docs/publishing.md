@@ -2,12 +2,12 @@
 
 Pushing a version tag to [GitHub](https://github.com/Nandanrmenon/fide) builds, tests and publishes everything:
 
-- **[fide.blatfiron.com](https://fide.blatfiron.com):** the page with the downloads, a signed apt repository, a signed dnf repository, the downloads for Windows and macOS, and `latest.json`, which tells Fide that there is a new version. It only has the newest version.
-- **[Releases on GitHub](https://github.com/Nandanrmenon/fide/releases):** the packages of all versions and their checksums.
+- **[fide.blatfiron.com](https://fide.blatfiron.com):** the page with the downloads, a signed apt repository, a signed dnf repository, the downloads for Windows and macOS, and `latest.json`, which tells Fide that there is a new version and which checksums its installers have. It only has the newest version.
+- **[Releases on GitHub](https://github.com/Nandanrmenon/fide/releases):** the packages of all versions with their notes and checksums.
 
 ## Publish a version
 
-1. Set the version in `CMakeLists.txt`, in the line `project(fide VERSION …)`. Commit and push.
+1. Set the version in `CMakeLists.txt`, in the line `project(fide VERSION …)`. Write what is new for users in [`CHANGELOG.md`](../CHANGELOG.md), below a heading with the version, such as `## 2.3.0`. Fide shows this after the update, and the release on GitHub has it too. Commit and push.
 2. Wait for the *Build* workflow of this commit. Download the installer from its *Windows* artifact and try it.
 3. Push a tag with the same version:
 
@@ -16,7 +16,9 @@ Pushing a version tag to [GitHub](https://github.com/Nandanrmenon/fide) builds, 
    git push origin v2.1.0
    ```
 
-If the tag and the version differ, or the signing key is missing, it stops before it builds anything. If publishing fails halfway, choose *Re-run failed jobs*. The website follows within an hour.
+If the tag and the version differ, or the notes or the signing key are missing, it stops before it builds anything. If publishing fails halfway, choose *Re-run failed jobs*. The website follows within an hour.
+
+Fide for Windows and macOS updates itself from version 2.3 on. It downloads the installer from the release on GitHub and compares it with the checksum in `latest.json` on the website. So do not rename the installers, and do not replace the files of a release that is published.
 
 ## Set up the website once
 
@@ -86,6 +88,7 @@ Fide 2.0 came from GitLab, and computers that installed it ask `https://nahnah.g
 | *Ready to publish* says that it is another key | Add the key that GitLab used. If it is lost, see [the signing key](#the-signing-key) and change `FINGERPRINT` in `build.yml`. |
 | The cron job reports error 404 | There is no release on GitHub yet. |
 | The website stays on the old version | Look at the output of the cron job. After a failure it tries again an hour later. |
+| "CHANGELOG.md says nothing about version …" | Delete the tag, write the notes and tag again. |
 | "The tag is …, but CMakeLists.txt has version …" | Delete the tag, set the version and tag again. |
 | The exported key file is empty | The key was created in another terminal. Repeat all commands of step 1 in one terminal. |
 | macOS blocks the app | It is not signed by an Apple developer account, which costs money every year. |

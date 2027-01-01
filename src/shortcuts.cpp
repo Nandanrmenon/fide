@@ -144,6 +144,7 @@ QList<Shortcuts::Command> makeCommands()
     add("view.zoomReset", tr("Normal Text Size"), C | Qt::Key_0);
 
     group = tr("Help");
+    add("help.notes", tr("Release Notes"));
     add("help.about", tr("About Fide"));
 
     group = tr("Markdown");

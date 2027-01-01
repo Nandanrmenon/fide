@@ -62,6 +62,7 @@ qt_add_library(fidecore STATIC
   src/projectfiles.cpp src/projectfiles.h
   src/publishdialog.cpp src/publishdialog.h
   src/quickopen.cpp src/quickopen.h
+  src/releasenotes.cpp src/releasenotes.h
   src/runcontroller.cpp src/runcontroller.h
   src/searchpanel.cpp src/searchpanel.h
   src/settings.cpp src/settings.h
@@ -100,6 +101,8 @@ endif()
 # The official plugins are part of the program, so installing one needs no network.
 file(GLOB FIDE_PLUGINS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS plugins/*.json)
 qt_add_resources(fidecore "plugins" PREFIX "/" FILES ${FIDE_PLUGINS})
+# Shown after an update.
+qt_add_resources(fidecore "notes" PREFIX "/" FILES CHANGELOG.md)
 target_include_directories(fidecore PUBLIC src)
 target_compile_definitions(fidecore PUBLIC QT_NO_CAST_FROM_BYTEARRAY)
 target_link_libraries(fidecore PUBLIC Qt6::Network Qt6::Widgets Qt6::Svg)

@@ -58,7 +58,9 @@ cp "$packages"/*.dmg macos/
 image=$(basename macos/*.dmg)
 installer=$(basename windows/*-setup.exe)
 version=${installer#fide-} version=${version%-windows-*}
-echo "{\"version\": \"$version\"}" > latest.json
+sum() { sha256sum "$1" | cut -d ' ' -f 1; }
+# Fide gets the installer from GitHub and only takes it if it has this checksum.
+echo "{\"version\": \"$version\", \"sha256\": {\"windows\": \"$(sum "windows/$installer")\", \"macos\": \"$(sum "macos/$image")\"}}" > latest.json
 
 cp "$source"/website/*.webp "$source/../assets/fide.svg" .
 sed -e "s|@VERSION@|$version|g" -e "s|@INSTALLER@|$installer|g" -e "s|@IMAGE@|$image|g" -e "s|@URL@|$url|g" "$source/website/index.html" > index.html

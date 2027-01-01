@@ -82,6 +82,8 @@ public:
     static QString patch(const QString &name, const QString &before, const QString &now);
     // Whether a file is in the folder, also after following links.
     static bool isInside(const QString &path, const QString &folder);
+    // How a file is called in the project, even if the path goes around a link.
+    static QString nameIn(const QString &folder, const QString &path);
     // For a shell.
     static QString quoted(const QStringList &command);
     // How Claude Code calls a file, or lines of it, in a text. The lines count from 0; -1 for none.

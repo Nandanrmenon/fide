@@ -1517,6 +1517,10 @@ private slots:
         QVERIFY(!ChatPanel::isInside(project + QStringLiteral("/link/new.txt"), project));
         QVERIFY(QFile::link(path(QStringLiteral("nowhere")), project + QStringLiteral("/broken")));
         QVERIFY(!ChatPanel::isInside(project + QStringLiteral("/broken"), project));
+        // The project itself may be behind a link, as temporary folders are on macOS.
+        QVERIFY(QFile::link(project, path(QStringLiteral("same"))));
+        QCOMPARE(ChatPanel::nameIn(path(QStringLiteral("same")), QFileInfo(project).canonicalFilePath() + QStringLiteral("/in.txt")), QStringLiteral("in.txt"));
+        QCOMPARE(ChatPanel::nameIn(path(QStringLiteral("same")), path(QStringLiteral("same/new/deep.txt"))), QStringLiteral("new/deep.txt"));
 #endif
     }
 

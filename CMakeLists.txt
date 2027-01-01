@@ -180,8 +180,11 @@ if(FIDE_BUILD_TESTS)
   foreach(name tests features)
     qt_add_executable(fide_${name} tests/${name}.cpp)
     target_link_libraries(fide_${name} PRIVATE fidecore Qt6::Test)
-    # Windows shows nothing of what a program without a console prints, so it goes to a file there.
-    add_test(NAME fide_${name} COMMAND fide_${name} $<$<BOOL:${WIN32}>:-o;${name}.txt,txt> COMMAND_EXPAND_LISTS)
+    set(output)
+    if(WIN32) # where nothing is shown of what a program without a console prints
+      set(output -o ${name}.txt,txt)
+    endif()
+    add_test(NAME fide_${name} COMMAND fide_${name} ${output})
     set_tests_properties(fide_${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
   endforeach()
 endif()

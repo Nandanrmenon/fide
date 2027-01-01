@@ -112,6 +112,9 @@ jobs:
       - run: cmake -S . -B build -A x64 "-DCMAKE_PREFIX_PATH=C:/Qt/$env:QT_VERSION/msvc2022_64"
       - run: cmake --build build --config Release --parallel
       - run: ctest --test-dir build -C Release --output-on-failure
+      - name: What the tests printed
+        if: failure()
+        run: Get-ChildItem build -Filter *.txt | Where-Object Name -in tests.txt, features.txt | ForEach-Object { "== $($_.Name)"; Get-Content $_.FullName | Select-String -NotMatch '^(PASS|QWARN .*propagateSizeHints)' }
       # The browser module and what only it needs stay apart, because they are optional.
       - name: Package
         run: |

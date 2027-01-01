@@ -295,10 +295,24 @@ void applyColorScheme()
         Qt::QueuedConnection);
     Q_UNUSED(follow)
 #else
+    QApplication::setPalette(QPalette()); // to see the one of the system
     QGuiApplication::styleHints()->setColorScheme(wanted);
+    const bool isDark = dark || (!light && QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);
+    const QColor accent = QGuiApplication::palette().color(QPalette::Accent);
     static bool styled = false;
     if (!std::exchange(styled, true))
         QApplication::setStyle(new MacStyle);
+    QApplication::setPalette(MacStyle::colors(isDark, accent));
+    // macOS has a smaller one, which does not fit next to the other texts.
+    QApplication::setFont(QApplication::font(), "QToolButton");
+    static const auto follow = QObject::connect(
+        QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, qApp,
+        [] {
+            if (colorScheme() == u"system")
+                applyColorScheme();
+        },
+        Qt::QueuedConnection);
+    Q_UNUSED(follow)
 #endif
 }
 

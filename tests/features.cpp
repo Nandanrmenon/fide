@@ -444,13 +444,19 @@ private slots:
         write(QStringLiteral("p/a.py"), "x\n");
         const auto main = window();
         main->openFile(path(QStringLiteral("p/a.py")));
-        MacStyle style(QStringLiteral("Fusion"));
+        MacStyle style;
         const QList<QWidget *> all = main->findChildren<QWidget *>();
         for (QWidget *widget : all)
             widget->setStyle(&style);
         QVERIFY(!main->grab().isNull());
         for (QWidget *widget : all)
             widget->setStyle(nullptr);
+
+        // What is selected stays readable with every accent color.
+        QCOMPARE(MacStyle::colors(true, Qt::yellow).color(QPalette::HighlightedText), QColor(Qt::black));
+        QCOMPARE(MacStyle::colors(true, Qt::darkBlue).color(QPalette::HighlightedText), QColor(Qt::white));
+        QVERIFY(MacStyle::colors(true, {}).color(QPalette::Window).lightness() < 128);
+        QVERIFY(MacStyle::colors(false, {}).color(QPalette::Window).lightness() > 128);
     }
 
     // ---- Shortcuts ----

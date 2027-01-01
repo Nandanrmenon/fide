@@ -1,177 +1,63 @@
 #include "macstyle.h"
 
-#include <QMainWindow>
+#include <QListView>
 #include <QPainter>
-#include <QStatusBar>
 #include <QStyleOption>
-#include <QTabBar>
-#include <QTabWidget>
-#include <QToolBar>
-#include <QToolButton>
+#include <QTreeView>
 
-namespace {
-
-// Dialogs keep the native tabs.
-bool inMainWindow(const QWidget *widget)
+QPalette MacStyle::colors(bool dark, const QColor &accent)
 {
-    return widget && qobject_cast<const QMainWindow *>(widget->window());
-}
-
-bool isTabs(const QWidget *widget)
-{
-    if (!inMainWindow(widget))
-        return false;
-    // The close buttons are children of the bar.
-    return qobject_cast<const QTabBar *>(widget) || qobject_cast<const QTabWidget *>(widget)
-        || qobject_cast<const QTabBar *>(widget->parentWidget());
-}
-
-bool isBarButton(const QWidget *widget)
-{
-    return inMainWindow(widget) && qobject_cast<const QToolButton *>(widget)
-        && (qobject_cast<const QToolBar *>(widget->parentWidget()) || qobject_cast<const QStatusBar *>(widget->parentWidget()));
-}
-
-void line(QPainter *painter, const QStyleOption *option, const QRect &rect)
-{
-    QColor color = option->palette.color(QPalette::WindowText);
-    color.setAlphaF(0.12f);
-    painter->fillRect(rect, color);
-}
-
-} // namespace
-
-MacStyle::MacStyle(const QString &base) : QProxyStyle(base) {}
-
-void MacStyle::polish(QWidget *widget)
-{
-    QProxyStyle::polish(widget);
-    if (qobject_cast<QTabBar *>(widget))
-        widget->setAttribute(Qt::WA_Hover);
+    QPalette p = FlatStyle::colors(dark);
+    const QColor window(dark ? 0xff2a2a2c : 0xfff5f5f7), base(dark ? 0xff1e1e20 : 0xffffffff);
+    p.setColor(QPalette::Window, window);
+    p.setColor(QPalette::AlternateBase, window);
+    p.setColor(QPalette::Base, base);
+    p.setColor(QPalette::Button, QColor(dark ? 0xff3d3d40 : 0xffffffff));
+    if (accent.isValid()) {
+        p.setColor(QPalette::Highlight, accent);
+        p.setColor(QPalette::Accent, accent);
+        // Yellow is one of the choices.
+        const qreal brightness = 0.299 * accent.redF() + 0.587 * accent.greenF() + 0.114 * accent.blueF();
+        p.setColor(QPalette::HighlightedText, brightness > 0.68 ? Qt::black : Qt::white);
+    }
+    return p;
 }
 
 void MacStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter,
                              const QWidget *widget) const
 {
-    switch (element) {
-    case PE_PanelStatusBar:
-        painter->fillRect(option->rect, option->palette.window());
-        line(painter, option, QRect(option->rect.topLeft(), QSize(option->rect.width(), 1)));
+    const auto *item = qstyleoption_cast<const QStyleOptionViewItem *>(option);
+    const auto *list = qobject_cast<const QListView *>(widget);
+    const auto *tree = qobject_cast<const QTreeView *>(widget);
+    if ((element != PE_PanelItemViewRow && element != PE_PanelItemViewItem) || !item || (!list && !tree)) {
+        FlatStyle::drawPrimitive(element, option, painter, widget);
         return;
-    case PE_FrameStatusBarItem:
+    }
+    if (item->backgroundBrush.style() != Qt::NoBrush)
+        painter->fillRect(option->rect, item->backgroundBrush);
+    const bool selected = option->state & State_Selected;
+    // A tree only reports the cell under the mouse, and a part of a row looks wrong.
+    const bool hover = list && element == PE_PanelItemViewItem && option->state & State_Enabled && option->state & State_MouseOver;
+    if (!selected && !hover)
         return;
-    case PE_PanelButtonTool:
-        if (isBarButton(widget)) {
-            m_flat.drawPrimitive(element, option, painter, widget);
-            return;
-        }
-        break;
-    case PE_FrameTabBarBase:
-    case PE_IndicatorTabClose:
-        if (isTabs(widget)) {
-            m_flat.drawPrimitive(element, option, painter, widget);
-            return;
-        }
-        break;
-    case PE_FrameTabWidget:
-        if (isTabs(widget)) // only the line below the tabs
-            return;
-        break;
-    default:
-        break;
+    // A round shape for the whole row, of which each cell draws its part.
+    const QWidget *area = list ? list->viewport() : tree->viewport();
+    const qreal space = list ? 5 : 1; // the arrows of a tree are close to its edge
+    const QRectF row = QRectF(0, option->rect.top(), area->width(), option->rect.height()).adjusted(space, 1, -space, -1);
+    const QPalette &p = option->palette;
+    QColor color = p.color(selected ? QPalette::Highlight : QPalette::WindowText);
+    color.setAlphaF(!selected ? 0.05f : option->state & State_Active ? 0.35f : 0.2f);
+    if (selected) { // parts may lie on top of each other, so it is not transparent
+        const QColor base = p.color(area->backgroundRole());
+        const float share = color.alphaF();
+        color = QColor::fromRgbF(base.redF() + (color.redF() - base.redF()) * share, base.greenF() + (color.greenF() - base.greenF()) * share,
+                                 base.blueF() + (color.blueF() - base.blueF()) * share);
     }
-    QProxyStyle::drawPrimitive(element, option, painter, widget);
-}
-
-void MacStyle::drawControl(ControlElement element, const QStyleOption *option, QPainter *painter,
-                           const QWidget *widget) const
-{
-    switch (element) {
-    case CE_ToolBar:
-        if (inMainWindow(widget)) {
-            painter->fillRect(option->rect, option->palette.window());
-            line(painter, option, QRect(option->rect.left(), option->rect.bottom(), option->rect.width(), 1));
-            return;
-        }
-        break;
-    case CE_ToolButtonLabel:
-        if (isBarButton(widget)) {
-            m_flat.drawControl(element, option, painter, widget);
-            return;
-        }
-        break;
-    case CE_TabBarTab:
-        if (isTabs(widget)) { // its parts come back here
-            drawControl(CE_TabBarTabShape, option, painter, widget);
-            drawControl(CE_TabBarTabLabel, option, painter, widget);
-            return;
-        }
-        break;
-    case CE_TabBarTabShape:
-    case CE_TabBarTabLabel:
-        if (isTabs(widget)) {
-            m_flat.drawControl(element, option, painter, widget);
-            return;
-        }
-        break;
-    default:
-        break;
-    }
-    QProxyStyle::drawControl(element, option, painter, widget);
-}
-
-QRect MacStyle::subElementRect(SubElement element, const QStyleOption *option, const QWidget *widget) const
-{
-    switch (element) {
-    case SE_TabBarTabLeftButton:
-    case SE_TabBarTabRightButton:
-    case SE_TabBarTabText:
-    case SE_TabBarTearIndicator:
-    case SE_TabBarScrollLeftButton:
-    case SE_TabBarScrollRightButton:
-    case SE_TabWidgetTabBar:
-    case SE_TabWidgetTabPane:
-    case SE_TabWidgetTabContents:
-    case SE_TabWidgetLeftCorner:
-    case SE_TabWidgetRightCorner:
-        if (isTabs(widget))
-            return m_flat.subElementRect(element, option, widget);
-        break;
-    default:
-        break;
-    }
-    return QProxyStyle::subElementRect(element, option, widget);
-}
-
-QSize MacStyle::sizeFromContents(ContentsType type, const QStyleOption *option, const QSize &size,
-                                 const QWidget *widget) const
-{
-    if ((type == CT_TabBarTab || type == CT_TabWidget) && isTabs(widget))
-        return m_flat.sizeFromContents(type, option, size, widget);
-    const QSize out = QProxyStyle::sizeFromContents(type, option, size, widget);
-    return type == CT_ToolButton && isBarButton(widget) && qobject_cast<const QToolBar *>(widget->parentWidget()) ? out.expandedTo({28, 28}) : out;
-}
-
-int MacStyle::pixelMetric(PixelMetric metric, const QStyleOption *option, const QWidget *widget) const
-{
-    if (metric == PM_SplitterWidth)
-        return 1;
-    return isTabs(widget) ? m_flat.pixelMetric(metric, option, widget) : QProxyStyle::pixelMetric(metric, option, widget);
-}
-
-int MacStyle::styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget, QStyleHintReturn *data) const
-{
-    switch (hint) {
-    case SH_TabBar_Alignment:
-    case SH_TabBar_CloseButtonPosition:
-    case SH_TabBar_ElideMode:
-    case SH_TabBar_PreferNoArrows:
-    case SH_TabBar_SelectMouseType:
-        if (isTabs(widget))
-            return m_flat.styleHint(hint, option, widget, data);
-        break;
-    default:
-        break;
-    }
-    return QProxyStyle::styleHint(hint, option, widget, data);
+    painter->save();
+    painter->setClipRect(option->rect, Qt::IntersectClip);
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(color);
+    painter->drawRoundedRect(row, 6, 6);
+    painter->restore();
 }

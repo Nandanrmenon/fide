@@ -6,6 +6,7 @@ What is new for the people who use Fide. Fide shows this after an update, and ea
 
 - **Updates on Windows and macOS:** Fide downloads the new version, checks it and installs it when you click *Restart and Update*. Your projects open again afterwards.
 - **Release notes:** after an update, Fide shows what is new. *Help > Release Notes* has the notes of all versions.
+- **A new look on macOS** with clearer buttons, lists and icons, which follows the accent color of your Mac.
 
 ## 2.2.1
 

@@ -38,6 +38,9 @@
 #include "testfinder.h"
 #include "updates.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QAction>
@@ -209,7 +212,7 @@ private slots:
         const auto text = editor(QStringLiteral("a.py"), "total = 1\nsubtotal = total  # total\nprint('total', total)\nreturn 5\n");
         const auto at = [&](QPoint position) {
             text->setCursorPosition(position);
-            QTest::qWait(260);
+            QTest::qWait(600); // well beyond its delay, as some computers are slow
             return text->samePlaces();
         };
         // Not in other words, comments or strings.
@@ -231,12 +234,13 @@ private slots:
         };
         QVERIFY(at({8, 2}).isEmpty());
         QVERIFY(at({17, 2}).isEmpty());
+        QVERIFY(answer);
         const auto late = answer;
         text->setCursorPosition({17, 2});
         late({{0, 3}, {10, 3}});
         QCOMPARE(text->samePlaces(), (CodeEditor::Places{{0, 3}, {10, 3}}));
         text->setCursorPosition({0, 4});
-        QTest::qWait(260);
+        QTest::qWait(600);
         late({{0, 3}, {10, 3}});
         QVERIFY(text->samePlaces().isEmpty());
 
@@ -1828,7 +1832,7 @@ private slots:
         clone->click();
         QVERIFY(!clone->isEnabled());
         QTRY_VERIFY(clone->isEnabled());
-        QVERIFY2(note->text().contains(QStringLiteral("does not exist")), qPrintable(note->text()));
+        QVERIFY2(note->text().contains(QStringLiteral("/nothing'")), qPrintable(note->text()));
         QVERIFY(dialog.isVisible() && !QFileInfo::exists(path(QStringLiteral("work/copy"))));
         edit("address")->setText(path(QStringLiteral("server")));
         edit("name")->setText(QStringLiteral("copy"));

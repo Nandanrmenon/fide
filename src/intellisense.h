@@ -1,6 +1,7 @@
 #pragma once
 
 #include "outline.h"
+#include "snippets.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -17,15 +18,6 @@ class PopupList;
 class QHelpEvent;
 class QKeyEvent;
 class QLabel;
-
-// A snippet with its placeholders filled in, and the part to select afterwards.
-struct Snippet {
-    QString text;
-    qsizetype start = -1; // -1: put the cursor at the end
-    qsizetype length = 0;
-
-    static Snippet expand(const QString &source);
-};
 
 // 0: exact prefix, 1: prefix ignoring case, 2: scattered letters, -1: no match.
 int completionScore(const QString &query, const QString &text);
@@ -44,6 +36,9 @@ public:
 
     // Tells the server that the file was written to disk.
     void saved();
+
+    // Asks for the hints again a little later, once the user pauses.
+    void updateHints() { m_hintsTimer.start(); }
 
     void triggerCompletion();
     void goToDefinition() { goToDefinition(-1); }
@@ -75,6 +70,7 @@ protected:
 
 private:
     bool isReady() const;
+    void leaveClient();
     void open();
     void flush();
     QJsonObject documentParams() const;
@@ -87,6 +83,8 @@ private:
     void accept(QJsonObject item);
     void applyLateEdits(const QJsonArray &edits, const QTextCursor &inserted, int originalLine);
     void requestSignature(QPoint position, const QString &before);
+    void requestHints();
+    bool requestPlaces(QPoint position, const std::function<void(const QList<QPair<int, int>> &)> &done);
     void showHover(const QHelpEvent *event);
     void goToDefinition(int documentPosition);
     void askForName(QPoint position, const QString &name);
@@ -106,6 +104,7 @@ private:
     QTimer m_syncTimer;
     QTimer m_updateTimer;
     QTimer m_resolveTimer;
+    QTimer m_hintsTimer;
 
     // Popups are children of the window, which works the same on every platform.
     QPointer<PopupList> m_completion;
@@ -122,4 +121,5 @@ private:
     int m_signatureRequest = 0;
     int m_hoverRequest = 0;
     int m_actionRequest = 0;
+    int m_hintsRequest = 0;
 };

@@ -59,6 +59,7 @@ Install your own with **Edit > Plugins… > Add from File…**. Fide copies the 
 - `grammar` picks the highlighter: `generic` (the default, which uses the keys below), `dart`, `xml`, `json`, `yaml`, `markdown` or `plain`.
 - For `generic`: `keywords`, `lineComment`, `blockComment`, `multilineQuotes` (quote characters whose strings may span lines), and the switches `tripleSingleQuotes`, `ignoreCase` (write the keywords in upper case), `lifetimes` (as in Rust) and `commentAfterSpace` (as in shells).
 - `commands` of a server are tried in order until one works. `install` tells the user how to get it.
+- `options` are sent to the server when it starts, as its `initializationOptions`. The server's documentation lists them.
 - `checks` names programs that may be there without being a language server, with a pattern for what their `--version` prints, such as `{"tsc": "^Version ([7-9]|[1-9]\\d)"}`. **Preferences > Languages** then offers to install the server if none fits.
 
 ### Installing a server

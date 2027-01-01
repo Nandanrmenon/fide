@@ -183,6 +183,23 @@ MainWindow::MainWindow(QWidget *parent)
                 client->request(QStringLiteral("workspace/symbol"), {{QStringLiteral("query"), query}}, m_quickOpen,
                                 [found](const QJsonValue &result) { found(symbolsFromJson(result)); });
     };
+    m_quickOpen->commands = [this] {
+        QList<QAction *> found;
+        QStringList groups;
+        const QList<QAction *> menus = menuBar()->actions();
+        for (const QAction *menu : menus)
+            if (menu->menu())
+                collectCommands(menu->menu(), menu->text().remove(u'&'), &found, &groups);
+        QList<QuickOpen::Command> out;
+        for (qsizetype i = 0; i < found.size(); ++i) {
+            QString name = found[i]->text().replace(QStringLiteral("&&"), QStringLiteral("\n")).remove(u'&').replace(u'\n', u'&');
+            if (found[i]->isCheckable() && found[i]->isChecked())
+                name += QStringLiteral(" ✓");
+            out << QuickOpen::Command{groups[i], name, found[i]->shortcut().toString(QKeySequence::NativeText), found[i]};
+        }
+        return out;
+    };
+    connect(m_quickOpen, &QuickOpen::commandChosen, this, [](QAction *action) { action->trigger(); });
     connect(m_quickOpen, &QuickOpen::symbolChosen, this, [this](const QString &path, QPoint position) {
         if (!path.isEmpty())
             openLocation(path, position);
@@ -685,6 +702,8 @@ void MainWindow::createMenus()
     });
 
     QMenu *view = menuBar()->addMenu(tr("&View"));
+    add(view, "view.commands", [this] { quickOpen(QStringLiteral(">")); });
+    view->addSeparator();
     add(view, "view.sidebar", [this] { m_sidebar->setVisible(m_sidebar->isHidden()); });
     add(view, "view.panel", [this] { togglePanel(); });
     add(view, "view.terminal", [this] { toggleTerminal(); });
@@ -698,6 +717,11 @@ void MainWindow::createMenus()
     m_markdownAction = add(view, "view.markdown",
                            [this] { toggleMarkdownPreview(); });
     m_markdownAction->setEnabled(false);
+    m_hintsAction = add(view, "view.hints", [this] {
+        Settings::setHints(m_hintsAction->isChecked());
+        applySettingsToAll();
+    });
+    m_hintsAction->setCheckable(true);
     add(view, "view.split", [this] { moveToOtherSide(m_tabs->currentWidget()); });
     add(view, "view.otherSide", [this] {
         QTabWidget *other = m_groups[m_tabs == m_groups[0] ? 1 : 0];
@@ -785,8 +809,13 @@ void MainWindow::zoom(int steps)
 void MainWindow::applySettings()
 {
     const Settings::Editor settings = Settings::editor();
-    for (CodeEditor *editor : editors())
+    m_hintsAction->setChecked(settings.hints);
+    for (CodeEditor *editor : editors()) {
+        const bool hadHints = editor->settings().hints;
         editor->applySettings(settings);
+        if (Intellisense *service = intellisense(editor); service && settings.hints && !hadHints)
+            service->updateHints();
+    }
     updateMarkdown(); // its buttons show their keys
     m_terminals->setTerminalFont(settings.font);
     if (!Settings::autoSave())
@@ -1326,6 +1355,7 @@ void MainWindow::removeImage(ImageView *image)
 void MainWindow::setUpIntellisense(CodeEditor *editor)
 {
     delete intellisense(editor);
+    editor->setHints({});
     if (editor->language()->server.isEmpty())
         return;
     auto *service = new Intellisense(editor);
@@ -1898,7 +1928,11 @@ LspClient *MainWindow::startServer(const QString &key, int candidate)
                 m_problemsTimer.start();
             });
     setServerStatus(key, tr("starting…"));
-    client->start(commands[candidate], m_project);
+    QJsonObject options;
+    for (const ServerInfo &server : Languages::servers())
+        if (server.key == key)
+            options = server.data[u"options"].toObject();
+    client->start(commands[candidate], m_project, options);
     return m_clients.value(key); // starting may already have failed and moved on
 }
 
@@ -2059,6 +2093,22 @@ void MainWindow::quickOpen(const QString &text)
         if (const QString path = pagePath(page); page != m_tabs->currentWidget() && !path.isEmpty())
             first << path;
     m_quickOpen->open(m_project, first, text);
+}
+
+void MainWindow::collectCommands(QMenu *menu, const QString &group, QList<QAction *> *found, QStringList *groups)
+{
+    emit menu->aboutToShow(); // some are only filled then
+    const QList<QAction *> actions = menu->actions();
+    for (QAction *action : actions) {
+        if (action->isSeparator() || !action->isVisible() || !action->isEnabled())
+            continue;
+        if (action->menu()) {
+            collectCommands(action->menu(), action->text().remove(u'&'), found, groups);
+        } else if (action->text() != Shortcuts::command(QStringLiteral("view.commands")).name) {
+            *found << action;
+            *groups << group;
+        }
+    }
 }
 
 void MainWindow::showProblems()

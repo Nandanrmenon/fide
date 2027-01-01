@@ -84,6 +84,13 @@
       "id": "typescript",
       "install": "npm install -g typescript",
       "name": "JavaScript and TypeScript",
+      "options": {
+        "preferences": {
+          "includeInlayParameterNameHints": "literals",
+          "includeInlayVariableTypeHints": true,
+          "includeInlayFunctionLikeReturnTypeHints": true
+        }
+      },
       "checks": {"tsc": "^Version ([7-9]|[1-9]\\d)"},
       "managed": {
         "needs": ["npm"],

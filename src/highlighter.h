@@ -6,6 +6,7 @@
 #include <QSyntaxHighlighter>
 
 #include <array>
+#include <functional>
 
 class Highlighter : public QSyntaxHighlighter
 {
@@ -20,12 +21,15 @@ public:
     Highlighter(QTextDocument *document, const Language &language);
 
     void setDark(bool dark);
+    // Room to leave in a line for hints: the column of a character, and the width after it.
+    std::function<QList<QPair<int, qreal>>(int line)> spaces;
     QColor color(Token token) const { return m_formats[token].foreground().color(); }
 
 protected:
     void highlightBlock(const QString &text) override;
 
 private:
+    void colorBlock(const QString &text);
     void generic(const QString &text);
     void dart(const QString &text);
     void yaml(const QString &text);

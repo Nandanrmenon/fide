@@ -6,6 +6,7 @@
 #include "processrunner.h"
 #include "settings.h"
 #include "shortcuts.h"
+#include "snippets.h"
 #include "tools.h"
 #include "updates.h"
 
@@ -22,6 +23,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -33,6 +35,9 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <memory>
+
 PreferencesDialog::PreferencesDialog(QWidget *parent) : QDialog(parent)
 {
     setWindowTitle(tr("Preferences"));
@@ -40,6 +45,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) : QDialog(parent)
     tabs->addTab(editorPage(), tr("Editor"));
     tabs->addTab(appearancePage(), tr("Appearance"));
     tabs->addTab(shortcutsPage(), tr("Shortcuts"));
+    tabs->addTab(snippetsPage(), tr("Snippets"));
     tabs->addTab(languagesPage(), tr("Languages"));
     tabs->addTab(programsPage(), tr("Programs"));
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
@@ -86,6 +92,24 @@ QWidget *PreferencesDialog::editorPage()
         emit changed();
     });
     form->addRow(pairs);
+
+    auto *same = new QCheckBox(tr("Mark where else the name at the cursor is used"));
+    same->setObjectName(QStringLiteral("sameNames"));
+    same->setChecked(current.sameNames);
+    connect(same, &QCheckBox::toggled, this, [this](bool on) {
+        Settings::setSameNames(on);
+        emit changed();
+    });
+    form->addRow(same);
+
+    auto *hints = new QCheckBox(tr("Show types and parameter names in the code, if the language server knows them"));
+    hints->setObjectName(QStringLiteral("hints"));
+    hints->setChecked(current.hints);
+    connect(hints, &QCheckBox::toggled, this, [this](bool on) {
+        Settings::setHints(on);
+        emit changed();
+    });
+    form->addRow(hints);
 
     auto *format = new QCheckBox(tr("Format a file when you save it, if its language server can"));
     format->setObjectName(QStringLiteral("formatOnSave"));
@@ -301,6 +325,116 @@ QWidget *PreferencesDialog::shortcutsPage()
     layout->addWidget(list, 1);
     layout->addLayout(row);
     layout->addLayout(noteRow);
+    return page;
+}
+
+QWidget *PreferencesDialog::snippetsPage()
+{
+    auto *page = new QWidget;
+    auto *layout = new QVBoxLayout(page);
+    auto *label = new QLabel(tr("Type the word in a file and press Tab to get the text. $1, $2 and so on are the places where "
+                                "Tab goes next, ${1:name} has a text to replace, and $0 is the last place."));
+    label->setWordWrap(true);
+    auto *list = new QTreeWidget;
+    list->setObjectName(QStringLiteral("snippets"));
+    list->setHeaderLabels({tr("Word"), tr("Language")});
+    list->setRootIsDecorated(false);
+    auto *add = new QPushButton(tr("Add"));
+    add->setObjectName(QStringLiteral("snippetAdd"));
+    auto *remove = new QPushButton(tr("Remove"));
+    remove->setObjectName(QStringLiteral("snippetRemove"));
+    auto *word = new QLineEdit;
+    word->setObjectName(QStringLiteral("snippetWord"));
+    auto *language = new QComboBox;
+    language->setObjectName(QStringLiteral("snippetLanguage"));
+    language->addItem(tr("All languages"), QString());
+    QList<Language> languages = Languages::all();
+    std::sort(languages.begin(), languages.end(), [](const Language &a, const Language &b) { return a->name.compare(b->name, Qt::CaseInsensitive) < 0; });
+    for (const Language &one : std::as_const(languages))
+        language->addItem(one->name, one->id);
+    auto *text = new QPlainTextEdit;
+    text->setObjectName(QStringLiteral("snippetText"));
+    text->setFont(Settings::editorFont());
+    text->setLineWrapMode(QPlainTextEdit::NoWrap);
+    text->setTabStopDistance(QFontMetricsF(text->font()).horizontalAdvance(u' ') * Settings::editor().tabWidth);
+
+    const auto entries = std::make_shared<QList<Snippets::Entry>>(Snippets::all());
+    const auto showRow = [list, language](int row, const Snippets::Entry &entry) {
+        QTreeWidgetItem *item = list->topLevelItem(row);
+        item->setText(0, entry.word);
+        const int at = language->findData(entry.language);
+        item->setText(1, at < 0 ? entry.language : language->itemText(at)); // its plugin may be gone
+    };
+    for (qsizetype row = 0; row < entries->size(); ++row) {
+        new QTreeWidgetItem(list);
+        showRow(int(row), (*entries)[row]);
+    }
+    const auto current = [list] { return list->indexOfTopLevelItem(list->currentItem()); };
+    const auto show = [=] {
+        const int row = current();
+        const Snippets::Entry entry = entries->value(row);
+        const QSignalBlocker blockers[] = {QSignalBlocker(word), QSignalBlocker(language), QSignalBlocker(text)};
+        word->setText(entry.word);
+        if (language->findData(entry.language) < 0)
+            language->addItem(entry.language, entry.language);
+        language->setCurrentIndex(language->findData(entry.language));
+        text->setPlainText(entry.text);
+        for (QWidget *widget : std::initializer_list<QWidget *>{word, language, text, remove})
+            widget->setEnabled(row >= 0);
+    };
+    const auto change = [=] {
+        const int row = current();
+        if (row < 0)
+            return;
+        // A word with spaces could not be told from the ones before it.
+        (*entries)[row] = {word->text().remove(QRegularExpression(QStringLiteral("\\s"))), language->currentData().toString(), text->toPlainText()};
+        showRow(row, (*entries)[row]);
+        Snippets::save(*entries);
+    };
+    connect(list, &QTreeWidget::currentItemChanged, page, show);
+    connect(word, &QLineEdit::textEdited, page, change);
+    connect(language, &QComboBox::currentIndexChanged, page, change);
+    connect(text, &QPlainTextEdit::textChanged, page, change);
+    connect(add, &QPushButton::clicked, page, [=] {
+        entries->append(Snippets::Entry());
+        auto *item = new QTreeWidgetItem(list);
+        showRow(int(entries->size()) - 1, entries->last());
+        list->setCurrentItem(item);
+        word->setFocus();
+    });
+    connect(remove, &QPushButton::clicked, page, [=] {
+        const int row = current();
+        if (row < 0)
+            return;
+        entries->removeAt(row);
+        delete list->takeTopLevelItem(row);
+        Snippets::save(*entries);
+        show();
+    });
+    add->setAutoDefault(false);
+    remove->setAutoDefault(false);
+    if (list->topLevelItemCount())
+        list->setCurrentItem(list->topLevelItem(0));
+    show();
+
+    auto *buttons = new QHBoxLayout;
+    buttons->addWidget(add);
+    buttons->addWidget(remove);
+    buttons->addStretch(1);
+    auto *left = new QVBoxLayout;
+    left->addWidget(list, 1);
+    left->addLayout(buttons);
+    auto *form = new QFormLayout;
+    form->addRow(tr("Word:"), word);
+    form->addRow(tr("Language:"), language);
+    auto *right = new QVBoxLayout;
+    right->addLayout(form);
+    right->addWidget(text, 1);
+    auto *row = new QHBoxLayout;
+    row->addLayout(left, 2);
+    row->addLayout(right, 3);
+    layout->addWidget(label);
+    layout->addLayout(row, 1);
     return page;
 }
 

@@ -107,6 +107,22 @@ void Highlighter::paint(qsizetype start, qsizetype end, Token token)
 
 void Highlighter::highlightBlock(const QString &text)
 {
+    colorBlock(text);
+    if (!spaces)
+        return;
+    const QList<QPair<int, qreal>> wanted = spaces(currentBlock().blockNumber());
+    for (const auto &[column, width] : wanted) {
+        if (column < 0 || column >= text.size())
+            continue;
+        QTextCharFormat wide = format(column);
+        wide.setFontLetterSpacingType(QFont::AbsoluteSpacing);
+        wide.setFontLetterSpacing(width);
+        setFormat(column, 1, wide);
+    }
+}
+
+void Highlighter::colorBlock(const QString &text)
+{
     using Grammar = LanguageInfo::Grammar;
     setCurrentBlockState(kNormal);
     switch (m_language->grammar) {

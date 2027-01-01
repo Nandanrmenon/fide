@@ -36,6 +36,7 @@ qt_add_library(fidecore STATIC
   src/languages.cpp src/languages.h
   src/linediff.cpp src/linediff.h
   src/lspclient.cpp src/lspclient.h
+  src/macstyle.cpp src/macstyle.h
   src/mainwindow.cpp src/mainwindow.h
   src/managedservers.cpp src/managedservers.h
   src/markdown.cpp src/markdown.h
@@ -55,6 +56,7 @@ qt_add_library(fidecore STATIC
   src/settings.cpp src/settings.h
   src/shortcuts.cpp src/shortcuts.h
   src/sidepanel.cpp src/sidepanel.h
+  src/snippets.cpp src/snippets.h
   src/pseudoterminal.h
   src/terminalpanel.cpp src/terminalpanel.h
   src/terminalscreen.cpp src/terminalscreen.h

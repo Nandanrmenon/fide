@@ -14,12 +14,14 @@ Fide is a simple code editor for Linux, Windows and macOS that plugins turn into
 ## Features
 
 - **Editor:** syntax highlighting, several cursors, folding, find and replace, two files side by side, and a light and a dark theme. It follows [`.editorconfig`](https://editorconfig.org) files.
+- **Commands:** press Ctrl+Shift+P and type a part of its name to run any command of the menus.
+- **Snippets:** a short word and Tab give you a longer text to fill in. Write your own in *Edit > Preferences… > Snippets*.
 - **Files and search:** a file tree, an outline of the current file, go to file or symbol, and search and replace in the whole project. Images open in a viewer.
 - **Nothing gets lost:** Fide keeps a copy of unsaved text and offers it after a crash.
 - **Markdown:** a live preview next to the text, and buttons and shortcuts for formatting.
 - **Git:** see changes next to the code, commit, pull, push, stash, discard, merge branches and solve conflicts, and look at the history and who changed a line.
 - **Terminal:** your own shell in the project folder.
-- **Code help:** completion, errors, formatting, renaming, and finding definitions and references, through language servers. Fide can install some of them for you.
+- **Code help:** completion, errors, formatting, renaming, finding definitions and references, and types and parameter names shown in the code, through language servers. The other places of the name at the cursor are marked. Fide can install some of them for you.
 - **Run:** start your project or its tasks with a button. *Project > Edit Project Commands* adds your own to a `.fide.json` file.
 - **Debugger:** breakpoints with conditions or messages, stepping, the call stack, variables and watches, for Python, JavaScript and TypeScript in Node.js, Dart and Flutter, Go, Rust, C and C++.
 - **Tests:** run or debug a single test with the mark next to it.
@@ -96,6 +98,7 @@ It is large, so it is optional: choose it in the Windows installer, or install t
 | Keys | Action |
 | --- | --- |
 | Ctrl+P | Go to file |
+| Ctrl+Shift+P | Find and run a command |
 | Ctrl+Shift+O, Ctrl+T | Go to a symbol in the file or in the project |
 | Alt+Left, Alt+Right | Go back and forward |
 | Ctrl+Shift+F | Find in files |

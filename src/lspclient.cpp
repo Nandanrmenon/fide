@@ -95,7 +95,7 @@ LspClient::~LspClient()
     }
 }
 
-void LspClient::start(const QStringList &command, const QString &project)
+void LspClient::start(const QStringList &command, const QString &project, const QJsonObject &options)
 {
     QProcessEnvironment environment = Tools::environment();
     const QMap<QString, QString> own = ManagedServers::environment(command.first());
@@ -134,6 +134,8 @@ void LspClient::start(const QStringList &command, const QString &project)
         {QStringLiteral("formatting"), QJsonObject{}},
         {QStringLiteral("rangeFormatting"), QJsonObject{}},
         {QStringLiteral("references"), QJsonObject{}},
+        {QStringLiteral("documentHighlight"), QJsonObject{}},
+        {QStringLiteral("inlayHint"), QJsonObject{}},
         {QStringLiteral("rename"), QJsonObject{{QStringLiteral("prepareSupport"), true}}},
         {QStringLiteral("codeAction"),
          QJsonObject{{QStringLiteral("dataSupport"), true},
@@ -142,16 +144,19 @@ void LspClient::start(const QStringList &command, const QString &project)
                      {QStringLiteral("codeActionLiteralSupport"),
                       QJsonObject{{QStringLiteral("codeActionKind"),
                                    QJsonObject{{QStringLiteral("valueSet"), actionKinds}}}}}}}};
+    QJsonObject initialization = {{QStringLiteral("suggestFromUnimportedLibraries"), true}, // Dart
+                                  {QStringLiteral("provideFormatter"), true}};
+    for (auto it = options.begin(); it != options.end(); ++it)
+        initialization[it.key()] = it.value();
     const QJsonObject params = {
         {QStringLiteral("processId"), qint64(QCoreApplication::applicationPid())},
         {QStringLiteral("rootUri"), root},
         {QStringLiteral("workspaceFolders"),
          QJsonArray{QJsonObject{{QStringLiteral("uri"), root}, {QStringLiteral("name"), QDir(project).dirName()}}}},
-        {QStringLiteral("initializationOptions"),
-         QJsonObject{{QStringLiteral("suggestFromUnimportedLibraries"), true}, // Dart
-                     {QStringLiteral("provideFormatter"), true}}},
+        {QStringLiteral("initializationOptions"), initialization},
         {QStringLiteral("capabilities"),
-         QJsonObject{{QStringLiteral("workspace"), QJsonObject{{QStringLiteral("applyEdit"), true}, {QStringLiteral("symbol"), QJsonObject{}}}},
+         QJsonObject{{QStringLiteral("workspace"), QJsonObject{{QStringLiteral("applyEdit"), true}, {QStringLiteral("symbol"), QJsonObject{}},
+                                                              {QStringLiteral("inlayHint"), QJsonObject{{QStringLiteral("refreshSupport"), true}}}}},
                      {QStringLiteral("textDocument"), textDocument}}}};
     request(QStringLiteral("initialize"), params, this, [this](const QJsonValue &result) {
         if (m_stopping)
@@ -295,6 +300,8 @@ QJsonValue LspClient::answer(const QString &method, const QJsonObject &params)
             result << QJsonValue();
         return result;
     }
+    if (method == u"workspace/inlayHint/refresh")
+        QTimer::singleShot(0, this, &LspClient::hintsChanged); // after the answer
     return {};
 }
 

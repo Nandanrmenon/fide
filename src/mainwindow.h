@@ -169,6 +169,8 @@ private:
     void renameEverywhere(const QJsonObject &edit);
     void showReferences(const QString &name, const QJsonArray &locations);
     void quickOpen(const QString &text = {});
+    // What the menus offer now, with the menus as their groups.
+    void collectCommands(QMenu *menu, const QString &group, QList<QAction *> *found, QStringList *groups);
     void showProblems();
     void togglePanel();
     void showPanel(QWidget *page);
@@ -200,6 +202,7 @@ private:
     MarkdownBar *m_markdownBar;
     MarkdownPreview *m_markdownPreview;
     QAction *m_markdownAction = nullptr;
+    QAction *m_hintsAction = nullptr;
     QList<QTabWidget *> m_groups;
     QTabWidget *m_sidebar;
     Outline *m_outline;

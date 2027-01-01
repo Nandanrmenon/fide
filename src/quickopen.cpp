@@ -43,12 +43,26 @@ int fileScore(const QString &query, const QString &path)
     return hasInOrder(path, query) ? 4 : -1;
 }
 
+int commandScore(const QString &query, const QString &group, const QString &name)
+{
+    if (name.startsWith(query, Qt::CaseInsensitive))
+        return 0;
+    if (name.contains(query, Qt::CaseInsensitive))
+        return 1;
+    // Any order, so that "git commit" and "line move" find something.
+    const QString all = group + u' ' + name;
+    const QStringList words = query.split(u' ', Qt::SkipEmptyParts);
+    if (std::all_of(words.cbegin(), words.cend(), [&](const QString &word) { return all.contains(word, Qt::CaseInsensitive); }))
+        return 2;
+    return hasInOrder(name, words.join(QString())) ? 3 : -1;
+}
+
 QuickOpen::QuickOpen(QWidget *window) : QFrame(window), m_query(new QLineEdit(this)), m_list(new PopupList(this))
 {
     setObjectName(QStringLiteral("quickOpen"));
     setFrameShape(QFrame::StyledPanel);
     setAutoFillBackground(true);
-    m_query->setPlaceholderText(tr("File name, :line, @symbol in this file or #symbol in the project"));
+    m_query->setPlaceholderText(tr("File name, :line, @symbol in this file, #symbol in the project or >command"));
     m_query->installEventFilter(this);
     connect(m_query, &QLineEdit::textChanged, this, &QuickOpen::filter);
     connect(m_list, &PopupList::activated, this, &QuickOpen::accept);
@@ -60,6 +74,8 @@ QuickOpen::QuickOpen(QWidget *window) : QFrame(window), m_query(new QLineEdit(th
 
 void QuickOpen::open(const QString &root, const QStringList &first, const QString &text)
 {
+    if (QWidget *focused = window()->focusWidget(); focused != m_query)
+        m_focused = focused;
     m_root = root;
     m_files.clear();
     const QDir dir(root);
@@ -88,11 +104,13 @@ void QuickOpen::filter()
     static const QRegularExpression withLine(QStringLiteral("^(.*?):(\\d*)$"));
     QString query = m_query->text().trimmed();
     m_line = -1;
-    const QChar mode = query.isEmpty() || !QStringView(u"@#").contains(query[0]) ? QChar() : query[0];
+    const QChar mode = query.isEmpty() || !QStringView(u"@#>").contains(query[0]) ? QChar() : query[0];
     if (mode != m_mode) {
         m_mode = mode;
         m_symbols.clear();
         const int request = ++m_request;
+        if (mode == u'>' && commands)
+            m_commands = commands();
         if (mode == u'@' && fileSymbols)
             fileSymbols([this, request](const QList<Symbol> &symbols) {
                 if (request != m_request)
@@ -101,6 +119,8 @@ void QuickOpen::filter()
                 filter();
             });
     }
+    if (mode == u'>')
+        return filterCommands(query.sliced(1).trimmed());
     if (!mode.isNull())
         return filterSymbols(query.sliced(1).trimmed());
     bool lineOnly = false;
@@ -154,6 +174,31 @@ void QuickOpen::filterSymbols(const QString &query)
     showRows(rows);
 }
 
+void QuickOpen::filterCommands(const QString &query)
+{
+    struct Fitting { int id; int score; };
+    QList<Fitting> fitting;
+    for (int id = 0; id < m_commands.size(); ++id) {
+        const Command &command = m_commands[id];
+        const int score = commandScore(query, command.group, command.name);
+        if (score < 0)
+            continue;
+        // Those used last come first among the ones that fit equally well.
+        const qsizetype last = m_lastCommands.indexOf(command.group + command.name);
+        fitting << Fitting{id, 100 * (query.isEmpty() ? 0 : score) + int(last < 0 ? 99 : last)};
+    }
+    std::stable_sort(fitting.begin(), fitting.end(), [](const Fitting &a, const Fitting &b) { return a.score < b.score; });
+    QList<PopupList::Row> rows; // all of them, to look around
+    for (const Fitting &f : std::as_const(fitting)) {
+        const Command &command = m_commands[f.id];
+        rows << PopupList::Row{{}, {}, command.group.isEmpty() ? command.name : command.group + QStringLiteral(": ") + command.name,
+                               command.keys, f.id};
+    }
+    if (rows.isEmpty())
+        rows << PopupList::Row{{}, {}, tr("No command fits"), {}, -1};
+    showRows(rows);
+}
+
 void QuickOpen::askProject()
 {
     const QString query = m_query->text().trimmed().mid(1).trimmed();
@@ -188,6 +233,22 @@ void QuickOpen::showRows(const QList<PopupList::Row> &rows)
 
 void QuickOpen::accept(int id)
 {
+    if (m_mode == u'>') {
+        if (id < 0 || id >= m_commands.size())
+            return;
+        const Command command = m_commands[id];
+        const QString name = command.group + command.name;
+        m_lastCommands.removeAll(name);
+        m_lastCommands.prepend(name);
+        m_lastCommands = m_lastCommands.mid(0, 20);
+        hide();
+        // Many commands are for what has the keyboard.
+        if (m_focused)
+            m_focused->setFocus();
+        if (command.action)
+            emit commandChosen(command.action);
+        return;
+    }
     if (!m_mode.isNull()) {
         if (id < 0 || id >= m_symbols.size())
             return;

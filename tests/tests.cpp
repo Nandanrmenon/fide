@@ -1101,7 +1101,7 @@ private slots:
             addServer(managed(command));
             const ServerInfo server = Languages::servers().constFirst();
             PreferencesDialog dialog;
-            dialog.findChild<QTabWidget *>()->setCurrentIndex(3); // Languages
+            dialog.findChild<QTabWidget *>()->setCurrentIndex(4); // Languages
             dialog.show();
             const QTreeWidgetItem *item = dialog.findChild<QTreeWidget *>(QStringLiteral("languages"))->topLevelItem(0);
             auto *button = dialog.findChild<QPushButton *>(QStringLiteral("test"));

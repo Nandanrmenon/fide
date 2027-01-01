@@ -17,6 +17,8 @@ struct Editor {
     bool insertSpaces = true;
     int tabWidth = 2;
     bool autoClose = true; // brackets and quotes
+    bool sameNames = true; // marks where else the name at the cursor is
+    bool hints = true; // types and names of parameters between the text, from the language server
 };
 
 struct Workspace {
@@ -47,6 +49,8 @@ bool autoSave();
 bool formatOnSave();
 void setFormatOnSave(bool on);
 void setAutoClose(bool on);
+void setSameNames(bool on);
+void setHints(bool on);
 bool markdownPreview();
 void setMarkdownPreview(bool on);
 // Changes the font size of the editors; 0 goes back to the normal one.

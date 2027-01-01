@@ -16,9 +16,14 @@
 #include <QMenu>
 #include <QPainter>
 #include <QPlainTextDocumentLayout>
+#include <QMap>
+#include <QSet>
 #include <QTextBlock>
 #include <QTextLayout>
 #include <QToolTip>
+
+#include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -103,6 +108,24 @@ CodeEditor::CodeEditor(const QString &path, QWidget *parent)
         if (!m_folds.isEmpty())
             applyFolds();
         m_compareTimer.start();
+        if (!m_samePlaces.isEmpty())
+            showSamePlaces({});
+        m_placesTimer.start();
+    });
+    m_placesTimer.setSingleShot(true);
+    m_placesTimer.setInterval(200);
+    connect(&m_placesTimer, &QTimer::timeout, this, &CodeEditor::findSamePlaces);
+    connect(this, &QPlainTextEdit::cursorPositionChanged, this, [this] {
+        // They stay while the cursor is in one of them.
+        const int at = textCursor().position();
+        const bool inside = std::any_of(m_samePlaces.cbegin(), m_samePlaces.cend(), [at](const QTextCursor &place) {
+            return at >= place.selectionStart() && at <= place.selectionEnd();
+        });
+        if (inside && !textCursor().hasSelection())
+            return;
+        if (!m_samePlaces.isEmpty())
+            showSamePlaces({});
+        m_placesTimer.start();
     });
     m_compareTimer.setSingleShot(true);
     m_compareTimer.setInterval(200);
@@ -113,8 +136,27 @@ CodeEditor::CodeEditor(const QString &path, QWidget *parent)
         else
             m_gutter->update(0, rect.y(), m_gutter->width(), rect.height());
     });
+    setUpHighlighter();
     updateColors();
     applySettings(Settings::editor());
+}
+
+void CodeEditor::setUpHighlighter()
+{
+    m_highlighter->spaces = [this](int line) {
+        QList<QPair<int, qreal>> out;
+        const int start = document()->findBlockByNumber(line).position();
+        auto hint = std::lower_bound(m_hints.cbegin(), m_hints.cend(), start,
+                                     [](const ShownHint &hint, int position) { return hint.at.position() < position; });
+        for (; hint != m_hints.cend() && hint->at.blockNumber() == line; ++hint) {
+            const int column = hint->at.positionInBlock() - 1;
+            if (!out.isEmpty() && out.last().first == column)
+                out.last().second += hint->width;
+            else
+                out << qMakePair(column, hint->width);
+        }
+        return out;
+    };
 }
 
 void CodeEditor::reloadLanguage()
@@ -122,6 +164,7 @@ void CodeEditor::reloadLanguage()
     m_language = Languages::forFile(m_path);
     delete m_highlighter;
     m_highlighter = new Highlighter(document(), m_language);
+    setUpHighlighter();
     updateColors();
 }
 
@@ -292,7 +335,16 @@ QPoint CodeEditor::pointAt(int position) const
 void CodeEditor::applySettings(const Settings::Editor &settings)
 {
     m_settings = EditorConfig::applied(settings, EditorConfig::rulesFor(m_path));
+    const QList<Hint> hints = this->hints();
+    const bool otherFont = font() != settings.font;
     setFont(settings.font);
+    if (!m_settings.hints)
+        setHints({});
+    else if (otherFont && !hints.isEmpty()) { // they have another width
+        setHints({});
+        setHints(hints);
+    }
+    findSamePlaces();
     setTabStopDistance(QFontMetricsF(settings.font).horizontalAdvance(u' ') * m_settings.tabWidth);
     layoutGutter();
     updateSelections();
@@ -404,7 +456,13 @@ bool CodeEditor::handleEditingKey(QKeyEvent *event)
         indentSelection(false);
         return true;
     }
+    if (event->key() == Qt::Key_Escape && isInSnippet()) {
+        leaveSnippet();
+        return true;
+    }
     if (event->modifiers() == Qt::NoModifier && event->key() == Qt::Key_Tab) {
+        if (nextStop() || expandSnippet())
+            return true;
         const QTextCursor c = textCursor();
         const auto blockAt = [this](int pos) { return document()->findBlock(pos); };
         if (blockAt(c.selectionStart()) != blockAt(c.selectionEnd())) {
@@ -1371,6 +1429,238 @@ void CodeEditor::setSearchMatches(const QList<QPair<int, int>> &matches)
     updateSelections();
 }
 
+// ---- Snippets ----
+
+void CodeEditor::insertSnippet(int start, int end, const Snippet &snippet)
+{
+    QTextCursor cursor = textCursor();
+    cursor.beginEditBlock();
+    cursor.setPosition(start);
+    cursor.setPosition(end, QTextCursor::KeepAnchor);
+    cursor.insertText(snippet.text);
+    cursor.endEditBlock();
+    const int inserted = cursor.position() - int(snippet.text.size());
+    if (snippet.stops.isEmpty()) { // it may be a word inside of a snippet
+        setTextCursor(cursor);
+        ensureCursorVisible();
+        return;
+    }
+    leaveSnippet();
+    m_snippetStart = QTextCursor(document());
+    m_snippetStart.setPosition(inserted);
+    m_snippetStart.setKeepPositionOnInsert(true);
+    m_snippetEnd = cursor;
+    const auto place = [&](QPair<qsizetype, qsizetype> stop) {
+        QTextCursor out(document());
+        out.setPosition(inserted + int(stop.first));
+        out.setPosition(inserted + int(stop.first + stop.second), QTextCursor::KeepAnchor);
+        return out;
+    };
+    setTextCursor(place(snippet.stops.first()));
+    for (qsizetype i = 1; i < snippet.stops.size(); ++i)
+        m_stopsAhead << place(snippet.stops[i]);
+    ensureCursorVisible();
+}
+
+void CodeEditor::leaveSnippet()
+{
+    m_stopsAhead.clear();
+}
+
+bool CodeEditor::nextStop()
+{
+    if (m_stopsAhead.isEmpty())
+        return false;
+    const QTextCursor cursor = textCursor();
+    if (hasSeveralCursors() || cursor.selectionStart() < m_snippetStart.position() || cursor.selectionEnd() > m_snippetEnd.position()) {
+        leaveSnippet(); // the user went on elsewhere
+        return false;
+    }
+    setTextCursor(m_stopsAhead.takeFirst());
+    ensureCursorVisible();
+    return true;
+}
+
+bool CodeEditor::expandSnippet()
+{
+    const QTextCursor cursor = textCursor();
+    if (cursor.hasSelection() || hasSeveralCursors())
+        return false;
+    const QString line = cursor.block().text(), before = line.left(cursor.positionInBlock());
+    const Snippets::Entry entry = Snippets::before(before, m_language->id);
+    if (entry.word.isEmpty())
+        return false;
+    const QString indentation = line.left(std::find_if(line.cbegin(), line.cend(), [](QChar c) { return !c.isSpace(); }) - line.cbegin());
+    const QString step = m_settings.insertSpaces ? QString(m_settings.tabWidth, u' ') : QStringLiteral("\t");
+    insertSnippet(cursor.position() - int(entry.word.size()), cursor.position(),
+                  Snippet::expand(Snippets::indented(entry.text, indentation, step)));
+    emit typed();
+    return true;
+}
+
+// ---- The other places of a name ----
+
+CodeEditor::Places CodeEditor::samePlaces() const
+{
+    Places out;
+    for (const QTextCursor &place : m_samePlaces)
+        out << qMakePair(place.selectionStart(), place.selectionEnd() - place.selectionStart());
+    return out;
+}
+
+void CodeEditor::showSamePlaces(const Places &places)
+{
+    ++m_placesRequest;
+    if (places.isEmpty() && m_samePlaces.isEmpty())
+        return;
+    m_samePlaces.clear();
+    for (const auto &[start, length] : places) {
+        QTextCursor place(document());
+        place.setPosition(start);
+        place.setPosition(start + length, QTextCursor::KeepAnchor);
+        m_samePlaces << place;
+    }
+    updateSelections();
+}
+
+void CodeEditor::findSamePlaces()
+{
+    using Grammar = LanguageInfo::Grammar;
+    constexpr int most = 2000;
+    m_placesTimer.stop();
+    const QTextCursor cursor = textCursor();
+    const QString line = cursor.block().text();
+    qsizetype start = cursor.positionInBlock(), end = start;
+    while (start > 0 && isWord(line[start - 1]))
+        --start;
+    while (end < line.size() && isWord(line[end]))
+        ++end;
+    const auto isName = [](const QTextBlock &block, qsizetype column) {
+        const int token = Editing::tokenAt(block, int(column));
+        return token != Highlighter::Keyword && token != Highlighter::String && token != Highlighter::Comment && token != Highlighter::Number;
+    };
+    const bool prose = m_language->grammar == Grammar::Plain || m_language->grammar == Grammar::Markdown;
+    if (!m_settings.sameNames || prose || cursor.hasSelection() || hasSeveralCursors() || start == end || line[start].isDigit()
+        || !isName(cursor.block(), start))
+        return showSamePlaces({});
+
+    const QString name = line.sliced(start, end - start);
+    const auto search = [this, name, isName] {
+        Places out;
+        const QString all = document()->toRawText();
+        for (qsizetype at = all.indexOf(name); at >= 0 && out.size() < most; at = all.indexOf(name, at + name.size())) {
+            const qsizetype after = at + name.size();
+            if ((at > 0 && isWord(all[at - 1])) || (after < all.size() && isWord(all[after])))
+                continue;
+            const QTextBlock block = document()->findBlock(int(at));
+            if (isName(block, at - block.position()))
+                out << qMakePair(int(at), int(name.size()));
+        }
+        return out;
+    };
+    // One place alone is where the cursor is anyway.
+    const auto show = [this](const Places &places) { showSamePlaces(places.size() > 1 ? places : Places()); };
+    const int request = ++m_placesRequest;
+    const bool asked = askForPlaces && askForPlaces(cursorPosition(), [this, request, search, show](const Places &places) {
+        if (request == m_placesRequest)
+            show(places.isEmpty() ? search() : places); // it may still be reading the project
+    });
+    if (!asked)
+        show(search());
+}
+
+// ---- Hints ----
+
+QFont CodeEditor::hintFont() const
+{
+    QFont small = font();
+    small.setPointSizeF(qMax(6.0, Settings::pointSize(small) * 0.85));
+    return small;
+}
+
+QList<Hint> CodeEditor::hints() const
+{
+    QList<Hint> out;
+    for (const ShownHint &hint : m_hints)
+        out << Hint{{hint.at.positionInBlock(), hint.at.blockNumber()}, hint.text};
+    return out;
+}
+
+void CodeEditor::setHints(const QList<Hint> &hints)
+{
+    QList<Hint> wanted = m_settings.hints ? hints : QList<Hint>();
+    // They take their room from the character before them.
+    wanted.removeIf([this](const Hint &hint) {
+        return hint.text.isEmpty() || hint.position.x() <= 0 || hint.position.y() >= document()->blockCount()
+            || hint.position.x() > document()->findBlockByNumber(hint.position.y()).length() - 1;
+    });
+    std::stable_sort(wanted.begin(), wanted.end(), [](const Hint &a, const Hint &b) {
+        return a.position.y() != b.position.y() ? a.position.y() < b.position.y() : a.position.x() < b.position.x();
+    });
+    const QList<Hint> old = this->hints();
+    if (wanted == old)
+        return;
+    QMap<int, QList<Hint>> before, after;
+    for (const Hint &hint : old)
+        before[hint.position.y()] << hint;
+    for (const Hint &hint : std::as_const(wanted))
+        after[hint.position.y()] << hint;
+    m_hints.clear();
+    const QFontMetricsF metrics(hintFont());
+    for (const Hint &hint : std::as_const(wanted)) {
+        QTextCursor at(document());
+        at.setPosition(positionAt(hint.position));
+        m_hints << ShownHint{at, hint.text, std::ceil(metrics.horizontalAdvance(hint.text)) + 10};
+    }
+    QSet<int> lines;
+    for (const auto &map : {before, after})
+        for (auto it = map.cbegin(); it != map.cend(); ++it)
+            if (before.value(it.key()) != after.value(it.key()))
+                lines << it.key();
+    // The text is the same, but Qt would say that it changed. The layout is told in another way.
+    const QSignalBlocker blocker(document());
+    for (const int line : std::as_const(lines))
+        m_highlighter->rehighlightBlock(document()->findBlockByNumber(line));
+    viewport()->update();
+}
+
+void CodeEditor::drawHints()
+{
+    if (m_hints.isEmpty())
+        return;
+    QPainter painter(viewport());
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setFont(hintFont());
+    const QColor text = palette().color(QPalette::Text);
+    const int first = firstVisibleBlock().position();
+    auto hint = std::lower_bound(m_hints.cbegin(), m_hints.cend(), first,
+                                 [](const ShownHint &hint, int position) { return hint.at.position() < position; });
+    while (hint != m_hints.cend()) {
+        const QTextBlock block = hint->at.block();
+        // Those at the same place stand next to each other.
+        auto next = hint;
+        qreal width = 0;
+        for (; next != m_hints.cend() && next->at.position() == hint->at.position(); ++next)
+            width += next->width;
+        if (block.isVisible() && !hint->at.atBlockStart()) {
+            const QRect at = cursorRect(hint->at);
+            if (at.top() > viewport()->height())
+                break;
+            qreal left = at.left() - width;
+            for (; hint != next; ++hint) {
+                const QRectF box(left + 3, at.top() + 1, hint->width - 5, at.height() - 2);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(withAlpha(text, 0.08));
+                painter.drawRoundedRect(box, 3, 3);
+                painter.setPen(withAlpha(text, 0.6));
+                painter.drawText(box, Qt::AlignCenter, hint->text);
+                left += hint->width;
+            }
+        }
+        hint = next;
+    }
+}
+
 // ---- Diagnostics ----
 
 void CodeEditor::setDiagnostics(const QList<Diagnostic> &diagnostics)
@@ -1458,6 +1748,12 @@ void CodeEditor::updateSelections()
             side.format.setBackground(withAlpha(ours ? QColor(0xff2ec27e) : theirs ? QColor(0xff3584e4) : QColor(0xff808080), strength));
             selections << side;
         }
+    }
+    for (const QTextCursor &place : std::as_const(m_samePlaces)) {
+        QTextEdit::ExtraSelection same;
+        same.cursor = place;
+        same.format.setBackground(withAlpha(palette().color(QPalette::Highlight), 0.22));
+        selections << same;
     }
     for (const QTextCursor &match : std::as_const(m_matches)) {
         QTextEdit::ExtraSelection found;
@@ -1634,6 +1930,7 @@ void CodeEditor::paintEvent(QPaintEvent *event)
 {
     QPlainTextEdit::paintEvent(event);
     drawIndentGuides(event);
+    drawHints();
     if (m_cursors.isEmpty() && m_folds.isEmpty())
         return;
     QPainter painter(viewport());

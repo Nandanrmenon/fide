@@ -81,6 +81,26 @@ QString hoverText(const QJsonValue &contents)
     return language.isEmpty() ? value : QStringLiteral("```%1\n%2\n```").arg(language, value);
 }
 
+// The snippets of the user in the form of the ones a server sends.
+QList<QJsonObject> ownSnippets(const CodeEditor *editor)
+{
+    QList<QJsonObject> out;
+    const QString line = editor->textCursor().block().text();
+    qsizetype blank = 0;
+    while (blank < line.size() && line[blank].isSpace())
+        ++blank;
+    const Settings::Editor &settings = editor->settings();
+    const QString step = settings.insertSpaces ? QString(settings.tabWidth, u' ') : QStringLiteral("\t");
+    const QList<Snippets::Entry> entries = Snippets::forLanguage(editor->language()->id);
+    for (const Snippets::Entry &entry : entries)
+        out << QJsonObject{{QStringLiteral("label"), entry.word},
+                           {QStringLiteral("kind"), 15},
+                           {QStringLiteral("detail"), entry.text.simplified().left(60)},
+                           {QStringLiteral("insertText"), Snippets::indented(entry.text, line.left(blank), step)},
+                           {QStringLiteral("insertTextFormat"), 2}};
+    return out;
+}
+
 QString markdownToHtml(const QString &markdown)
 {
     QTextDocument doc;
@@ -109,59 +129,6 @@ int completionScore(const QString &query, const QString &text)
         ++at;
     }
     return 2;
-}
-
-Snippet Snippet::expand(const QString &source)
-{
-    Snippet out;
-    int best = -1; // the tab stop to select: the lowest number, with $0 last
-    const auto offer = [&](int stop, qsizetype start, qsizetype length) {
-        const auto rank = [](int n) { return n == 0 ? INT_MAX : n; };
-        if (best < 0 || rank(stop) < rank(best)) {
-            best = stop;
-            out.start = start;
-            out.length = length;
-        }
-    };
-
-    qsizetype i = 0;
-    // Expands until the end, or until the brace that closes a placeholder.
-    const std::function<void(bool)> parse = [&](bool nested) {
-        while (i < source.size()) {
-            const QChar c = source[i];
-            if (c == u'\\' && i + 1 < source.size()) {
-                out.text += source[i + 1];
-                i += 2;
-                continue;
-            }
-            if (nested && c == u'}')
-                return;
-            static const QRegularExpression stop(QStringLiteral(R"(\$(?:(\d+)|\{(\d+)([:|}])))"));
-            const auto m = c == u'$' ? stop.match(source, i, QRegularExpression::NormalMatch,
-                                                  QRegularExpression::AnchorAtOffsetMatchOption)
-                                     : QRegularExpressionMatch();
-            if (!m.hasMatch()) {
-                out.text += c;
-                ++i;
-                continue;
-            }
-            i = m.capturedEnd();
-            const int number = (m.hasCaptured(1) ? m.captured(1) : m.captured(2)).toInt();
-            const qsizetype start = out.text.size();
-            if (m.captured(3) == u":") {
-                parse(true);
-                ++i; // the closing brace
-            } else if (m.captured(3) == u"|") { // ${1|one,two|}: use the first choice
-                const qsizetype end = source.indexOf(QStringLiteral("|}"), i);
-                const QString choices = source.mid(i, end < 0 ? -1 : end - i);
-                out.text += choices.section(u',', 0, 0);
-                i = end < 0 ? source.size() : end + 2;
-            }
-            offer(number, start, out.text.size() - start);
-        }
-    };
-    parse(false);
-    return out;
 }
 
 // ---- Setup and document sync ----
@@ -204,9 +171,18 @@ Intellisense::Intellisense(CodeEditor *editor)
                           });
     });
 
+    m_hintsTimer.setSingleShot(true);
+    m_hintsTimer.setInterval(500);
+    connect(&m_hintsTimer, &QTimer::timeout, this, &Intellisense::requestHints);
+    // It outlives this when the language of the file changes.
+    editor->askForPlaces = [self = QPointer(this)](QPoint position, const std::function<void(const QList<QPair<int, int>> &)> &done) {
+        return self && self->requestPlaces(position, done);
+    };
+
     connect(editor->document(), &QTextDocument::contentsChanged, this, [this] {
         m_dirty = true;
         m_syncTimer.start();
+        m_hintsTimer.start();
     });
     connect(editor, &CodeEditor::typed, &m_updateTimer, qOverload<>(&QTimer::start));
     connect(editor, &QPlainTextEdit::cursorPositionChanged, this, [this] {
@@ -230,7 +206,7 @@ Intellisense::Intellisense(CodeEditor *editor)
 
 Intellisense::~Intellisense()
 {
-    setClient(nullptr);
+    leaveClient(); // the editor may be half gone already
     delete m_completion;
     delete m_actions;
     delete m_signature;
@@ -241,19 +217,31 @@ bool Intellisense::isReady() const
     return m_client && m_client->isReady() && m_version > 0;
 }
 
+void Intellisense::leaveClient()
+{
+    if (!m_client)
+        return;
+    if (isReady())
+        m_client->notify(QStringLiteral("textDocument/didClose"), documentParams());
+    m_client->disconnect(this);
+}
+
 void Intellisense::setClient(LspClient *client)
 {
-    if (m_client) {
-        if (isReady())
-            m_client->notify(QStringLiteral("textDocument/didClose"), documentParams());
-        m_client->disconnect(this);
-    }
+    leaveClient();
     m_client = client;
     m_version = 0;
     ++m_completionRequest;
+    ++m_hintsRequest;
+    m_editor->setHints({});
     if (!client)
         return;
     connect(client, &LspClient::ready, this, &Intellisense::open);
+    connect(client, &LspClient::hintsChanged, this, &Intellisense::updateHints);
+    connect(client, &LspClient::analyzingChanged, this, [this](bool analyzing) {
+        if (!analyzing)
+            updateHints();
+    });
     if (client->isReady())
         open();
 }
@@ -269,6 +257,7 @@ void Intellisense::open()
                                    {QStringLiteral("version"), m_version},
                                    {QStringLiteral("text"), m_editor->text()}}}});
     m_client->requestDiagnostics(m_editor->path());
+    updateHints();
     emit opened();
 }
 
@@ -367,6 +356,8 @@ void Intellisense::requestCompletion(QPoint position, int startColumn, QChar tri
                           m_session.items.reserve(items.size());
                           for (const QJsonValue &item : items)
                               m_session.items << item.toObject();
+                          if (trigger.isNull())
+                              m_session.items << ownSnippets(m_editor);
                           m_resolved.clear();
                           showCompletions();
                       });
@@ -443,21 +434,11 @@ void Intellisense::accept(QJsonObject item)
         // The user may have typed more since the server computed the range.
         end = qMax(end, m_editor->positionAt(Lsp::toPoint(edit[u"range"][u"end"])));
     }
-    const Snippet snippet = item[u"insertTextFormat"].toInt() == 2 ? Snippet::expand(text) : Snippet{text};
+    const Snippet snippet = item[u"insertTextFormat"].toInt() == 2 ? Snippet::expand(text) : Snippet{text, -1, 0, {}};
     const int line = m_editor->document()->findBlock(start).blockNumber();
 
-    QTextCursor cursor = m_editor->textCursor();
-    cursor.beginEditBlock();
-    cursor.setPosition(start);
-    cursor.setPosition(end, QTextCursor::KeepAnchor);
-    cursor.insertText(snippet.text);
-    const int inserted = cursor.position() - int(snippet.text.size());
-    if (snippet.start >= 0) {
-        cursor.setPosition(inserted + int(snippet.start));
-        cursor.setPosition(inserted + int(snippet.start + snippet.length), QTextCursor::KeepAnchor);
-    }
-    cursor.endEditBlock();
-    m_editor->setTextCursor(cursor);
+    m_editor->insertSnippet(start, end, snippet);
+    const int inserted = start;
 
     // Imports arrive as extra edits, usually only after resolving the item.
     QTextCursor marker(m_editor->document());
@@ -546,6 +527,62 @@ void Intellisense::requestSignature(QPoint position, const QString &before)
             m_signature->resize(width, m_signature->heightForWidth(width));
             showPopup(m_signature, m_editor->positionAt({column, position.y()}), true);
         });
+}
+
+// ---- Hints and the places of a name ----
+
+void Intellisense::requestHints()
+{
+    if (!isReady() || !m_client->supports(u"inlayHintProvider") || !m_editor->settings().hints)
+        return;
+    flush();
+    const int request = ++m_hintsRequest, version = m_version;
+    QJsonObject params = documentParams();
+    params[u"range"] = QJsonObject{{QStringLiteral("start"), Lsp::toJson({0, 0})},
+                                   {QStringLiteral("end"), Lsp::toJson(m_editor->pointAt(m_editor->document()->characterCount() - 1))}};
+    m_client->request(QStringLiteral("textDocument/inlayHint"), params, this, [this, request, version](const QJsonValue &result) {
+        // An answer for an older text would be in the wrong places.
+        if (request != m_hintsRequest || version != m_version || m_dirty)
+            return;
+        constexpr int longest = 30, most = 5000;
+        QList<Hint> hints;
+        const QJsonArray items = result.toArray();
+        for (const QJsonValue &item : items) {
+            QString text = item[u"label"].toString();
+            const QJsonArray parts = item[u"label"].toArray();
+            for (const QJsonValue &part : parts)
+                text += part[u"value"].toString();
+            text = text.simplified();
+            if (text.size() > longest)
+                text = text.left(longest - 1) + u'…';
+            if (hints.size() < most)
+                hints << Hint{Lsp::toPoint(item[u"position"]), text};
+        }
+        m_editor->setHints(hints);
+    });
+}
+
+bool Intellisense::requestPlaces(QPoint position, const std::function<void(const QList<QPair<int, int>> &)> &done)
+{
+    if (!isReady() || !m_client->supports(u"documentHighlightProvider"))
+        return false;
+    flush();
+    const int version = m_version;
+    m_client->request(QStringLiteral("textDocument/documentHighlight"), positionParams(position), this,
+                      [this, version, done](const QJsonValue &result) {
+                          if (version != m_version || m_dirty)
+                              return;
+                          QList<QPair<int, int>> places;
+                          const QJsonArray items = result.toArray();
+                          for (const QJsonValue &item : items) {
+                              const int start = m_editor->positionAt(Lsp::toPoint(item[u"range"][u"start"]));
+                              const int end = m_editor->positionAt(Lsp::toPoint(item[u"range"][u"end"]));
+                              if (end > start)
+                                  places << qMakePair(start, end - start);
+                          }
+                          done(places);
+                      });
+    return true;
 }
 
 // ---- Hover, definition and code actions ----

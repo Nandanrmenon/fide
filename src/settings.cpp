@@ -1,6 +1,7 @@
 #include "settings.h"
 
 #include "flatstyle.h"
+#include "macstyle.h"
 
 #include <QApplication>
 #include <QDir>
@@ -159,6 +160,8 @@ Editor editor()
     e.insertSpaces = c[u"insertSpaces"].toBool(e.insertSpaces);
     e.tabWidth = qBound(1, c[u"tabWidth"].toInt(e.tabWidth), 16);
     e.autoClose = pluginState()[u"autoClose"].toBool(e.autoClose);
+    e.sameNames = pluginState()[u"sameNames"].toBool(e.sameNames);
+    e.hints = pluginState()[u"hints"].toBool(e.hints);
     return e;
 }
 
@@ -181,6 +184,16 @@ void setFormatOnSave(bool on)
 void setAutoClose(bool on)
 {
     setPluginState(QStringLiteral("autoClose"), on);
+}
+
+void setSameNames(bool on)
+{
+    setPluginState(QStringLiteral("sameNames"), on);
+}
+
+void setHints(bool on)
+{
+    setPluginState(QStringLiteral("hints"), on);
 }
 
 void zoom(int steps)
@@ -273,6 +286,9 @@ void applyColorScheme()
     Q_UNUSED(follow)
 #else
     QGuiApplication::styleHints()->setColorScheme(wanted);
+    static bool styled = false;
+    if (!std::exchange(styled, true))
+        QApplication::setStyle(new MacStyle);
 #endif
 }
 

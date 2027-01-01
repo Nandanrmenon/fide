@@ -1,4 +1,7 @@
 #include "backups.h"
+#include "intellisense.h"
+#include "macstyle.h"
+#include "snippets.h"
 #include "codeeditor.h"
 #include "debugger.h"
 #include "debugpanel.h"
@@ -122,6 +125,302 @@ private slots:
             ids << plugin.id;
         Plugins::install(ids);
         MainWindow::languageServersEnabled = false;
+    }
+
+    // ---- Commands ----
+
+    void commandScores()
+    {
+        const auto score = [](const char *query, const char *group, const char *name) {
+            return commandScore(QString::fromLatin1(query), QString::fromLatin1(group), QString::fromLatin1(name));
+        };
+        QCOMPARE(score("", "Git", "Commit"), 0);
+        QCOMPARE(score("com", "Git", "Commit"), 0);
+        QCOMPARE(score("line", "Edit", "Move Line Up"), 1);
+        QCOMPARE(score("git com", "Git", "Commit"), 2);
+        QCOMPARE(score("line move", "Edit", "Move Line Up"), 2);
+        QCOMPARE(score("mlu", "Edit", "Move Line Up"), 3);
+        QCOMPARE(score("xyz", "Edit", "Move Line Up"), -1);
+    }
+
+    void commandPalette()
+    {
+        write(QStringLiteral("p/a.py"), "one\ntwo\n");
+        const auto main = window();
+        CodeEditor *editor = main->openFile(path(QStringLiteral("p/a.py")));
+        editor->setFocus();
+        editor->setCursorPosition({0, 0});
+        entry(*main, QStringLiteral("view.commands"))->trigger();
+        auto *open = main->findChild<QuickOpen *>();
+        auto *query = open->findChild<QLineEdit *>();
+        auto *list = open->findChild<PopupList *>();
+        QVERIFY(open->isVisible());
+        QCOMPARE(query->text(), QStringLiteral(">"));
+        QVERIFY(list->texts().size() > 40);
+        QVERIFY(list->texts().contains(QStringLiteral("Edit: Duplicate Line")));
+        QVERIFY(!list->texts().contains(QStringLiteral("Debug: Step Over"))); // nothing is paused
+
+        // The editor has the keyboard again before the command runs, which this one needs.
+        QTRY_VERIFY(main->isActiveWindow());
+        query->setText(QStringLiteral(">dupl"));
+        QCOMPARE(list->texts().first(), QStringLiteral("Edit: Duplicate Line"));
+        QTest::keyClick(query, Qt::Key_Return);
+        QVERIFY(!open->isVisible());
+        QVERIFY(editor->hasFocus());
+        QCOMPARE(editor->text(), QStringLiteral("one\none\ntwo\n"));
+
+        // What was used last comes first.
+        entry(*main, QStringLiteral("view.commands"))->trigger();
+        QCOMPARE(list->texts().first(), QStringLiteral("Edit: Duplicate Line"));
+        query->setText(QStringLiteral(">no such thing"));
+        QCOMPARE(list->texts(), QStringList{QStringLiteral("No command fits")});
+        QTest::keyClick(query, Qt::Key_Return);
+        QVERIFY(open->isVisible());
+        QTest::keyClick(query, Qt::Key_Escape);
+        QVERIFY(!open->isVisible());
+    }
+
+    // ---- The same name ----
+
+    void sameNames()
+    {
+        const auto text = editor(QStringLiteral("a.py"), "total = 1\nsubtotal = total  # total\nprint('total', total)\nreturn 5\n");
+        const auto at = [&](QPoint position) {
+            text->setCursorPosition(position);
+            QTest::qWait(260);
+            return text->samePlaces();
+        };
+        // Not in other words, comments or strings.
+        const CodeEditor::Places places = {{0, 5}, {21, 5}, {51, 5}};
+        QCOMPARE(at({2, 0}), places);
+        QCOMPARE(at({5, 0}), places); // just behind it
+        QVERIFY(at({3, 3}).isEmpty()); // a keyword
+        QVERIFY(at({2, 1}).isEmpty()); // only there once
+        QVERIFY(at({8, 3}).isEmpty()); // a number
+        QCOMPARE(at({2, 0}), places);
+        QTest::keyClicks(text.get(), QStringLiteral("x"));
+        QVERIFY(text->samePlaces().isEmpty()); // while typing
+
+        // A server knows better, and what it says too late does not count.
+        std::function<void(const CodeEditor::Places &)> answer;
+        text->askForPlaces = [&](QPoint, const std::function<void(const CodeEditor::Places &)> &done) {
+            answer = done;
+            return true;
+        };
+        QVERIFY(at({8, 2}).isEmpty());
+        QVERIFY(at({17, 2}).isEmpty());
+        const auto late = answer;
+        text->setCursorPosition({17, 2});
+        late({{0, 3}, {10, 3}});
+        QCOMPARE(text->samePlaces(), (CodeEditor::Places{{0, 3}, {10, 3}}));
+        text->setCursorPosition({0, 4});
+        QTest::qWait(260);
+        late({{0, 3}, {10, 3}});
+        QVERIFY(text->samePlaces().isEmpty());
+
+        Settings::setSameNames(false);
+        text->askForPlaces = nullptr;
+        text->applySettings(Settings::editor());
+        QVERIFY(at({17, 1}).isEmpty());
+    }
+
+    // ---- Snippets ----
+
+    void snippetWords()
+    {
+        const QString python = QStringLiteral("python");
+        Snippets::save({{QStringLiteral("for"), {}, QStringLiteral("any")}, {QStringLiteral("for"), python, QStringLiteral("own")},
+                        {QStringLiteral("xfor"), {}, QStringLiteral("long")}, {QStringLiteral("!"), {}, QStringLiteral("mark")},
+                        {QStringLiteral("no"), QStringLiteral("dart"), QStringLiteral("other")}, {QStringLiteral("empty"), {}, {}}});
+        QCOMPARE(Snippets::all().size(), 6);
+        const auto text = [&](const char *before) { return Snippets::before(QString::fromLatin1(before), python).text; };
+        QCOMPARE(text("  for"), QStringLiteral("own"));
+        QCOMPARE(text("xfor"), QStringLiteral("long"));
+        QCOMPARE(text("before"), QString()); // the end of another word
+        QCOMPARE(text("a!"), QStringLiteral("mark"));
+        QCOMPARE(text("no"), QString());
+        QCOMPARE(text("empty"), QString());
+        QCOMPARE(text(""), QString());
+        QCOMPARE(Snippets::before(QStringLiteral("for"), QStringLiteral("go")).text, QStringLiteral("any"));
+    }
+
+    void snippetsInTheEditor()
+    {
+        Snippets::save({{QStringLiteral("fn"), {}, QStringLiteral("def ${1:name}($2):\n\t$0\n")}, {QStringLiteral("hi"), {}, QStringLiteral("hello")}});
+        const auto text = editor(QStringLiteral("a.py"), "    fn");
+        text->setCursorPosition({6, 0});
+        const auto tab = [&] { QTest::keyClick(text.get(), Qt::Key_Tab); };
+        const QString step(text->settings().tabWidth, u' ');
+        tab();
+        QCOMPARE(text->text(), QStringLiteral("    def name():\n    %1\n    ").arg(step));
+        QCOMPARE(text->textCursor().selectedText(), QStringLiteral("name"));
+        QTest::keyClicks(text.get(), QStringLiteral("run"));
+        tab();
+        QTest::keyClicks(text.get(), QStringLiteral("a, b"));
+        QVERIFY(text->text().startsWith(QStringLiteral("    def run(a, b):\n")));
+        tab();
+        QCOMPARE(text->cursorPosition(), QPoint(4 + int(step.size()), 1));
+        QVERIFY(!text->isInSnippet());
+        tab(); // is a normal one again
+        QCOMPARE(text->cursorPosition(), QPoint(4 + 2 * int(step.size()), 1));
+
+        // One step back takes the whole snippet away, and leaving it ends it.
+        text->setPlainText(QStringLiteral("fn\nx"));
+        text->setCursorPosition({2, 0});
+        tab();
+        QVERIFY(text->isInSnippet());
+        text->undo();
+        QCOMPARE(text->text(), QStringLiteral("fn\nx"));
+        text->setCursorPosition({2, 0});
+        tab();
+        text->setCursorPosition({1, 3});
+        QCOMPARE(text->textCursor().block().text(), QStringLiteral("x"));
+        tab();
+        QVERIFY(!text->isInSnippet());
+        QVERIFY(text->textCursor().block().text().startsWith(QStringLiteral("x ")));
+        text->setPlainText(QStringLiteral("fn"));
+        text->setCursorPosition({2, 0});
+        tab();
+        QTest::keyClick(text.get(), Qt::Key_Escape);
+        QVERIFY(!text->isInSnippet());
+
+        text->setPlainText(QStringLiteral("say hi"));
+        text->setCursorPosition({6, 0});
+        tab();
+        QCOMPARE(text->text(), QStringLiteral("say hello"));
+        QCOMPARE(text->cursorPosition(), QPoint(9, 0));
+    }
+
+    void snippetPreferences()
+    {
+        PreferencesDialog dialog;
+        auto *list = dialog.findChild<QTreeWidget *>(QStringLiteral("snippets"));
+        auto *word = dialog.findChild<QLineEdit *>(QStringLiteral("snippetWord"));
+        auto *language = dialog.findChild<QComboBox *>(QStringLiteral("snippetLanguage"));
+        auto *text = dialog.findChild<QPlainTextEdit *>(QStringLiteral("snippetText"));
+        QVERIFY(!word->isEnabled());
+        dialog.findChild<QPushButton *>(QStringLiteral("snippetAdd"))->click();
+        QVERIFY(word->isEnabled());
+        QTest::keyClicks(word, QStringLiteral("my word"));
+        language->setCurrentIndex(language->findData(QStringLiteral("python")));
+        text->setPlainText(QStringLiteral("a\n\tb"));
+        QCOMPARE(Snippets::all().size(), 1);
+        QCOMPARE(Snippets::all()[0].word, QStringLiteral("myword"));
+        QCOMPARE(Snippets::all()[0].language, QStringLiteral("python"));
+        QCOMPARE(Snippets::all()[0].text, QStringLiteral("a\n\tb"));
+
+        PreferencesDialog again;
+        QCOMPARE(again.findChild<QPlainTextEdit *>(QStringLiteral("snippetText"))->toPlainText(), QStringLiteral("a\n\tb"));
+        QCOMPARE(Snippets::all().size(), 1); // looking changes nothing
+        dialog.findChild<QPushButton *>(QStringLiteral("snippetRemove"))->click();
+        QVERIFY(Snippets::all().isEmpty());
+        QCOMPARE(list->topLevelItemCount(), 0);
+        QVERIFY(!text->isEnabled());
+    }
+
+    // ---- Hints ----
+
+    void hints()
+    {
+        const auto text = editor(QStringLiteral("a.py"), "a = f(1, 2)\nb = 2\n");
+        const auto x = [&](int column, int line = 0) {
+            QTextCursor cursor(text->document());
+            cursor.setPosition(text->positionAt({column, line}));
+            return text->cursorRect(cursor).left();
+        };
+        const int before = x(1), after = x(11), other = x(5, 1);
+        QSignalSpy changed(text->document(), &QTextDocument::contentsChanged);
+        text->setHints({{{9, 0}, QStringLiteral("y:")}, {{1, 0}, QStringLiteral(": int")}, {{6, 0}, QStringLiteral("x:")},
+                        {{0, 1}, QStringLiteral("nowhere")}, {{99, 1}, QStringLiteral("nowhere")}, {{0, 9}, QStringLiteral("nowhere")}});
+        QCOMPARE(text->hints().size(), 3);
+        QCOMPARE(text->hints()[0].text, QStringLiteral(": int"));
+        QVERIFY(x(1) > before + 20); // there is room for them
+        QVERIFY(x(11) > after + 60);
+        QCOMPARE(x(5, 1), other);
+        // The file has not changed.
+        QCOMPARE(text->text(), QStringLiteral("a = f(1, 2)\nb = 2\n"));
+        QCOMPARE(changed.count(), 0); // or the server would be asked again for ever
+        QVERIFY(!text->document()->isModified());
+
+        // They move with the text.
+        text->setCursorPosition({0, 0});
+        QTest::keyClicks(text.get(), QStringLiteral("zz"));
+        QCOMPARE(text->hints()[0].position, QPoint(3, 0));
+        QTest::keyClick(text.get(), Qt::Key_Return);
+        QCOMPARE(text->hints()[1].position, QPoint(6, 1));
+        QVERIFY(!text->grab().isNull());
+        text->selectAll();
+        QTest::keyClick(text.get(), Qt::Key_Delete);
+        QVERIFY(!text->grab().isNull());
+
+        text->setPlainText(QStringLiteral("a = f(1, 2)\n"));
+        text->setHints({{{1, 0}, QStringLiteral(": int")}});
+        QVERIFY(x(1) > before + 20);
+        Settings::setHints(false);
+        text->applySettings(Settings::editor());
+        QVERIFY(text->hints().isEmpty());
+        QCOMPARE(x(1), before);
+    }
+
+    void hintsAndNamesFromTheServer()
+    {
+        if (Tools::find(QStringLiteral("dart")).isEmpty())
+            QSKIP("needs the Dart SDK");
+        write(QStringLiteral("p/pubspec.yaml"), "name: p\nenvironment:\n  sdk: ^3.0.0\n");
+        write(QStringLiteral("p/lib/a.dart"), "void f(int size) {}\n\nvoid main() {\n  final size = 5;\n  f(size + 1);\n}\n");
+        MainWindow::languageServersEnabled = true;
+        const auto main = window();
+        CodeEditor *editor = main->openFile(path(QStringLiteral("p/lib/a.dart")));
+        const auto has = [&](QPoint position, const QString &text) {
+            const QList<Hint> hints = editor->hints();
+            return std::any_of(hints.cbegin(), hints.cend(), [&](const Hint &hint) { return hint.position == position && hint.text.contains(text); });
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(has({8, 3}, QStringLiteral("int")) && has({4, 4}, QStringLiteral("size")), 30000);
+        editor->setCursorPosition({10, 3});
+        // Not the parameter, which has the same name.
+        QTRY_COMPARE_WITH_TIMEOUT(editor->samePlaces().size(), 2, 10000);
+        QCOMPARE(editor->pointAt(editor->samePlaces()[0].first).y(), 3);
+        QCOMPARE(editor->pointAt(editor->samePlaces()[1].first).y(), 4);
+
+        // Off and on again from the menu.
+        QAction *action = entry(*main, QStringLiteral("view.hints"));
+        QVERIFY(action->isChecked());
+        action->trigger();
+        QVERIFY(editor->hints().isEmpty());
+        action->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!editor->hints().isEmpty(), 10000);
+
+        // The user's snippets are in the list too.
+        Snippets::save({{QStringLiteral("zebra"), {}, QStringLiteral("stripes($1)")}});
+        editor->setFocus();
+        editor->setCursorPosition({14, 4});
+        QTest::keyClick(editor, Qt::Key_Return);
+        QTest::keyClicks(editor, QStringLiteral("zeb"));
+        const auto popup = [&]() -> PopupList * {
+            for (PopupList *list : main->findChildren<PopupList *>())
+                if (list->isVisible())
+                    return list;
+            return nullptr;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(popup() && popup()->texts().contains(QStringLiteral("zebra")), 10000);
+        QTest::keyClick(editor, Qt::Key_Return);
+        QVERIFY(editor->text().contains(QStringLiteral("  stripes()\n")));
+    }
+
+    // ---- The style for macOS ----
+
+    void macStyle()
+    {
+        write(QStringLiteral("p/a.py"), "x\n");
+        const auto main = window();
+        main->openFile(path(QStringLiteral("p/a.py")));
+        MacStyle style(QStringLiteral("Fusion"));
+        const QList<QWidget *> all = main->findChildren<QWidget *>();
+        for (QWidget *widget : all)
+            widget->setStyle(&style);
+        QVERIFY(!main->grab().isNull());
+        for (QWidget *widget : all)
+            widget->setStyle(nullptr);
     }
 
     // ---- Shortcuts ----

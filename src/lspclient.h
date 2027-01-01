@@ -46,7 +46,8 @@ public:
     explicit LspClient(QObject *parent = nullptr);
     ~LspClient() override;
 
-    void start(const QStringList &command, const QString &project);
+    // The options are the server's own.
+    void start(const QStringList &command, const QString &project, const QJsonObject &options = {});
     // Shuts the server down in the background and deletes this object afterwards.
     void stop();
     bool isReady() const { return m_ready; }
@@ -71,6 +72,8 @@ public:
 signals:
     void ready();
     void analyzingChanged(bool analyzing);
+    // Those it gave before may be wrong now.
+    void hintsChanged();
     void diagnosticsPublished(const QString &path, const QList<Diagnostic> &diagnostics);
     // The server could not be started or ended by itself. Emitted once.
     void failed(const QString &reason);

@@ -5,6 +5,7 @@
 #include "linediff.h"
 #include "lspclient.h"
 #include "settings.h"
+#include "snippets.h"
 #include "testfinder.h"
 #include "textfile.h"
 
@@ -14,6 +15,13 @@
 #include <functional>
 
 class Highlighter;
+
+// A text between the others that is not in the file, such as the type of a variable.
+struct Hint {
+    QPoint position;
+    QString text;
+    bool operator==(const Hint &) const = default;
+};
 
 class CodeEditor : public QPlainTextEdit
 {
@@ -79,6 +87,19 @@ public:
 
     // Highlights text found by the find bar. Each is a start position and a length.
     void setSearchMatches(const QList<QPair<int, int>> &matches);
+
+    // Replaces a part of the text with a snippet. Tab then goes from one of its places to the next.
+    void insertSnippet(int start, int end, const Snippet &snippet);
+    bool isInSnippet() const { return !m_stopsAhead.isEmpty(); }
+
+    // Where else the name at the cursor is, each a start position and a length.
+    using Places = QList<QPair<int, int>>;
+    // Asks the language server, and returns false if it cannot tell. Otherwise the text is searched.
+    std::function<bool(QPoint, std::function<void(const Places &)>)> askForPlaces;
+    Places samePlaces() const;
+
+    void setHints(const QList<Hint> &hints);
+    QList<Hint> hints() const;
 
     void setDiagnostics(const QList<Diagnostic> &diagnostics);
     QJsonArray diagnosticsAt(int position) const;
@@ -163,8 +184,16 @@ private:
     void indentSelection(bool indent);
     void updateSelections();
     void updateColors();
+    void setUpHighlighter();
+    QFont hintFont() const;
     void layoutGutter();
     void drawIndentGuides(QPaintEvent *event);
+    void drawHints();
+    void findSamePlaces();
+    void showSamePlaces(const Places &places);
+    bool nextStop();
+    bool expandSnippet();
+    void leaveSnippet();
     qsizetype foldAt(const QTextBlock &block) const;
     void applyFolds();
     void showCursorLine();
@@ -193,6 +222,13 @@ private:
     QList<Mark> m_marks;
     QList<QTextCursor> m_matches;
     QList<QTextCursor> m_cursors; // besides textCursor()
+    QList<QTextCursor> m_samePlaces;
+    QTimer m_placesTimer;
+    int m_placesRequest = 0;
+    struct ShownHint { QTextCursor at; QString text; qreal width; };
+    QList<ShownHint> m_hints; // by position
+    QList<QTextCursor> m_stopsAhead; // of the snippet the user fills in
+    QTextCursor m_snippetStart, m_snippetEnd;
     bool m_isCommitted = false;
     QStringList m_committed;
     QList<LineChange> m_changes;

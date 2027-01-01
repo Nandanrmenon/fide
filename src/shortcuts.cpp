@@ -121,11 +121,13 @@ QList<Shortcuts::Command> makeCommands()
     add("debug.program", tr("Debug a Program…"));
 
     group = tr("View");
+    add("view.commands", tr("All Commands…"), C | S | Qt::Key_P);
     add("view.sidebar", tr("Toggle Sidebar"), C | Qt::Key_B);
     add("view.panel", tr("Toggle Bottom Panel"), C | Qt::Key_J);
     add("view.terminal", tr("Terminal"), terminal | Qt::Key_QuoteLeft);
     add("view.newTerminal", tr("New Terminal"), terminal | S | Qt::Key_QuoteLeft);
     add("view.markdown", tr("Markdown Preview"), C | S | Qt::Key_M);
+    add("view.hints", tr("Inline Hints"));
     add("view.split", tr("Move to Other Side"), C | Qt::Key_Backslash);
     add("view.otherSide", tr("Go to Other Side"), C | A | Qt::Key_Backslash);
     add("view.zoomIn", tr("Larger Text"), C | Qt::Key_Plus, C | Qt::Key_Equal);

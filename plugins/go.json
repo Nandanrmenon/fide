@@ -39,6 +39,7 @@
       "id": "go",
       "install": "go install golang.org/x/tools/gopls@latest",
       "name": "Go",
+      "options": {"hints": {"parameterNames": true, "assignVariableTypes": true, "rangeVariableTypes": true}},
       "managed": {
         "needs": ["go"],
         "environment": {"GOBIN": "${dir}/bin"},

@@ -1,5 +1,6 @@
 #include "newprojectdialog.h"
 
+#include "listrows.h"
 #include "plugins.h"
 #include "settings.h"
 #include "tools.h"
@@ -33,7 +34,8 @@ QString NewProject::writeFiles() const
 }
 
 NewProjectDialog::NewProjectDialog(QWidget *parent)
-    : QDialog(parent), m_filter(new QLineEdit), m_list(new QTreeWidget), m_about(new QLabel), m_name(new QLineEdit),
+    : QDialog(parent), m_filter(new QLineEdit), m_list(new QTreeWidget), m_icon(new QLabel),
+      m_title(ListRows::heading({}, 1.4)), m_about(new QLabel), m_name(new QLineEdit),
       m_location(new QLineEdit), m_form(new QFormLayout), m_problem(new QLabel)
 {
     setWindowTitle(tr("New Project"));
@@ -42,8 +44,11 @@ NewProjectDialog::NewProjectDialog(QWidget *parent)
     m_filter->setPlaceholderText(tr("Search templates…"));
     m_filter->setClearButtonEnabled(true);
     m_list->setHeaderHidden(true);
-    m_list->setIndentation(12);
+    m_list->setItemDelegate(new RowDelegate(m_list));
+    m_list->setIndentation(0);
     m_list->setRootIsDecorated(false);
+    m_list->setItemsExpandable(false);
+    m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
 
     // Installed plugins first, then all others under their category.
     QHash<QString, QTreeWidgetItem *> groups;
@@ -53,14 +58,12 @@ NewProjectDialog::NewProjectDialog(QWidget *parent)
             if (!heading) {
                 heading = new QTreeWidgetItem(m_list, {group});
                 heading->setFlags(Qt::ItemIsEnabled);
-                QFont bold = m_list->font();
-                bold.setBold(true);
-                heading->setFont(0, bold);
                 heading->setExpanded(true);
             }
             auto *item = new QTreeWidgetItem(heading, {entry[u"name"].toString()});
+            item->setIcon(0, ListRows::categoryIcon(plugin.category));
             item->setData(0, Qt::UserRole, int(m_templates.size()));
-            m_templates << Template{plugin.id, plugin.name, Plugins::isInstalled(plugin.id), entry.toObject()};
+            m_templates << Template{plugin.id, plugin.name, plugin.category, Plugins::isInstalled(plugin.id), entry.toObject()};
         }
     };
     for (const Plugin &plugin : Plugins::installed())
@@ -90,22 +93,42 @@ NewProjectDialog::NewProjectDialog(QWidget *parent)
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
+    // What it is, what it needs to know, and at the bottom what is still missing.
     m_about->setWordWrap(true);
     m_problem->setWordWrap(true);
-    m_form->addRow(m_about);
+    m_problem->setForegroundRole(QPalette::PlaceholderText);
+    auto *header = new QHBoxLayout;
+    header->setSpacing(10);
+    header->addWidget(m_icon);
+    header->addWidget(m_title, 1);
+    m_form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    m_form->setVerticalSpacing(10);
     m_form->addRow(tr("Name:"), m_name);
     m_form->addRow(tr("Location:"), locationRow);
-    m_form->addRow(m_problem);
+    auto *bottom = new QHBoxLayout;
+    bottom->addWidget(m_problem, 1);
+    bottom->addWidget(buttons);
     auto *left = new QVBoxLayout;
+    left->setContentsMargins(12, 16, 12, 12);
+    left->setSpacing(8);
     left->addWidget(m_filter);
     left->addWidget(m_list, 1);
-    auto *columns = new QHBoxLayout;
-    columns->addLayout(left, 2);
-    columns->addLayout(m_form, 3);
-    auto *layout = new QVBoxLayout(this);
-    layout->addLayout(columns, 1);
-    layout->addWidget(buttons);
-    resize(820, 480);
+    auto *right = new QVBoxLayout;
+    right->setContentsMargins(20, 16, 20, 16);
+    right->setSpacing(10);
+    right->addLayout(header);
+    right->addWidget(m_about);
+    right->addSpacing(6);
+    right->addLayout(m_form);
+    right->addStretch(1);
+    right->addLayout(bottom);
+    auto *layout = new QHBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addLayout(left, 2);
+    layout->addWidget(ListRows::sideLine());
+    layout->addLayout(right, 3);
+    resize(860, 560);
 
     connect(m_filter, &QLineEdit::textChanged, this, &NewProjectDialog::applyFilter);
     connect(m_list, &QTreeWidget::currentItemChanged, this, &NewProjectDialog::showOptions);
@@ -153,11 +176,12 @@ NewProjectDialog::Template NewProjectDialog::current() const
 
 void NewProjectDialog::showOptions()
 {
+    for (const Option &option : std::as_const(m_options))
+        m_form->removeRow(option.widget);
     m_options.clear();
-    if (m_optionArea)
-        m_form->removeRow(m_optionArea);
-    m_optionArea = nullptr;
     const Template chosen = current();
+    m_icon->setPixmap(chosen.plugin.isEmpty() ? QPixmap() : ListRows::categoryIcon(chosen.category).pixmap(QSize(24, 24), devicePixelRatio()));
+    m_title->setText(chosen.json[u"name"].toString());
     QStringList about;
     if (const QString description = chosen.json[u"description"].toString(); !description.isEmpty())
         about << description;
@@ -166,37 +190,31 @@ void NewProjectDialog::showOptions()
     m_about->setText(about.join(u' '));
     m_about->setVisible(!about.isEmpty());
     const QJsonArray options = chosen.json[u"options"].toArray();
-    if (!options.isEmpty()) {
-        m_optionArea = new QWidget;
-        auto *form = new QFormLayout(m_optionArea);
-        form->setContentsMargins(0, 0, 0, 0);
-        for (const QJsonValue &value : options) {
-            Option option;
-            option.json = value.toObject();
-            if (const QJsonArray flags = option.json[u"flags"].toArray(); !flags.isEmpty()) {
-                option.widget = new QWidget;
-                auto *grid = new QGridLayout(option.widget);
-                grid->setContentsMargins(0, 0, 0, 0);
-                for (const QJsonValue &flag : flags) {
-                    auto *box = new QCheckBox(flag.toString());
-                    box->setChecked(true);
-                    connect(box, &QCheckBox::toggled, this, &NewProjectDialog::updateState);
-                    grid->addWidget(box, int(option.flags.size()) / 3, int(option.flags.size()) % 3);
-                    option.flags << box;
-                }
-            } else if (const QJsonArray choices = option.json[u"choices"].toArray(); !choices.isEmpty()) {
-                option.widget = option.choice = new QComboBox;
-                for (const QJsonValue &choice : choices)
-                    option.choice->addItem(choice.toString());
-                connect(option.choice, &QComboBox::currentIndexChanged, this, &NewProjectDialog::updateState);
-            } else {
-                option.widget = option.text = new QLineEdit(option.json[u"value"].toString());
-                connect(option.text, &QLineEdit::textChanged, this, &NewProjectDialog::updateState);
+    for (const QJsonValue &value : options) {
+        Option option;
+        option.json = value.toObject();
+        if (const QJsonArray flags = option.json[u"flags"].toArray(); !flags.isEmpty()) {
+            option.widget = new QWidget;
+            auto *grid = new QGridLayout(option.widget);
+            grid->setContentsMargins(0, 0, 0, 0);
+            for (const QJsonValue &flag : flags) {
+                auto *box = new QCheckBox(flag.toString());
+                box->setChecked(true);
+                connect(box, &QCheckBox::toggled, this, &NewProjectDialog::updateState);
+                grid->addWidget(box, int(option.flags.size()) / 3, int(option.flags.size()) % 3);
+                option.flags << box;
             }
-            form->addRow(option.json[u"name"].toString() + u':', option.widget);
-            m_options << option;
+        } else if (const QJsonArray choices = option.json[u"choices"].toArray(); !choices.isEmpty()) {
+            option.widget = option.choice = new QComboBox;
+            for (const QJsonValue &choice : choices)
+                option.choice->addItem(choice.toString());
+            connect(option.choice, &QComboBox::currentIndexChanged, this, &NewProjectDialog::updateState);
+        } else {
+            option.widget = option.text = new QLineEdit(option.json[u"value"].toString());
+            connect(option.text, &QLineEdit::textChanged, this, &NewProjectDialog::updateState);
         }
-        m_form->insertRow(3, m_optionArea);
+        m_form->addRow(option.json[u"name"].toString() + u':', option.widget);
+        m_options << option;
     }
     updateState();
 }

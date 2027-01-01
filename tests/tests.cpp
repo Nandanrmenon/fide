@@ -1126,7 +1126,7 @@ private slots:
             addServer(managed(command));
             const ServerInfo server = Languages::servers().constFirst();
             PreferencesDialog dialog;
-            dialog.findChild<QTabWidget *>()->setCurrentIndex(4); // Languages
+            dialog.findChild<QListWidget *>(QStringLiteral("pages"))->setCurrentRow(4); // Languages
             dialog.show();
             const QTreeWidgetItem *item = dialog.findChild<QTreeWidget *>(QStringLiteral("languages"))->topLevelItem(0);
             auto *button = dialog.findChild<QPushButton *>(QStringLiteral("test"));
@@ -1160,7 +1160,7 @@ private slots:
             // With a command of the user's own there is nothing to install.
             Languages::setConfiguredCommand(QStringLiteral("test"), QStringLiteral("nowhere"));
             PreferencesDialog again;
-            again.findChild<QTabWidget *>()->setCurrentIndex(2);
+            again.findChild<QListWidget *>(QStringLiteral("pages"))->setCurrentRow(4);
             again.show();
             QVERIFY(!again.findChild<QPushButton *>(QStringLiteral("test"))->isVisible());
         }
@@ -1276,7 +1276,17 @@ private slots:
         dialog.findChild<QPushButton *>(QStringLiteral("flutter"))->click();
         QTRY_COMPARE(rows(), QStringList({"Installed", "Flutter"}));
         QVERIFY(Plugins::isInstalled(QStringLiteral("dart")));
+        // A category has its plugins whether they are installed or not.
+        auto *categories = dialog.findChild<QListWidget *>();
+        const auto choose = [categories](const QString &name) { categories->setCurrentItem(categories->findItems(name, Qt::MatchExactly).value(0)); };
+        choose(QStringLiteral("Frameworks"));
+        QCOMPARE(rows(), QStringList({"Installed", "Flutter"}));
+        choose(QStringLiteral("Languages"));
+        QVERIFY(dialog.findChild<QTreeWidget *>()->isHidden()); // it says so instead
         dialog.findChild<QLineEdit *>()->clear();
+        choose(QStringLiteral("Installed"));
+        QCOMPARE(rows(), QStringList({"Installed", "Dart", "Flutter"}));
+        choose(QStringLiteral("All"));
         answer(QMessageBox::Cancel);
         dialog.findChild<QPushButton *>(QStringLiteral("dart"))->click();
         QTest::qWait(150);

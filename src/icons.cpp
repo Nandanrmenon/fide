@@ -150,6 +150,67 @@ QIcon Icons::get(Shape shape)
                 painter.drawLine(QPointF(knob.x() + 1.7, knob.y()), QPointF(14, knob.y()));
             }
             break;
+        case Pencil:
+            painter.drawPolygon(QPolygonF({{2.3, 13.7}, {3, 10.4}, {10.8, 2.6}, {13.4, 5.2}, {5.6, 13}}));
+            painter.drawLine(QPointF(8.9, 4.5), QPointF(11.5, 7.1));
+            break;
+        case Contrast: {
+            QPainterPath half;
+            half.moveTo(8, 2);
+            half.arcTo(QRectF(2, 2, 12, 12), 90, -180);
+            half.closeSubpath();
+            painter.fillPath(half, QColor(gray.red(), gray.green(), gray.blue(), 110));
+            painter.drawEllipse(QRectF(2, 2, 12, 12));
+            painter.drawLine(QPointF(8, 2), QPointF(8, 14));
+            break;
+        }
+        case Keyboard:
+            painter.drawRoundedRect(QRectF(1.5, 3.5, 13, 9), 1.6, 1.6);
+            for (const qreal x : {4.4, 6.8, 9.2, 11.6})
+                painter.drawPoint(QPointF(x, 6.6));
+            painter.drawLine(QPointF(5, 9.8), QPointF(11, 9.8));
+            break;
+        case Braces:
+            for (const int side : {-1, 1}) {
+                const auto at = [side](qreal x, qreal y) { return QPointF(8 + side * x, y); };
+                QPainterPath brace(at(2.6, 2.2));
+                brace.cubicTo(at(5.6, 2.2), at(3.4, 7.6), at(6, 8));
+                brace.cubicTo(at(3.4, 8.4), at(5.6, 13.8), at(2.6, 13.8));
+                painter.drawPath(brace);
+            }
+            break;
+        case Code:
+            painter.drawPolyline(QPolygonF({{4.6, 4.4}, {1.4, 8}, {4.6, 11.6}}));
+            painter.drawPolyline(QPolygonF({{11.4, 4.4}, {14.6, 8}, {11.4, 11.6}}));
+            painter.drawLine(QPointF(9.3, 3), QPointF(6.7, 13));
+            break;
+        case Terminal:
+            painter.drawRoundedRect(QRectF(1.7, 2.7, 12.6, 10.6), 1.6, 1.6);
+            painter.drawPolyline(QPolygonF({{4.4, 5.8}, {6.6, 8}, {4.4, 10.2}}));
+            painter.drawLine(QPointF(8.2, 10.4), QPointF(11.2, 10.4));
+            break;
+        case Layers:
+            painter.drawPolygon(QPolygonF({{8, 1.8}, {14.3, 5}, {8, 8.2}, {1.7, 5}}));
+            painter.drawPolyline(QPolygonF({{1.7, 8}, {8, 11.2}, {14.3, 8}}));
+            painter.drawPolyline(QPolygonF({{1.7, 11}, {8, 14.2}, {14.3, 11}}));
+            break;
+        case Wrench: {
+            QPainterPath wrench({13.6, 4.4});
+            wrench.lineTo(11.2, 6.6);
+            wrench.lineTo(9.3, 4.8);
+            wrench.lineTo(11.5, 2.3);
+            wrench.cubicTo(8.6, 1.4, 6.3, 3.8, 7.2, 6.6);
+            wrench.lineTo(2.4, 11.4);
+            wrench.cubicTo(1.2, 12.8, 3.2, 14.8, 4.6, 13.6);
+            wrench.lineTo(9.4, 8.8);
+            wrench.cubicTo(12.2, 9.7, 14.6, 7.4, 13.6, 4.4);
+            painter.drawPath(wrench);
+            break;
+        }
+        case Add:
+            painter.drawLine(QPointF(8, 3), QPointF(8, 13));
+            painter.drawLine(QPointF(3, 8), QPointF(13, 8));
+            break;
         case LeftPanel:
         case RightPanel: {
             // The side is tinted while the panel is there.

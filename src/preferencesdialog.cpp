@@ -1,6 +1,8 @@
 #include "preferencesdialog.h"
 
+#include "icons.h"
 #include "languages.h"
+#include "listrows.h"
 #include "managedservers.h"
 #include "plugins.h"
 #include "processrunner.h"
@@ -22,6 +24,7 @@
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QProcess>
@@ -30,7 +33,7 @@
 #include <QScrollArea>
 #include <QSet>
 #include <QSpinBox>
-#include <QTabWidget>
+#include <QStackedWidget>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -41,19 +44,47 @@
 PreferencesDialog::PreferencesDialog(QWidget *parent) : QDialog(parent)
 {
     setWindowTitle(tr("Preferences"));
-    auto *tabs = new QTabWidget;
-    tabs->addTab(editorPage(), tr("Editor"));
-    tabs->addTab(appearancePage(), tr("Appearance"));
-    tabs->addTab(shortcutsPage(), tr("Shortcuts"));
-    tabs->addTab(snippetsPage(), tr("Snippets"));
-    tabs->addTab(languagesPage(), tr("Languages"));
-    tabs->addTab(programsPage(), tr("Programs"));
+    auto *list = ListRows::sideList();
+    list->setObjectName(QStringLiteral("pages"));
+    auto *pages = new QStackedWidget;
+    const auto add = [&](Icons::Shape icon, const QString &name, QWidget *page) {
+        new QListWidgetItem(Icons::get(icon), name, list);
+        if (page->layout())
+            page->layout()->setContentsMargins(0, 0, 0, 0);
+        pages->addWidget(page);
+    };
+    add(Icons::Pencil, tr("Editor"), editorPage());
+    add(Icons::Contrast, tr("Appearance"), appearancePage());
+    add(Icons::Keyboard, tr("Shortcuts"), shortcutsPage());
+    add(Icons::Braces, tr("Snippets"), snippetsPage());
+    add(Icons::Code, tr("Languages"), languagesPage());
+    add(Icons::Terminal, tr("Programs"), programsPage());
+    QLabel *title = ListRows::heading({}, 1.4);
+    connect(list, &QListWidget::currentRowChanged, this, [=](int row) {
+        pages->setCurrentIndex(row);
+        title->setText(list->item(row)->text());
+    });
+    list->setCurrentRow(0);
+
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    auto *layout = new QVBoxLayout(this);
-    layout->addWidget(tabs);
-    layout->addWidget(buttons);
-    resize(720, 460);
+    auto *right = new QVBoxLayout;
+    right->setContentsMargins(20, 16, 20, 16);
+    right->setSpacing(12);
+    right->addWidget(title);
+    right->addWidget(pages, 1);
+    right->addWidget(buttons);
+    auto *side = new QVBoxLayout;
+    side->setContentsMargins(8, 12, 8, 12);
+    side->addWidget(list);
+    auto *layout = new QHBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addLayout(side);
+    layout->addWidget(ListRows::sideLine());
+    layout->addLayout(right, 1);
+    resize(900, 580);
+    list->setFocus();
 }
 
 PreferencesDialog::~PreferencesDialog()
@@ -71,59 +102,43 @@ QWidget *PreferencesDialog::editorPage()
 {
     auto *page = new QWidget;
     auto *form = new QFormLayout(page);
+    form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
     const Settings::Editor current = Settings::editor();
-    const auto check = [&](const QString &label, const QString &key, bool value) {
-        auto *box = new QCheckBox(label);
-        box->setChecked(value);
-        connect(box, &QCheckBox::toggled, this, [this, key](bool on) { set(key, on); });
-        form->addRow(box);
+    const auto group = [form](const QString &name) {
+        if (form->rowCount())
+            form->addItem(new QSpacerItem(0, 8));
+        form->addRow(ListRows::heading(name));
     };
-    check(tr("Show line numbers"), QStringLiteral("lineNumbers"), current.lineNumbers);
-    check(tr("Highlight current line"), QStringLiteral("highlightLine"), current.highlightLine);
-    check(tr("Indent new lines automatically"), QStringLiteral("autoIndent"), current.autoIndent);
-    check(tr("Insert spaces instead of tabs"), QStringLiteral("insertSpaces"), current.insertSpaces);
-    check(tr("Save modified files every 5 seconds"), QStringLiteral("autoSave"), Settings::autoSave());
+    const auto check = [&](const QString &label, const QString &name, bool value, auto save) {
+        auto *box = new QCheckBox(label);
+        box->setObjectName(name);
+        box->setChecked(value);
+        connect(box, &QCheckBox::toggled, this, save);
+        form->addRow(box);
+        return box;
+    };
+    // Those of the former GTK version, which are in the other file.
+    const auto config = [&](const QString &label, const QString &key, bool value) {
+        check(label, key, value, [this, key](bool on) { set(key, on); });
+    };
+    const auto setting = [&](const QString &label, const QString &name, bool value, void (*save)(bool)) {
+        check(label, name, value, [this, save](bool on) {
+            save(on);
+            emit changed();
+        });
+    };
 
-    auto *pairs = new QCheckBox(tr("Close brackets and quotes as you type"));
-    pairs->setObjectName(QStringLiteral("autoClose"));
-    pairs->setChecked(current.autoClose);
-    connect(pairs, &QCheckBox::toggled, this, [this](bool on) {
-        Settings::setAutoClose(on);
-        emit changed();
-    });
-    form->addRow(pairs);
+    group(tr("Display"));
+    config(tr("Show line numbers"), QStringLiteral("lineNumbers"), current.lineNumbers);
+    config(tr("Highlight current line"), QStringLiteral("highlightLine"), current.highlightLine);
+    setting(tr("Mark where else the name at the cursor is used"), QStringLiteral("sameNames"), current.sameNames, &Settings::setSameNames);
+    setting(tr("Show types and parameter names in the code, if the language server knows them"), QStringLiteral("hints"),
+            current.hints, &Settings::setHints);
 
-    auto *same = new QCheckBox(tr("Mark where else the name at the cursor is used"));
-    same->setObjectName(QStringLiteral("sameNames"));
-    same->setChecked(current.sameNames);
-    connect(same, &QCheckBox::toggled, this, [this](bool on) {
-        Settings::setSameNames(on);
-        emit changed();
-    });
-    form->addRow(same);
-
-    auto *hints = new QCheckBox(tr("Show types and parameter names in the code, if the language server knows them"));
-    hints->setObjectName(QStringLiteral("hints"));
-    hints->setChecked(current.hints);
-    connect(hints, &QCheckBox::toggled, this, [this](bool on) {
-        Settings::setHints(on);
-        emit changed();
-    });
-    form->addRow(hints);
-
-    auto *format = new QCheckBox(tr("Format a file when you save it, if its language server can"));
-    format->setObjectName(QStringLiteral("formatOnSave"));
-    format->setChecked(Settings::formatOnSave());
-    connect(format, &QCheckBox::toggled, this, [](bool on) { Settings::setFormatOnSave(on); });
-    form->addRow(format);
-
-    auto *updates = new QCheckBox(tr("Look for a new version of Fide once a day"));
-    updates->setObjectName(QStringLiteral("updates"));
-    updates->setChecked(Updates::isEnabled());
-    updates->setToolTip(tr("Asks fide.blatfiron.com, where Fide is published. Nothing about you or your projects is sent."));
-    connect(updates, &QCheckBox::toggled, this, [](bool on) { Updates::setEnabled(on); });
-    form->addRow(updates);
-
+    group(tr("Typing"));
+    config(tr("Indent new lines automatically"), QStringLiteral("autoIndent"), current.autoIndent);
+    setting(tr("Close brackets and quotes as you type"), QStringLiteral("autoClose"), current.autoClose, &Settings::setAutoClose);
+    config(tr("Insert spaces instead of tabs"), QStringLiteral("insertSpaces"), current.insertSpaces);
     auto *width = new QComboBox;
     for (const int n : {2, 4, 8})
         width->addItem(tr("%1 spaces").arg(n), n);
@@ -131,6 +146,15 @@ QWidget *PreferencesDialog::editorPage()
     connect(width, &QComboBox::currentIndexChanged, this,
             [this, width] { set(QStringLiteral("tabWidth"), width->currentData().toInt()); });
     form->addRow(tr("Tab width:"), width);
+
+    group(tr("Saving"));
+    config(tr("Save modified files every 5 seconds"), QStringLiteral("autoSave"), Settings::autoSave());
+    check(tr("Format a file when you save it, if its language server can"), QStringLiteral("formatOnSave"), Settings::formatOnSave(),
+          [](bool on) { Settings::setFormatOnSave(on); });
+
+    group(tr("Updates"));
+    check(tr("Look for a new version of Fide once a day"), QStringLiteral("updates"), Updates::isEnabled(), [](bool on) { Updates::setEnabled(on); })
+        ->setToolTip(tr("Asks fide.blatfiron.com, where Fide is published. Nothing about you or your projects is sent."));
     return page;
 }
 
@@ -138,6 +162,7 @@ QWidget *PreferencesDialog::appearancePage()
 {
     auto *page = new QWidget;
     auto *form = new QFormLayout(page);
+    form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
 
     auto *scheme = new QComboBox;
     scheme->addItem(tr("Follow system"), QStringLiteral("system"));
@@ -339,7 +364,7 @@ QWidget *PreferencesDialog::snippetsPage()
     list->setObjectName(QStringLiteral("snippets"));
     list->setHeaderLabels({tr("Word"), tr("Language")});
     list->setRootIsDecorated(false);
-    auto *add = new QPushButton(tr("Add"));
+    auto *add = new QPushButton(Icons::get(Icons::Add), tr("Add"));
     add->setObjectName(QStringLiteral("snippetAdd"));
     auto *remove = new QPushButton(tr("Remove"));
     remove->setObjectName(QStringLiteral("snippetRemove"));
@@ -611,6 +636,8 @@ QWidget *PreferencesDialog::programsPage()
         edit->setPlaceholderText(tr("Not found"));
         auto *choose = new QPushButton(tr("Choose…"));
         auto *automatic = new QPushButton(tr("Automatic"));
+        choose->setAutoDefault(false);
+        automatic->setAutoDefault(false);
         const auto update = [this, setting, key, edit, automatic] {
             edit->setText(QDir::toNativeSeparators(Tools::setting(setting)));
             if (edit->text().isEmpty() && setting.contains(u"unlessFound"))
@@ -652,6 +679,8 @@ QWidget *PreferencesDialog::programsPage()
         m_programs << update;
         auto *choose = new QPushButton(tr("Choose…"));
         auto *automatic = new QPushButton(tr("Automatic"));
+        choose->setAutoDefault(false);
+        automatic->setAutoDefault(false);
         automatic->setEnabled(!Tools::configuredPath(name).isEmpty());
         connect(choose, &QPushButton::clicked, this, [this, name, update, automatic] {
             const QString folder = QFileDialog::getExistingDirectory(this, tr("Choose the Folder of %1").arg(name));
@@ -679,6 +708,7 @@ QWidget *PreferencesDialog::programsPage()
         form->addRow(name + u':', row);
     }
     auto *area = new QScrollArea; // many plugins bring many programs
+    form->setContentsMargins(0, 0, 8, 0);
     area->setWidget(page);
     area->setWidgetResizable(true);
     area->setFrameShape(QFrame::NoFrame);

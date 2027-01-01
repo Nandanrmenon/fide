@@ -38,6 +38,7 @@ private:
     struct Template {
         QString plugin;
         QString pluginName;
+        QString category;
         bool installed = false;
         QJsonObject json;
     };
@@ -62,10 +63,11 @@ private:
     QList<Option> m_options;
     QLineEdit *m_filter;
     QTreeWidget *m_list;
+    QLabel *m_icon;
+    QLabel *m_title;
     QLabel *m_about;
     QLineEdit *m_name;
     QLineEdit *m_location;
-    QWidget *m_optionArea = nullptr;
     QFormLayout *m_form;
     QLabel *m_problem;
     QPushButton *m_create;

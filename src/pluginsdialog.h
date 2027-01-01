@@ -2,7 +2,9 @@
 
 #include <QDialog>
 
+class QLabel;
 class QLineEdit;
+class QListWidget;
 class QTreeWidget;
 
 // Lists the plugins and installs or removes them.
@@ -23,5 +25,7 @@ private:
     void addFile();
 
     QLineEdit *m_filter;
+    QListWidget *m_categories;
     QTreeWidget *m_list;
+    QLabel *m_nothing; // instead of an empty list
 };

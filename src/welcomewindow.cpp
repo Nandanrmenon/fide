@@ -1,7 +1,7 @@
 #include "welcomewindow.h"
 
-#include "flatstyle.h"
 #include "icons.h"
+#include "listrows.h"
 #include "mainwindow.h"
 #include "newprojectdialog.h"
 #include "pluginsdialog.h"
@@ -16,68 +16,13 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
-#include <QPainter>
 #include <QShortcut>
-#include <QStyledItemDelegate>
 #include <QStyleOptionToolButton>
 #include <QStylePainter>
 #include <QToolButton>
 #include <QVBoxLayout>
 
 namespace {
-
-// The name of a project, and below it in gray where it is.
-class ProjectDelegate : public QStyledItemDelegate
-{
-public:
-    using QStyledItemDelegate::QStyledItemDelegate;
-
-    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override
-    {
-        return {100, 2 * option.fontMetrics.height() + 16};
-    }
-
-    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
-    {
-        QStyleOptionViewItem item(option);
-        initStyleOption(&item, index);
-        const QString all = index.data().toString(); // the option has other line breaks
-        const QString name = all.section(u'\n', 0, 0), path = all.section(u'\n', 1);
-        const QIcon icon = item.icon;
-        item.text.clear();
-        item.icon = {};
-        item.features = QStyleOptionViewItem::None;
-        item.showDecorationSelected = true; // the whole row
-        if (item.state & QStyle::State_Selected)
-            item.state &= ~QStyle::State_HasFocus; // no frame on top of that
-        item.widget->style()->drawControl(QStyle::CE_ItemViewItem, &item, painter, item.widget);
-
-        const QPalette::ColorGroup group = item.state & QStyle::State_Active ? QPalette::Active : QPalette::Inactive;
-        // Fide's own style only tints what is selected, so the text stays as it is.
-        const bool selected = item.state & QStyle::State_Selected && !qobject_cast<const FlatStyle *>(item.widget->style());
-        const QColor color = item.palette.color(group, selected ? QPalette::HighlightedText : QPalette::Text);
-        QColor muted = color;
-        muted.setAlphaF(0.65f);
-        const int line = item.fontMetrics.height();
-        const QRect area = item.rect.adjusted(12, 8, -12, -8);
-        painter->save();
-        QPixmap folder = icon.pixmap({16, 16}, painter->device()->devicePixelRatio());
-        if (selected) { // gray is hard to see on that
-            QPainter tint(&folder);
-            tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
-            tint.fillRect(folder.rect(), color);
-        }
-        painter->drawPixmap(QStyle::alignedRect(item.direction, Qt::AlignLeft | Qt::AlignVCenter, {16, 16}, area), folder);
-        const QRect text = QStyle::visualRect(item.direction, area, area.adjusted(28, 0, 0, 0));
-        const int flags = int(QStyle::visualAlignment(item.direction, Qt::AlignLeft | Qt::AlignVCenter)) | Qt::TextSingleLine;
-        painter->setFont(item.font);
-        painter->setPen(color);
-        painter->drawText(QRect(text.left(), text.top(), text.width(), line), flags, item.fontMetrics.elidedText(name, Qt::ElideRight, text.width()));
-        painter->setPen(muted);
-        painter->drawText(QRect(text.left(), text.top() + line, text.width(), line), flags, item.fontMetrics.elidedText(path, Qt::ElideMiddle, text.width()));
-        painter->restore();
-    }
-};
 
 // Styles disagree on where the text of a wide button goes; Breeze centers it. Here it is
 // always below the heading.
@@ -102,15 +47,6 @@ protected:
                              isEnabled(), text(), QPalette::WindowText);
     }
 };
-
-QLabel *heading(const QString &text)
-{
-    auto *label = new QLabel(text);
-    QFont bold = label->font();
-    bold.setBold(true);
-    label->setFont(bold);
-    return label;
-}
 
 } // namespace
 
@@ -162,7 +98,7 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
     actions->addWidget(subtitle);
 
     actions->addSpacing(20);
-    actions->addWidget(heading(tr("Start")));
+    actions->addWidget(ListRows::heading(tr("Start")));
     actions->addSpacing(4);
     auto *newButton = button(Icons::NewFolder, tr("New Project…"));
     connect(newButton, &QToolButton::clicked, this, [this] {
@@ -182,7 +118,7 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
     });
 
     actions->addSpacing(16);
-    actions->addWidget(heading(tr("Set Up")));
+    actions->addWidget(ListRows::heading(tr("Set Up")));
     actions->addSpacing(4);
     auto *plugins = button(Icons::Plugins, tr("Plugins…"));
     connect(plugins, &QToolButton::clicked, this, [this] { PluginsDialog::manage(this); });
@@ -198,7 +134,8 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
             &QApplication::quit);
 
     m_recent->setContextMenuPolicy(Qt::CustomContextMenu);
-    m_recent->setItemDelegate(new ProjectDelegate(m_recent));
+    m_recent->setItemDelegate(new RowDelegate(m_recent));
+    m_recent->setTextElideMode(Qt::ElideMiddle);
     m_recent->setFrameShape(QFrame::NoFrame);
     m_recent->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     const auto openItem = [this](QListWidgetItem *item) {
@@ -238,7 +175,7 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
     auto *column = new QVBoxLayout(projects);
     column->setContentsMargins(12, 24, 12, 12);
     column->setSpacing(10);
-    QLabel *recent = heading(tr("Recent Projects"));
+    QLabel *recent = ListRows::heading(tr("Recent Projects"));
     recent->setIndent(12); // above the icons
     column->addWidget(recent);
     column->addWidget(m_recent, 1);
@@ -247,16 +184,11 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
     auto *side = new QWidget;
     side->setLayout(actions);
     side->setFixedWidth(260);
-    auto *line = new QFrame;
-    line->setFrameShape(QFrame::VLine);
-    line->setFrameShadow(QFrame::Plain);
-    line->setForegroundRole(QPalette::Mid);
-    line->setFixedWidth(1);
     auto *layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     layout->addWidget(side);
-    layout->addWidget(line);
+    layout->addWidget(ListRows::sideLine());
     layout->addWidget(projects, 1);
     if (m_recent->count())
         m_recent->setFocus(); // Return opens the last one
@@ -267,7 +199,9 @@ void WelcomeWindow::fillRecent()
     m_recent->clear();
     const QStringList paths = Settings::recentProjects();
     for (const QString &path : paths) {
-        auto *item = new QListWidgetItem(Icons::get(Icons::Files), QDir(path).dirName() + u'\n' + QDir::toNativeSeparators(path));
+        auto *item = new QListWidgetItem(Icons::get(Icons::Files), QDir(path).dirName());
+        item->setData(RowDelegate::DetailRole, QDir::toNativeSeparators(path));
+        item->setData(Qt::AccessibleDescriptionRole, QDir::toNativeSeparators(path));
         item->setData(Qt::UserRole, path);
         item->setToolTip(QDir::toNativeSeparators(path));
         m_recent->addItem(item);

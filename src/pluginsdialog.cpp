@@ -1,5 +1,7 @@
 #include "pluginsdialog.h"
 
+#include "icons.h"
+#include "listrows.h"
 #include "mainwindow.h"
 #include "plugins.h"
 
@@ -8,43 +10,95 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+namespace {
+
+enum Role { CategoryRole = Qt::UserRole, InstalledRole };
+
+// The choices at the left that are no categories.
+const QString kAll = QStringLiteral("*"), kInstalled = QStringLiteral("+");
+
+} // namespace
+
 PluginsDialog::PluginsDialog(QWidget *parent)
-    : QDialog(parent), m_filter(new QLineEdit), m_list(new QTreeWidget)
+    : QDialog(parent), m_filter(new QLineEdit), m_categories(ListRows::sideList()), m_list(new QTreeWidget),
+      m_nothing(new QLabel(tr("No plugins found.")))
 {
     setWindowTitle(tr("Plugins"));
+    const auto choice = [this](const QIcon &icon, const QString &name, const QString &id) {
+        auto *item = new QListWidgetItem(icon, name, m_categories);
+        item->setData(CategoryRole, id);
+    };
+    choice(Icons::get(Icons::Plugins), tr("All"), kAll);
+    choice(Icons::get(Icons::Check), tr("Installed"), kInstalled);
+    QStringList categories = {QStringLiteral("Frameworks"), QStringLiteral("Languages")};
+    for (const Plugin &plugin : Plugins::all())
+        if (!categories.contains(plugin.category))
+            categories << plugin.category;
+    for (const QString &category : std::as_const(categories))
+        choice(ListRows::categoryIcon(category), category, category);
+    m_categories->setCurrentRow(0);
+    connect(m_categories, &QListWidget::currentRowChanged, this, [this] {
+        applyFilter();
+        m_list->scrollToTop();
+    });
+
     auto *label = new QLabel(tr("Plugins teach Fide about languages, frameworks and tools. The programs they use, "
                                 "such as the Flutter SDK or Node.js, are not part of them."));
     label->setWordWrap(true);
     m_filter->setPlaceholderText(tr("Search plugins…"));
     m_filter->setClearButtonEnabled(true);
     connect(m_filter, &QLineEdit::textChanged, this, &PluginsDialog::applyFilter);
+    m_list->setItemDelegate(new RowDelegate(m_list));
     m_list->setHeaderHidden(true);
-    m_list->setColumnCount(3);
+    m_list->setColumnCount(2);
     m_list->setRootIsDecorated(false);
+    m_list->setIndentation(0);
+    m_list->setItemsExpandable(false);
     m_list->setSelectionMode(QAbstractItemView::NoSelection);
     m_list->setFocusPolicy(Qt::NoFocus);
+    m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     m_list->header()->setStretchLastSection(false);
-    m_list->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    m_list->header()->setSectionResizeMode(1, QHeaderView::Stretch);
-    m_list->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    m_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_list->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_nothing->setAlignment(Qt::AlignCenter);
+    m_nothing->setForegroundRole(QPalette::PlaceholderText);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(buttons->addButton(tr("Add from File…"), QDialogButtonBox::ActionRole), &QPushButton::clicked, this,
-            &PluginsDialog::addFile);
-    auto *layout = new QVBoxLayout(this);
-    layout->addWidget(label);
-    layout->addWidget(m_filter);
-    layout->addWidget(m_list, 1);
-    layout->addWidget(buttons);
-    resize(760, 600);
+    auto *addButton = new QPushButton(Icons::get(Icons::Add), tr("Add from File…"));
+    addButton->setAutoDefault(false); // Return belongs to the search
+    connect(addButton, &QPushButton::clicked, this, &PluginsDialog::addFile);
+    auto *bottom = new QHBoxLayout;
+    bottom->addWidget(addButton);
+    bottom->addWidget(buttons, 1);
+
+    auto *right = new QVBoxLayout;
+    right->setContentsMargins(20, 16, 20, 16);
+    right->setSpacing(10);
+    right->addWidget(label);
+    right->addWidget(m_filter);
+    right->addWidget(m_list, 1);
+    right->addWidget(m_nothing, 1);
+    right->addLayout(bottom);
+    auto *side = new QVBoxLayout;
+    side->setContentsMargins(8, 12, 8, 12);
+    side->addWidget(m_categories);
+    auto *layout = new QHBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addLayout(side);
+    layout->addWidget(ListRows::sideLine());
+    layout->addLayout(right, 1);
+    resize(860, 600);
     fill();
+    m_filter->setFocus();
 }
 
 bool PluginsDialog::manage(QWidget *parent)
@@ -74,9 +128,6 @@ void PluginsDialog::fill()
             categories << plugin.category;
     for (const QString &category : std::as_const(categories)) {
         auto *heading = new QTreeWidgetItem(m_list, {category});
-        QFont bold = m_list->font();
-        bold.setBold(true);
-        heading->setFont(0, bold);
         for (const Plugin &plugin : Plugins::all()) {
             const bool installed = Plugins::isInstalled(plugin.id);
             if (installed ? category != categories.first() : category != plugin.category)
@@ -84,13 +135,23 @@ void PluginsDialog::fill()
             QString description = plugin.description;
             if (!plugin.official)
                 description += tr(" (added by you)");
-            auto *item = new QTreeWidgetItem(heading, {plugin.name, description});
-            item->setToolTip(1, description);
+            auto *item = new QTreeWidgetItem(heading, {plugin.name});
+            item->setIcon(0, ListRows::categoryIcon(plugin.category));
+            item->setData(0, RowDelegate::DetailRole, description);
+            item->setData(0, Qt::AccessibleDescriptionRole, description);
+            item->setData(0, CategoryRole, plugin.category);
+            item->setData(0, InstalledRole, installed);
+            item->setToolTip(0, description);
             auto *button = new QPushButton(installed ? tr("Remove") : tr("Install"));
             button->setObjectName(plugin.id);
+            button->setAutoDefault(false);
             // Later: the list, with this button, is built again.
             connect(button, &QPushButton::clicked, this, [this, id = plugin.id] { toggle(id); }, Qt::QueuedConnection);
-            m_list->setItemWidget(item, 2, button);
+            auto *cell = new QWidget; // or the button would be as high as the row
+            auto *cellLayout = new QHBoxLayout(cell);
+            cellLayout->setContentsMargins(0, 0, 8, 0);
+            cellLayout->addWidget(button);
+            m_list->setItemWidget(item, 1, cell);
         }
         heading->setExpanded(true);
     }
@@ -101,17 +162,25 @@ void PluginsDialog::fill()
 void PluginsDialog::applyFilter()
 {
     const QString text = m_filter->text().trimmed();
+    const QString category = m_categories->currentItem()->data(CategoryRole).toString();
+    bool found = false;
     for (int i = 0; i < m_list->topLevelItemCount(); ++i) {
         QTreeWidgetItem *heading = m_list->topLevelItem(i);
         bool any = false;
         for (int j = 0; j < heading->childCount(); ++j) {
             QTreeWidgetItem *item = heading->child(j);
-            const bool match = item->text(0).contains(text, Qt::CaseInsensitive) || item->text(1).contains(text, Qt::CaseInsensitive);
+            const bool chosen = category == kAll || (category == kInstalled ? item->data(0, InstalledRole).toBool() : item->data(0, CategoryRole) == category);
+            const bool match = chosen
+                && (item->text(0).contains(text, Qt::CaseInsensitive)
+                    || item->data(0, RowDelegate::DetailRole).toString().contains(text, Qt::CaseInsensitive));
             item->setHidden(!match);
             any = any || match;
         }
         heading->setHidden(!any);
+        found = found || any;
     }
+    m_list->setVisible(found);
+    m_nothing->setVisible(!found);
 }
 
 void PluginsDialog::toggle(const QString &id)

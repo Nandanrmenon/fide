@@ -1,5 +1,6 @@
 #include "welcomewindow.h"
 
+#include "clonedialog.h"
 #include "icons.h"
 #include "listrows.h"
 #include "mainwindow.h"
@@ -78,6 +79,13 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
         const QString path = QFileDialog::getExistingDirectory(this, tr("Open Project"));
         if (!path.isEmpty())
             open(path);
+    });
+    auto *cloneButton = button(Icons::Branch, tr("Clone Repository…"));
+    cloneButton->setObjectName(QStringLiteral("cloneRepository"));
+    connect(cloneButton, &QToolButton::clicked, this, [this] {
+        CloneDialog dialog(this);
+        if (dialog.exec() == QDialog::Accepted)
+            open(dialog.folder());
     });
 
     actions->addSpacing(16);

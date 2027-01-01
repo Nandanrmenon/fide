@@ -18,6 +18,7 @@ qt_add_library(fidecore STATIC
   src/backups.cpp src/backups.h
   src/browsermodule.cpp src/browsermodule.h
   src/chatpanel.cpp src/chatpanel.h
+  src/clonedialog.cpp src/clonedialog.h
   src/codeeditor.cpp src/codeeditor.h
   src/dapclient.cpp src/dapclient.h
   src/debugger.cpp src/debugger.h
@@ -58,12 +59,14 @@ qt_add_library(fidecore STATIC
   src/processrunner.cpp src/processrunner.h
   src/project.cpp src/project.h
   src/projectfiles.cpp src/projectfiles.h
+  src/publishdialog.cpp src/publishdialog.h
   src/quickopen.cpp src/quickopen.h
   src/runcontroller.cpp src/runcontroller.h
   src/searchpanel.cpp src/searchpanel.h
   src/settings.cpp src/settings.h
   src/shortcuts.cpp src/shortcuts.h
   src/sidepanel.cpp src/sidepanel.h
+  src/signindialog.cpp src/signindialog.h
   src/snippets.cpp src/snippets.h
   src/pseudoterminal.h
   src/terminalpanel.cpp src/terminalpanel.h

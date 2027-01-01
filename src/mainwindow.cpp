@@ -2,6 +2,7 @@
 
 #include "backups.h"
 #include "chatpanel.h"
+#include "clonedialog.h"
 #include "codeeditor.h"
 #include "debugger.h"
 #include "debugpanel.h"
@@ -581,6 +582,11 @@ void MainWindow::createMenus()
         const QString path = QFileDialog::getExistingDirectory(this, tr("Open Project"));
         if (!path.isEmpty())
             openProject(path);
+    });
+    add(file, "file.clone", [this] {
+        CloneDialog dialog(this);
+        if (dialog.exec() == QDialog::Accepted)
+            openProject(dialog.folder());
     });
     add(file, "file.goTo", [this] { quickOpen(); });
     m_recentMenu = file->addMenu(tr("Recent Projects"));

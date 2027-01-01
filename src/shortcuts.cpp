@@ -41,6 +41,7 @@ QList<Shortcuts::Command> makeCommands()
     add("file.new", tr("New File…"), C | Qt::Key_N);
     add("file.newFolder", tr("New Folder…"));
     add("file.newProject", tr("New Project…"));
+    add("file.clone", tr("Clone Repository…"));
     add("file.open", tr("Open Folder…"), C | Qt::Key_O);
     add("file.goTo", tr("Go to File…"), C | Qt::Key_P);
     add("file.save", tr("Save"), C | Qt::Key_S);

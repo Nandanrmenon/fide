@@ -82,6 +82,8 @@ public:
     const Forge &forge() const { return m_forge; }
     // After a plugin was installed or removed.
     void updateService();
+    // To a server that the project is not on yet.
+    void publishTo(const QString &address);
     // Where a file is on the website; empty if it is not there.
     void readWebAddress(const QString &path, int line, std::function<void(const QUrl &)> done);
     // Answers with changesRead. The diff is empty if the file has no changes.

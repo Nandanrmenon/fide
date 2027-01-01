@@ -5,7 +5,9 @@
 #include "macstyle.h"
 #include "snippets.h"
 #include "chatpanel.h"
+#include "clonedialog.h"
 #include "codeeditor.h"
+#include "welcomewindow.h"
 #include "commitlist.h"
 #include "debugger.h"
 #include "debugpanel.h"
@@ -25,6 +27,7 @@
 #include "popuplist.h"
 #include "preferencesdialog.h"
 #include "project.h"
+#include "publishdialog.h"
 #include "tools.h"
 #include "quickopen.h"
 #include "runcontroller.h"
@@ -53,6 +56,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPlainTextEdit>
+#include <QProgressBar>
 #include <QTabBar>
 #include <QToolButton>
 #include <QMessageBox>
@@ -1344,6 +1348,79 @@ private slots:
         page.findChild<QComboBox *>()->setCurrentIndex(Forge::Runs);
         QTRY_VERIFY(list->count() == 1 && list->item(0)->text() == u"Push");
         QVERIFY(programs.isEmpty());
+        // Repositories to clone: those of the account, and others.
+        answers[QStringLiteral("/user/repos")] = {"200 [{'full_name':'ada/engine','clone_url':'https://github.com/ada/engine.git','private':true,'description':'Counts <b>things</b>'},"
+                                                  "{'full_name':'ada/notes','clone_url':'https://github.com/ada/notes.git'},{'full_name':'ada/bad','clone_url':'ext::sh'}]"};
+        answers[QStringLiteral("/search/repositories")] = {"200 {'items':[{'full_name':'ada/engine','clone_url':'https://github.com/ada/engine.git'},"
+                                                           "{'full_name':'bob/engine','clone_url':'https://github.com/bob/engine.git'}]}"};
+        QGuiApplication::clipboard()->clear();
+        {
+            CloneDialog dialog;
+            dialog.show();
+            auto *found = dialog.findChild<QListWidget *>(QStringLiteral("found"));
+            auto *field = dialog.findChild<QLineEdit *>(QStringLiteral("address"));
+            auto *name = dialog.findChild<QLineEdit *>(QStringLiteral("name"));
+            auto *clone = dialog.findChild<QPushButton *>(QStringLiteral("clone"));
+            dialog.findChild<QLineEdit *>(QStringLiteral("location"))->setText(path(QStringLiteral("p")));
+            QTRY_COMPARE(found->count(), 2);
+            QCOMPARE(found->item(0)->data(RowDelegate::DetailRole).toString(), QStringLiteral("GitHub · private · Counts <b>things</b>"));
+            QVERIFY(!clone->isEnabled());
+            field->setText(QStringLiteral("eng"));
+            QCOMPARE(found->count(), 1);
+            QTRY_COMPARE(found->count(), 2); // each only once
+            QCOMPARE(found->item(1)->text(), QStringLiteral("bob/engine"));
+            QVERIFY(!clone->isEnabled());
+            auto *filter = dialog.findChild<QComboBox *>(QStringLiteral("filter"));
+            const auto names = [&] {
+                QStringList out;
+                for (int i = 0; i < found->count(); ++i)
+                    out << found->item(i)->text();
+                return out;
+            };
+            filter->setCurrentIndex(1); // the user's own
+            QCOMPARE(names(), QStringList({"ada/engine"}));
+            filter->setCurrentIndex(3); // GitLab, which has none
+            QCOMPARE(names(), QStringList());
+            filter->setCurrentIndex(2);
+            QCOMPARE(names(), QStringList({"ada/engine", "bob/engine"}));
+            filter->setCurrentIndex(0);
+            QTest::keyClick(field, Qt::Key_Down);
+            QCOMPARE(name->text(), QStringLiteral("engine"));
+            QVERIFY(clone->isEnabled());
+            field->setText(QStringLiteral("https://github.com/me/other"));
+            QCOMPARE(name->text(), QStringLiteral("other"));
+            QCOMPARE(found->count(), 2); // the user's own
+        }
+
+        // A new repository.
+        answers[QStringLiteral("/user/repos")] = {"422 {'message':'Validation failed','errors':[{'message':'name already exists on this account'}]}",
+                                                  "201 {'clone_url':'https://github.com/ada/my-app.git'}"};
+        Plugins::remove(QStringLiteral("github"));
+        {
+            PublishDialog publish(QStringLiteral("/home/ada/my app!"));
+            publish.show();
+            QSignalSpy ready(&publish, &PublishDialog::ready);
+            auto *go = publish.findChild<QPushButton *>(QStringLiteral("go"));
+            auto *name = publish.findChild<QLineEdit *>(QStringLiteral("name"));
+            auto *note = publish.findChild<QLabel *>(QStringLiteral("note"));
+            QCOMPARE(name->text(), QStringLiteral("my-app"));
+            QCOMPARE(go->text(), QStringLiteral("Create and Push"));
+            name->setText(QStringLiteral("no spaces"));
+            QVERIFY(!go->isEnabled());
+            name->setText(QStringLiteral("my-app"));
+            go->click();
+            QVERIFY(!go->isEnabled());
+            QTRY_VERIFY(note->text().contains(QStringLiteral("name already exists on this account")));
+            QVERIFY(Plugins::isInstalled(QStringLiteral("github")));
+            QVERIFY(asked.last().endsWith(QStringLiteral("{\"name\":\"my-app\",\"private\":true}")));
+            QVERIFY(ready.isEmpty());
+            publish.findChild<QCheckBox *>(QStringLiteral("private"))->setChecked(false);
+            go->click();
+            QTRY_COMPARE(ready.size(), 1);
+            QCOMPARE(ready[0][0].toString(), QStringLiteral("https://github.com/ada/my-app.git"));
+            QVERIFY(asked.last().endsWith(QStringLiteral("{\"name\":\"my-app\",\"private\":false}")));
+            QVERIFY(!publish.isVisible());
+        }
         // The token is not in any file of Fide.
         for (QDirIterator it(path(QStringLiteral("config")), QDir::Files, QDirIterator::Subdirectories); it.hasNext();) {
             QFile file(it.next());
@@ -1691,6 +1768,148 @@ private slots:
         Plugins::install({QStringLiteral("ai-agents")});
         MainWindow::pluginsChanged();
         QVERIFY(side->isTabVisible(side->indexOf(chat)) && action->isEnabled());
+    }
+
+    void cloneAddresses()
+    {
+        const auto address = [](const char *text) { return CloneDialog::address(QString::fromLatin1(text)); };
+        const QString app = QStringLiteral("https://github.com/me/app");
+        for (const char *text : {"me/app", " https://github.com/me/app ", "github.com/me/app", "https://github.com/me/app/tree/main/src", "https://github.com/me/app/pull/7",
+                                 "https://github.com/me/app?tab=readme", "https://github.com/me/app#readme", "git clone https://github.com/me/app"})
+            QCOMPARE(address(text), app);
+        QCOMPARE(address("https://github.com/me/app.git"), app + QStringLiteral(".git"));
+        QCOMPARE(address("https://gitlab.com/group/sub/app/-/issues"), QStringLiteral("https://gitlab.com/group/sub/app"));
+        for (const char *same : {"git@github.com:me/app.git", "https://example.com/a/b/c?x=1", "/srv/git/app.git", "ssh://git@host:22/a/b"})
+            QCOMPARE(address(same), QString::fromLatin1(same));
+        for (const char *text : {"me/app", "git@host:app.git", "https://example.com/a", "/srv/app", "C:\\git\\app", "../app"})
+            QVERIFY2(CloneDialog::isAddress(QString::fromLatin1(text)), text);
+        for (const char *text : {"", "engine", "two words", "a/b/c"})
+            QVERIFY2(!CloneDialog::isAddress(QString::fromLatin1(text)), text);
+        for (const char *text : {"git@host:app.git", "https://github.com/me/app/", "/srv/git/app.git", "C:\\git\\app"})
+            QCOMPARE(CloneDialog::nameOf(QString::fromLatin1(text)), QStringLiteral("app"));
+    }
+
+    void clonesRepository()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("git")).isEmpty())
+            QSKIP("git is not installed");
+        write(QStringLiteral("server/a.txt"), "hello\n");
+        for (const char *arguments : {"init -b main", "add .", "-c user.name=Ada -c user.email=a@example.com -c commit.gpgsign=false commit -m First"}) {
+            QProcess process;
+            process.setWorkingDirectory(path(QStringLiteral("server")));
+            process.startCommand(QStringLiteral("git ") + QString::fromLatin1(arguments));
+            process.waitForFinished();
+            QCOMPARE(process.exitCode(), 0);
+        }
+        QDir().mkpath(path(QStringLiteral("work/taken")));
+        QGuiApplication::clipboard()->setText(QStringLiteral("some text"));
+        CloneDialog dialog;
+        dialog.show();
+        const auto edit = [&](const char *name) { return dialog.findChild<QLineEdit *>(QString::fromLatin1(name)); };
+        auto *clone = dialog.findChild<QPushButton *>(QStringLiteral("clone"));
+        auto *note = dialog.findChild<QLabel *>(QStringLiteral("note"));
+        QVERIFY(edit("address")->text().isEmpty() && !clone->isEnabled());
+        for (const QPushButton *button : dialog.findChildren<QPushButton *>())
+            QCOMPARE(button->isDefault(), button == clone);
+        edit("location")->setText(path(QStringLiteral("work")));
+        edit("address")->setText(path(QStringLiteral("nothing")));
+        QCOMPARE(edit("name")->text(), QStringLiteral("nothing"));
+        for (const char *bad : {"", "..", "a/b", "taken"}) {
+            edit("name")->setText(QString::fromLatin1(bad));
+            QVERIFY(!clone->isEnabled() && !note->text().isEmpty());
+        }
+
+        // An error is shown, and can be corrected.
+        edit("name")->setText(QStringLiteral("copy"));
+        clone->click();
+        QVERIFY(!clone->isEnabled());
+        QTRY_VERIFY(clone->isEnabled());
+        QVERIFY2(note->text().contains(QStringLiteral("does not exist")), qPrintable(note->text()));
+        QVERIFY(dialog.isVisible() && !QFileInfo::exists(path(QStringLiteral("work/copy"))));
+        edit("address")->setText(path(QStringLiteral("server")));
+        edit("name")->setText(QStringLiteral("copy"));
+        clone->click();
+        QTRY_COMPARE(dialog.result(), int(QDialog::Accepted));
+        QCOMPARE(dialog.folder(), path(QStringLiteral("work/copy")));
+        QCOMPARE(read(QStringLiteral("work/copy/a.txt")).trimmed(), QByteArray("hello"));
+        QVERIFY(QFileInfo(path(QStringLiteral("work/copy/.git"))).isDir());
+        QVERIFY(WelcomeWindow().findChild<QToolButton *>(QStringLiteral("cloneRepository")));
+
+        // An address that was just copied is there already.
+        QGuiApplication::clipboard()->setText(QStringLiteral("https://github.com/me/app"));
+        QCOMPARE(CloneDialog().findChild<QLineEdit *>(QStringLiteral("name"))->text(), QStringLiteral("app"));
+        QGuiApplication::clipboard()->clear();
+    }
+
+    void cloneCanBeStopped()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("uses a shell script");
+#endif
+        // Leaves something behind, as if it was ended by force.
+        write(QStringLiteral("bin/git"), "#!/bin/bash\nmkdir -p \"${@: -1}\"; echo x > \"${@: -1}/rest\"; printf 'Receiving objects:  45%% (9/20)\\r'; sleep 60\n");
+        QFile::setPermissions(path(QStringLiteral("bin/git")), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QByteArray before = qgetenv("PATH");
+        qputenv("PATH", path(QStringLiteral("bin")).toUtf8() + ':' + before);
+        const auto restore = qScopeGuard([&] { qputenv("PATH", before); });
+        const QString target = path(QStringLiteral("p/app"));
+        const auto start = [&](CloneDialog &dialog) {
+            dialog.show();
+            dialog.findChild<QLineEdit *>(QStringLiteral("location"))->setText(path(QStringLiteral("p")));
+            dialog.findChild<QLineEdit *>(QStringLiteral("address"))->setText(QStringLiteral("me/app"));
+            dialog.findChild<QPushButton *>(QStringLiteral("clone"))->click();
+        };
+        {
+            CloneDialog dialog;
+            start(dialog);
+            QTRY_COMPARE(dialog.findChild<QProgressBar *>()->value(), 45);
+            QVERIFY(QFileInfo::exists(target));
+            dialog.reject();
+            QTRY_VERIFY(!QFileInfo::exists(target));
+            QVERIFY(dialog.isVisible());
+            QCOMPARE(dialog.findChild<QLabel *>(QStringLiteral("note"))->text(), QStringLiteral("Stopped."));
+            start(dialog);
+            QTRY_VERIFY(QFileInfo::exists(target + QStringLiteral("/rest")));
+        }
+        QVERIFY(!QFileInfo::exists(target)); // also if Fide quits meanwhile
+    }
+
+    void publishes()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("git")).isEmpty())
+            QSKIP("git is not installed");
+        const auto run = [this](const QString &command, const char *folder = "p") {
+            QProcess process;
+            process.setWorkingDirectory(path(QString::fromLatin1(folder)));
+            process.startCommand(QStringLiteral("git ") + command);
+            process.waitForFinished();
+            return QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+        };
+        for (const char *command : {"init -b main", "config user.name Ada", "config user.email a@example.com", "config commit.gpgsign false"})
+            run(QString::fromLatin1(command));
+        write(QStringLiteral("p/a.txt"), "a\n");
+        QDir().mkpath(path(QStringLiteral("server")));
+        run(QStringLiteral("init --bare"), "server");
+        const auto w = window();
+        auto *panel = w->findChild<GitPanel *>();
+        QTRY_VERIFY(!panel->topLevel().isEmpty());
+        QSignalSpy messages(panel, &GitPanel::message);
+        panel->push();
+        QTRY_VERIFY(!messages.isEmpty() && messages.last()[0].toString().startsWith(QStringLiteral("Commit something first")));
+        run(QStringLiteral("add ."));
+        run(QStringLiteral("commit -m First"));
+        panel->refresh();
+        const auto dialog = [&] { return panel->findChild<PublishDialog *>(); };
+        QTRY_VERIFY((panel->push(), QTest::qWait(100), dialog()));
+        auto *go = dialog()->findChild<QPushButton *>(QStringLiteral("go"));
+        QCOMPARE(go->text(), QStringLiteral("Sign In…"));
+        dialog()->findChild<QComboBox *>(QStringLiteral("place"))->setCurrentIndex(2);
+        QVERIFY(!go->isEnabled());
+        dialog()->findChild<QLineEdit *>(QStringLiteral("address"))->setText(path(QStringLiteral("server")));
+        go->click();
+        QTRY_COMPARE(run(QStringLiteral("log --format=%s main"), "server"), QStringLiteral("First"));
+        QTRY_COMPARE(run(QStringLiteral("rev-parse --abbrev-ref main@{upstream}")), QStringLiteral("origin/main"));
+        QTRY_VERIFY(!dialog());
     }
 
     void gitPanelActions()

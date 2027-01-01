@@ -1,5 +1,7 @@
 #include "gitpanel.h"
 
+#include "publishdialog.h"
+
 #include "accounts.h"
 #include "commitlist.h"
 #include "icons.h"
@@ -657,13 +659,33 @@ void GitPanel::push()
     if (!m_status.upstream.isEmpty())
         return command({QStringLiteral("push")});
     if (m_remotes.isEmpty())
-        return ask(tr("Add Server"), tr("This repository is not on a server yet. Create an empty one, such as on GitHub, and enter its address:"),
-                   [this](const QString &url) { addRemote(url); });
+        return git({QStringLiteral("rev-parse"), QStringLiteral("--verify"), QStringLiteral("HEAD")}, [this](bool ok, const QByteArray &) {
+            if (!ok) {
+                emit message(tr("Commit something first: there is nothing to push."));
+                return;
+            }
+            if (findChild<PublishDialog *>())
+                return;
+            auto *dialog = new PublishDialog(m_topLevel, this);
+            dialog->setAttribute(Qt::WA_DeleteOnClose);
+            dialog->setWindowModality(Qt::WindowModal);
+            connect(dialog, &PublishDialog::ready, this, &GitPanel::publishTo);
+            dialog->open();
+        });
     if (m_status.name.isEmpty()) {
         emit message(tr("Create a branch first: there is none to push."));
         return;
     }
     command({QStringLiteral("push"), QStringLiteral("--set-upstream"), remote(), m_status.name});
+}
+
+void GitPanel::publishTo(const QString &address)
+{
+    const QString name = QStringLiteral("origin");
+    command({QStringLiteral("remote"), QStringLiteral("add"), name, address}, [this, name, address] {
+        m_remotes[name] = address; // before it is read again
+        QTimer::singleShot(0, this, &GitPanel::push);
+    });
 }
 
 void GitPanel::addRemote(const QString &url)

@@ -6,7 +6,10 @@
 #include <QFrame>
 #include <QLabel>
 #include <QListWidget>
+#include <QDateTime>
 #include <QPainter>
+#include <QStyleOptionToolButton>
+#include <QStylePainter>
 
 namespace {
 
@@ -55,10 +58,8 @@ void RowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, c
     const QStyle *style = item.widget->style();
     style->drawControl(QStyle::CE_ItemViewItem, &item, painter, item.widget);
 
-    const QPalette::ColorGroup group = item.state & QStyle::State_Active ? QPalette::Active : QPalette::Inactive;
-    // Fide's own style only tints what is selected, so the text stays as it is.
-    const bool selected = item.state & QStyle::State_Selected && !qobject_cast<const FlatStyle *>(style);
-    const QColor color = item.palette.color(group, selected ? QPalette::HighlightedText : QPalette::Text);
+    const bool selected = ListRows::isStrong(item);
+    const QColor color = ListRows::textColor(item);
     QColor muted = color;
     muted.setAlphaF(0.65f);
     const QRect area = item.rect.adjusted(12, 0, -12, 0);
@@ -86,7 +87,68 @@ void RowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, c
     painter->restore();
 }
 
+SideButton::SideButton(const QIcon &icon, const QString &text)
+{
+    setIcon(icon);
+    setIconSize({16, 16});
+    setText(text);
+    setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    setAutoRaise(true);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
+
+QSize SideButton::sizeHint() const
+{
+    return {fontMetrics().horizontalAdvance(text()) + 44, qMax(34, fontMetrics().height() + 14)};
+}
+
+void SideButton::paintEvent(QPaintEvent *)
+{
+    QStylePainter painter(this);
+    QStyleOptionToolButton option;
+    initStyleOption(&option);
+    option.text.clear();
+    option.icon = {};
+    option.features &= ~QStyleOptionToolButton::HasMenu;
+    painter.drawComplexControl(QStyle::CC_ToolButton, option);
+    const QRect area = rect().adjusted(4, 0, -4, 0);
+    icon().paint(&painter, QStyle::alignedRect(layoutDirection(), Qt::AlignLeft | Qt::AlignVCenter, iconSize(), area), Qt::AlignCenter,
+                 isEnabled() ? QIcon::Normal : QIcon::Disabled);
+    const QRect label = QStyle::visualRect(layoutDirection(), area, area.adjusted(iconSize().width() + 8, 0, 0, 0));
+    painter.drawItemText(label, int(QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft | Qt::AlignVCenter)), palette(), isEnabled(),
+                         fontMetrics().elidedText(text(), Qt::ElideMiddle, label.width()), QPalette::WindowText);
+}
+
 namespace ListRows {
+
+bool isStrong(const QStyleOptionViewItem &item)
+{
+    // Fide's own style only tints what is selected, so the text stays as it is.
+    return item.state & QStyle::State_Selected && !qobject_cast<const FlatStyle *>(item.widget->style());
+}
+
+QColor textColor(const QStyleOptionViewItem &item)
+{
+    return item.palette.color(item.state & QStyle::State_Active ? QPalette::Active : QPalette::Inactive,
+                              isStrong(item) ? QPalette::HighlightedText : QPalette::Text);
+}
+
+QString ago(const QDateTime &time)
+{
+    if (!time.isValid())
+        return {};
+    const qint64 minutes = time.secsTo(QDateTime::currentDateTimeUtc()) / 60;
+    const auto count = [](qint64 n, const QString &one, const QString &many) { return n == 1 ? one : many.arg(n); };
+    if (minutes < 1)
+        return RowDelegate::tr("just now");
+    if (minutes < 60)
+        return count(minutes, RowDelegate::tr("1 minute ago"), RowDelegate::tr("%1 minutes ago"));
+    if (minutes < 24 * 60)
+        return count(minutes / 60, RowDelegate::tr("1 hour ago"), RowDelegate::tr("%1 hours ago"));
+    if (minutes < 30 * 24 * 60)
+        return count(minutes / (24 * 60), RowDelegate::tr("1 day ago"), RowDelegate::tr("%1 days ago"));
+    return QLocale().toString(time.toLocalTime().date(), QLocale::ShortFormat);
+}
 
 QLabel *heading(const QString &text, qreal size)
 {

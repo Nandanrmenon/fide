@@ -3,12 +3,15 @@
 #include "macstyle.h"
 #include "snippets.h"
 #include "codeeditor.h"
+#include "commitlist.h"
 #include "debugger.h"
 #include "debugpanel.h"
 #include "diffview.h"
 #include "editing.h"
 #include "editorconfig.h"
+#include "forge.h"
 #include "gitpanel.h"
+#include "listrows.h"
 #include "historyview.h"
 #include "linediff.h"
 #include "mainwindow.h"
@@ -30,6 +33,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
@@ -40,6 +44,10 @@
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QTabBar>
+#include <QToolButton>
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
@@ -1191,7 +1199,280 @@ private slots:
         QPushButton *cancel = button(panel, QStringLiteral("Cancel Merge"));
         button(panel, QStringLiteral("Finish Merge"))->click();
         QTRY_COMPARE(run(QStringLiteral("log --format=%s -1")), QStringLiteral("Merge branch 'other'"));
-        QTRY_VERIFY(cancel->isHidden());
+        QTRY_VERIFY(!cancel->isVisible());
+        QVERIFY(w->close());
+    }
+
+    void forgeAddresses()
+    {
+        const auto home = [](const char *remote) { return Forge::parse(QString::fromLatin1(remote)).home().toString(); };
+        const QString hub = QStringLiteral("https://github.com/me/app");
+        QCOMPARE(home("https://github.com/me/app.git"), hub);
+        QCOMPARE(home("git@github.com:me/app.git"), hub);
+        QCOMPARE(home("ssh://git@ssh.github.com:443/me/app.git"), hub);
+        QCOMPARE(home("https://me:secret@github.com/me/app/"), hub); // never the password
+        QCOMPARE(home("git@gitlab.example.org:group/sub/app.git"), QStringLiteral("https://gitlab.example.org/group/sub/app"));
+        QCOMPARE(home("http://gitlab.local:8080/a/b"), QStringLiteral("http://gitlab.local:8080/a/b"));
+        for (const char *none : {"", "/srv/github/app.git", "C:/github/app", "../github/app", "https://example.com/a/b", "git@github.com;ls:a/b",
+                                 "https://git hub.github.com/a/b", "github.com", "git@github.com:-x/y", "ext::sh -c github"})
+            QCOMPARE(home(none), QString());
+
+        const Forge gitHub = Forge::parse(QStringLiteral("git@github.com:me/app.git")), gitLab = Forge::parse(QStringLiteral("https://gitlab.com/me/app"));
+        QCOMPARE(gitHub.file(QStringLiteral("abc"), QStringLiteral("a b#.txt"), 4).toString(QUrl::FullyEncoded), hub + QStringLiteral("/blob/abc/a%20b%23.txt#L5"));
+        QCOMPARE(gitLab.commit(QStringLiteral("abc")).toString(), QStringLiteral("https://gitlab.com/me/app/-/commit/abc"));
+        QCOMPARE(gitLab.newRequest(QStringLiteral("fix/a&b")).toString(QUrl::FullyEncoded),
+                 QStringLiteral("https://gitlab.com/me/app/-/merge_requests/new?merge_request%5Bsource_branch%5D=fix%2Fa%26b"));
+
+        const auto json = [](QByteArray text) { return QJsonDocument::fromJson(text.replace('\'', '"')).array(); };
+        const QJsonArray requests = json("[ {'number': 7, 'title': 'Fix it', 'author': {'login': 'ada'}, 'isDraft': false, 'reviewDecision': 'APPROVED', 'url': 'https://github.com/me/app/pull/7', 'updatedAt': '2020-01-02T00:00:00Z', 'statusCheckRollup': [{'conclusion': 'SUCCESS'}, {'state': 'FAILURE'}]}, {'number': 8, 'title': 'Later', 'author': {'login': 'bob'}, 'isDraft': true, 'reviewDecision': '', 'url': 'u', 'updatedAt': '', 'statusCheckRollup': []}]");
+        const QList<ForgeItem> items = ForgeItem::parse(Forge::GitHub, Forge::Requests, requests);
+        QCOMPARE(items.size(), 2);
+        QVERIFY(items[0].state == ForgeItem::Open && items[1].state == ForgeItem::Draft);
+        QVERIFY(items[0].detail.startsWith(u"#7 · ada · ") && items[0].detail.endsWith(u" · approved · checks failed"));
+        QCOMPARE(items[1].detail, QStringLiteral("#8 · bob · draft"));
+        const QJsonArray runs = json("[{'displayTitle': 'a', 'status': 'in_progress', 'conclusion': ''}, {'displayTitle': 'b', 'status': 'completed', 'conclusion': 'failure'}, {'displayTitle': 'c', 'status': 'completed', 'conclusion': 'success'}]");
+        QList<int> states;
+        for (const ForgeItem &item : ForgeItem::parse(Forge::GitHub, Forge::Runs, runs))
+            states << item.state;
+        QCOMPARE(states, QList<int>({ForgeItem::Running, ForgeItem::Bad, ForgeItem::Good}));
+        const QList<ForgeItem> merge = ForgeItem::parse(Forge::GitLab, Forge::Requests,
+            json("[{'iid': 3, 'title': 'M', 'author': {'username': 'eve'}, 'draft': false, 'web_url': 'https://gitlab.com/x'}]"));
+        QCOMPARE(merge.value(0).detail, QStringLiteral("#3 · eve"));
+        QCOMPARE(merge.value(0).url, QUrl(QStringLiteral("https://gitlab.com/x")));
+    }
+
+    void gitPanelActions()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("uses a shell script");
+#endif
+        if (QStandardPaths::findExecutable(QStringLiteral("git")).isEmpty())
+            QSKIP("git is not installed");
+        const auto run = [this](const QString &command) {
+            QProcess process;
+            process.setWorkingDirectory(path(QStringLiteral("p")));
+            process.startCommand(QStringLiteral("git ") + command);
+            process.waitForFinished();
+            return QString::fromUtf8(process.readAllStandardOutput()).trimmed();
+        };
+        for (const char *command : {"init -b main", "config user.name Ada", "config user.email a@example.com", "config commit.gpgsign false"})
+            run(QString::fromLatin1(command));
+        write(QStringLiteral("p/a.txt"), "a\n");
+        write(QStringLiteral("p/[a].txt"), "b\n");
+        write(QStringLiteral("p/deep/er/c.txt"), "c\n");
+        // A stand-in for the program of GitHub.
+        write(QStringLiteral("bin/gh"), "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/calls\"\ncase \"$1 $2\" in\n"
+            "  'pr list') echo '[{\"number\":7,\"title\":\"Fix <b>it</b>\",\"author\":{\"login\":\"ada\"},\"url\":\"https://github.com/me/app/pull/7\"}]' ;;\n"
+            "  'pr diff') printf 'diff --git a/a.txt b/a.txt\\n--- a/a.txt\\n+++ b/a.txt\\n@@ -1 +1 @@\\n-a\\n+patched\\n' ;;\n"
+            "  'issue list') echo '[]' ;;\n"
+            "  *) echo 'To get started, please run:  gh auth login' >&2; exit 4 ;;\nesac\n");
+        QFile::setPermissions(path(QStringLiteral("bin/gh")), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        const QByteArray before = qgetenv("PATH");
+        qputenv("PATH", path(QStringLiteral("bin")).toUtf8() + ':' + before);
+        const auto restore = qScopeGuard([&] { qputenv("PATH", before); });
+
+        const auto w = window();
+        auto *panel = w->findChild<GitPanel *>();
+        auto *list = panel->findChild<QTreeWidget *>(QStringLiteral("changes"));
+        auto *message = panel->findChild<QPlainTextEdit *>(QStringLiteral("message"));
+        auto *all = panel->findChild<QCheckBox *>(QStringLiteral("stageAll"));
+        auto *amend = panel->findChild<QCheckBox *>(QStringLiteral("amend"));
+        auto *commit = panel->findChild<QPushButton *>(QStringLiteral("commit"));
+        auto *commitAndPush = panel->findChild<QPushButton *>(QStringLiteral("commitAndPush"));
+        auto *push = panel->findChild<QToolButton *>(QStringLiteral("push"));
+        auto *tabs = panel->findChild<QTabBar *>();
+        QTRY_COMPARE(list->topLevelItemCount(), 3);
+        entry(*w, QStringLiteral("git.commit"))->trigger();
+        QCOMPARE(QApplication::focusWidget(), message);
+
+        // All of them, none, one, and the selected ones.
+        all->click();
+        QTRY_COMPARE(run(QStringLiteral("diff --cached --name-only")).split(u'\n').size(), 3);
+        QTRY_COMPARE(all->checkState(), Qt::Checked);
+        all->click();
+        QTRY_COMPARE(all->checkState(), Qt::Unchecked);
+        QTRY_COMPARE(run(QStringLiteral("diff --cached --name-only")), QString());
+        const auto row = [&](const QString &name) { return list->findItems(name, Qt::MatchExactly).value(0); };
+        QTRY_COMPARE(row(QStringLiteral("[a].txt"))->checkState(0), Qt::Unchecked); // the list follows Git
+        row(QStringLiteral("[a].txt"))->setCheckState(0, Qt::Checked);
+        QTRY_COMPARE(all->checkState(), Qt::PartiallyChecked);
+        QCOMPARE(run(QStringLiteral("diff --cached --name-only")), QStringLiteral("[a].txt")); // the name is no pattern
+        row(QStringLiteral("a.txt"))->setSelected(true);
+        row(QStringLiteral("c.txt"))->setSelected(true);
+        row(QStringLiteral("a.txt"))->setCheckState(0, Qt::Checked);
+        QTRY_COMPARE(all->checkState(), Qt::Checked);
+        QVERIFY(row(QStringLiteral("c.txt"))->isSelected()); // although the list was read again
+
+        // A message of several lines, and a change to that commit.
+        QVERIFY(!commit->isEnabled());
+        message->setPlainText(QStringLiteral("First\n\nmore"));
+        QVERIFY(commit->isEnabled());
+        QTest::keyClick(message, Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(run(QStringLiteral("log --format=%B")), QStringLiteral("First\n\nmore"));
+        QTRY_COMPARE(list->topLevelItemCount(), 0);
+        QVERIFY(list->isHidden());
+        QVERIFY(message->toPlainText().isEmpty());
+        amend->setChecked(true);
+        QTRY_COMPARE(message->toPlainText(), QStringLiteral("First\n\nmore"));
+        message->setPlainText(QStringLiteral("Start"));
+        commit->click();
+        QTRY_COMPARE(run(QStringLiteral("log --format=%s")), QStringLiteral("Start"));
+        QTRY_VERIFY(!amend->isChecked());
+
+        // The first push makes the branch on the server.
+        QProcess::execute(QStringLiteral("git"), {QStringLiteral("init"), QStringLiteral("-q"), QStringLiteral("--bare"), path(QStringLiteral("server.git"))});
+        QVERIFY(commitAndPush->isHidden());
+        panel->addRemote(path(QStringLiteral("server.git")));
+        QTRY_VERIFY(!commitAndPush->isHidden());
+        QVERIFY(!tabs->isTabVisible(2)); // on no website
+        push->click();
+        QTRY_COMPARE(run(QStringLiteral("rev-parse origin/main")), run(QStringLiteral("rev-parse main")));
+        write(QStringLiteral("p/a.txt"), "a2\n");
+        write(QStringLiteral("p/b[1].log"), "x\n");
+        panel->refresh();
+        QTRY_COMPARE(list->topLevelItemCount(), 2);
+        panel->ignore({path(QStringLiteral("p/b[1].log"))});
+        QTRY_VERIFY(!row(QStringLiteral("b[1].log")) && row(QStringLiteral(".gitignore")));
+        QCOMPARE(read(QStringLiteral("p/.gitignore")), QByteArray("/b\\[1\\].log\n"));
+        all->click();
+        QTRY_COMPARE(all->checkState(), Qt::Checked);
+        message->setPlainText(QStringLiteral("Second"));
+        QTRY_VERIFY(commitAndPush->isEnabled());
+        commitAndPush->click();
+        QTRY_COMPARE(run(QStringLiteral("log --format=%s origin/main")), QStringLiteral("Second\nStart"));
+        QTRY_VERIFY(push->isEnabled());
+
+        // Putting some files aside: one deleted for the commit, one new, one with a name like a pattern.
+        auto *stashes = panel->findChild<QListWidget *>(QStringLiteral("stashes"));
+        auto *unstash = panel->findChild<QToolButton *>(QStringLiteral("unstash"));
+        const auto idle = [&] { return push->isEnabled(); };
+        QVERIFY(stashes->parentWidget()->isHidden());
+        write(QStringLiteral("p/a.txt"), "other\n");
+        write(QStringLiteral("p/[a].txt"), "aside\n");
+        write(QStringLiteral("p/new.txt"), "new\n");
+        run(QStringLiteral("rm -q deep/er/c.txt"));
+        run(QStringLiteral("add a.txt"));
+        panel->refresh();
+        QTRY_COMPARE(list->topLevelItemCount(), 4);
+        panel->stash(QStringLiteral("some: files"), {path(QStringLiteral("p/[a].txt")), path(QStringLiteral("p/new.txt")), path(QStringLiteral("p/deep/er/c.txt"))});
+        QTRY_COMPARE(stashes->count(), 1);
+        QVERIFY(!stashes->parentWidget()->isHidden());
+        QCOMPARE(stashes->item(0)->text(), QStringLiteral("some: files"));
+        QVERIFY(stashes->item(0)->data(RowDelegate::DetailRole).toString().startsWith(u"main · "));
+        QTRY_COMPARE(list->topLevelItemCount(), 1);
+        QCOMPARE(read(QStringLiteral("p/a.txt")), QByteArray("other\n"));
+        QCOMPARE(read(QStringLiteral("p/[a].txt")), QByteArray("b\n"));
+        QTRY_VERIFY(idle());
+        QTRY_COMPARE(run(QStringLiteral("diff --cached --name-only")), QStringLiteral("a.txt")); // still chosen, and not in the stash
+        QCOMPARE(run(QStringLiteral("stash show --name-only")), QStringLiteral("[a].txt\ndeep/er/c.txt"));
+        QVERIFY(QFileInfo::exists(path(QStringLiteral("p/deep/er/c.txt"))) && !QFileInfo::exists(path(QStringLiteral("p/new.txt"))));
+        // All the others. The older one is brought back by its button, though it has another number now.
+        QTRY_VERIFY(idle());
+        panel->stash({});
+        QTRY_COMPARE(stashes->count(), 2);
+        QCOMPARE(stashes->item(0)->text(), QStringLiteral("Changes without a note"));
+        stashes->setCurrentRow(1);
+        emit stashes->itemClicked(stashes->item(1));
+        auto *stashed = w->findChild<HistoryView *>()->findChild<DiffView *>();
+        QTRY_VERIFY(stashed->toPlainText().contains(QStringLiteral("+aside")));
+        QVERIFY(stashed->toPlainText().contains(QStringLiteral("+new")));
+        QTRY_VERIFY(unstash->isEnabled());
+        unstash->click();
+        QTRY_COMPARE(stashes->count(), 1);
+        QCOMPARE(read(QStringLiteral("p/[a].txt")), QByteArray("aside\n"));
+        QVERIFY(!QFileInfo::exists(path(QStringLiteral("p/deep/er/c.txt"))) && QFileInfo::exists(path(QStringLiteral("p/new.txt"))));
+        // Keeping a copy, and conflicts, which keep it too.
+        QTRY_VERIFY(idle());
+        panel->unstash({}, true);
+        QTRY_COMPARE(read(QStringLiteral("p/a.txt")), QByteArray("other\n"));
+        QTRY_VERIFY(idle());
+        QCOMPARE(run(QStringLiteral("stash list")).count(u'\n'), 0);
+        QVERIFY(!run(QStringLiteral("stash list")).isEmpty());
+        write(QStringLiteral("p/a.txt"), "mine\n");
+        run(QStringLiteral("commit -q -m Mine -- a.txt"));
+        entry(*w, QStringLiteral("git.unstash"))->trigger();
+        QTRY_VERIFY(panel->isConflicted(path(QStringLiteral("p/a.txt"))));
+        QCOMPARE(stashes->count(), 1);
+        QTRY_VERIFY(idle());
+        QTimer::singleShot(50, [] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+                box->button(QMessageBox::Yes)->click();
+        });
+        panel->deleteStash(stashes->item(0)->data(Qt::UserRole).toString());
+        QTRY_COMPARE(stashes->count(), 0);
+        QVERIFY(stashes->parentWidget()->isHidden());
+        run(QStringLiteral("reset -q --hard origin/main"));
+        QFile::remove(path(QStringLiteral("p/new.txt")));
+
+        // Undoing a commit that is only here.
+        write(QStringLiteral("p/a.txt"), "a3\n");
+        run(QStringLiteral("commit -am Third"));
+        panel->refresh();
+        QTRY_COMPARE(push->text(), QStringLiteral("1"));
+
+        // The history in the panel: what is not pushed, a search, and a commit in the editor.
+        tabs->setCurrentIndex(1);
+        auto *commits = panel->findChild<CommitList *>()->findChild<QListWidget *>();
+        QTRY_COMPARE(commits->count(), 3);
+        QCOMPARE(commits->item(0)->text(), QStringLiteral("Third"));
+        QVERIFY(commits->item(0)->toolTip().contains(QStringLiteral("Not pushed")));
+        QVERIFY(!commits->item(1)->toolTip().contains(QStringLiteral("Not pushed")));
+        emit commits->itemClicked(commits->item(1));
+        auto *history = w->findChild<HistoryView *>();
+        QVERIFY(history->isVisible());
+        QTRY_VERIFY(history->findChild<DiffView *>()->toPlainText().contains(QStringLiteral("+a2")));
+        QVERIFY(!history->findChild<QTreeWidget *>()->isVisible());
+        panel->findChild<CommitList *>()->findChild<QLineEdit *>()->setText(QStringLiteral("START"));
+        QTRY_COMPARE(commits->count(), 1);
+        QCOMPARE(commits->item(0)->text(), QStringLiteral("Start"));
+        panel->undoLastCommit();
+        QTRY_COMPARE(run(QStringLiteral("log --format=%s -1")), QStringLiteral("Second"));
+        QTRY_COMPARE(message->toPlainText(), QStringLiteral("Third"));
+        QCOMPARE(read(QStringLiteral("p/a.txt")), QByteArray("a3\n"));
+        QCOMPARE(tabs->currentIndex(), 0);
+
+        // Tags and branches.
+        QTRY_VERIFY(push->isEnabled());
+        panel->createTag(QStringLiteral("v 1"), QStringLiteral("HEAD~1"));
+        QTRY_COMPARE(run(QStringLiteral("rev-parse v-1")), run(QStringLiteral("rev-parse HEAD~1")));
+        run(QStringLiteral("branch old"));
+        QTRY_VERIFY(push->isEnabled());
+        QTimer::singleShot(50, [] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+                box->button(QMessageBox::Yes)->click();
+        });
+        panel->deleteBranch(QStringLiteral("old"));
+        QTRY_COMPARE(run(QStringLiteral("branch --list old")), QString());
+
+        // What is on the website.
+        run(QStringLiteral("remote set-url origin git@github.com:me/app.git"));
+        panel->refresh();
+        QTRY_VERIFY(tabs->isTabVisible(2));
+        QCOMPARE(tabs->tabText(2), QStringLiteral("GitHub"));
+        QVERIFY(!QFileInfo::exists(path(QStringLiteral("bin/calls")))); // nobody is asked before the page is open
+        tabs->setCurrentIndex(2);
+        auto *page = panel->findChild<ForgePage *>();
+        auto *requests = page->findChild<QListWidget *>();
+        QTRY_COMPARE(requests->count(), 1);
+        QCOMPARE(requests->item(0)->text(), QStringLiteral("Fix <b>it</b>"));
+        emit requests->itemActivated(requests->item(0));
+        QTRY_VERIFY(history->findChild<DiffView *>()->toPlainText().contains(QStringLiteral("+patched")));
+        auto *view = page->findChild<QComboBox *>();
+        view->setCurrentIndex(1);
+        QTRY_VERIFY(read(QStringLiteral("bin/calls")).contains("issue list"));
+        QTRY_VERIFY(requests->isHidden());
+        view->setCurrentIndex(2);
+        const auto signIn = [&] {
+            for (const QPushButton *button : page->findChildren<QPushButton *>())
+                if (button->text().startsWith(u"Sign In"))
+                    return button->isVisible();
+            return false;
+        };
+        QTRY_VERIFY(signIn());
+        QVERIFY(read(QStringLiteral("bin/calls")).contains("-R github.com/me/app"));
+        QUrl address;
+        panel->readWebAddress(path(QStringLiteral("p/deep/er/c.txt")), 0, [&](const QUrl &url) { address = url; });
+        QTRY_COMPARE(address.toString(), QStringLiteral("https://github.com/me/app/blob/%1/deep/er/c.txt#L1").arg(run(QStringLiteral("rev-parse origin/main"))));
         QVERIFY(w->close());
     }
 

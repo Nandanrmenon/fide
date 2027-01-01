@@ -35,6 +35,8 @@ qt_add_library(fidecore STATIC
   src/intellisense.cpp src/intellisense.h
   src/languages.cpp src/languages.h
   src/linediff.cpp src/linediff.h
+  src/commitlist.cpp src/commitlist.h
+  src/forge.cpp src/forge.h
   src/listrows.cpp src/listrows.h
   src/lspclient.cpp src/lspclient.h
   src/macstyle.cpp src/macstyle.h

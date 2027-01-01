@@ -211,6 +211,51 @@ QIcon Icons::get(Shape shape)
             painter.drawLine(QPointF(8, 3), QPointF(8, 13));
             painter.drawLine(QPointF(3, 8), QPointF(13, 8));
             break;
+        case Up:
+        case Down: {
+            const int way = shape == Up ? 1 : -1;
+            painter.drawLine(QPointF(8, 8 + way * 5.5), QPointF(8, 8 - way * 5.5));
+            painter.drawPolyline(QPolygonF({QPointF(3.8, 8 - way * 1.3), QPointF(8, 8 - way * 5.5), QPointF(12.2, 8 - way * 1.3)}));
+            break;
+        }
+        case More:
+            for (const qreal x : {3.0, 8.0, 13.0})
+                painter.drawEllipse(QPointF(x, 8), 0.7, 0.7);
+            break;
+        case Commit:
+            painter.drawEllipse(QPointF(8, 8), 2.9, 2.9);
+            painter.drawLine(QPointF(8, 1.5), QPointF(8, 5.1));
+            painter.drawLine(QPointF(8, 10.9), QPointF(8, 14.5));
+            break;
+        case Request:
+        case DraftRequest:
+            painter.setPen(line(shape == Request ? green : gray));
+            painter.drawEllipse(QPointF(4, 3.6), 1.8, 1.8);
+            painter.drawEllipse(QPointF(4, 12.4), 1.8, 1.8);
+            painter.drawEllipse(QPointF(12, 12.4), 1.8, 1.8);
+            painter.drawLine(QPointF(4, 5.4), QPointF(4, 10.6));
+            painter.drawPolyline(QPolygonF({{8, 3.6}, {10.6, 3.6}, {12, 5}, {12, 10.6}}));
+            painter.drawPolyline(QPolygonF({{9.8, 1.6}, {7.8, 3.6}, {9.8, 5.6}}));
+            break;
+        case Issue:
+            painter.setPen(line(green));
+            painter.drawEllipse(QPointF(8, 8), 6, 6);
+            painter.drawEllipse(QPointF(8, 8), 0.8, 0.8);
+            break;
+        case Cross:
+            painter.setPen(line(red));
+            painter.drawLine(QPointF(4, 4), QPointF(12, 12));
+            painter.drawLine(QPointF(12, 4), QPointF(4, 12));
+            break;
+        case Undo: {
+            painter.drawPolyline(QPolygonF({{5.5, 2.5}, {2.5, 5.5}, {5.5, 8.5}}));
+            QPainterPath back({2.5, 5.5});
+            back.lineTo(9.6, 5.5);
+            back.cubicTo(14.8, 5.5, 14.8, 13.3, 9.6, 13.3);
+            back.lineTo(6, 13.3);
+            painter.drawPath(back);
+            break;
+        }
         case LeftPanel:
         case RightPanel: {
             // The side is tinted while the panel is there.

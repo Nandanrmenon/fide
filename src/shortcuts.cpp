@@ -93,6 +93,9 @@ QList<Shortcuts::Command> makeCommands()
 
     group = tr("Git");
     add("git.commit", tr("Commit…"));
+    add("git.pull", tr("Pull"));
+    add("git.push", tr("Push"));
+    add("git.fetch", tr("Fetch"));
     add("git.history", tr("History"));
     add("git.fileHistory", tr("History of This File"));
     add("git.changes", tr("Changes of This File"));
@@ -101,6 +104,9 @@ QList<Shortcuts::Command> makeCommands()
     add("git.previousChange", tr("Previous Change"), S | Qt::Key_F7);
     add("git.undoChange", tr("Undo This Change"), C | A | Qt::Key_Z);
     add("git.stash", tr("Stash Changes…"));
+    add("git.unstash", tr("Unstash Newest"));
+    add("git.web", tr("Open This Line on the Website"));
+    add("git.copyWeb", tr("Copy Link to This Line"));
 
     group = tr("Project");
     add("run.run", tr("Run"), Qt::Key_F5);

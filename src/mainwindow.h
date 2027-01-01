@@ -137,6 +137,9 @@ private:
     void showChanges(const QString &path);
     // An empty path is for the whole project.
     void showHistory(const QString &path, const QString &commit = {});
+    // The tab of the history, for something else with changes.
+    void showPatchTab(const QString &title);
+    void withWebAddress(std::function<void(const QUrl &)> done);
     // Marks what changed since the last commit in the files that can be seen.
     void readCommitted();
     void updateBlame();

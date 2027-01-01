@@ -37,6 +37,7 @@
 #include "welcomewindow.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QCloseEvent>
 #include <QDesktopServices>
 #include <QDir>
@@ -444,11 +445,27 @@ MainWindow::MainWindow(QWidget *parent)
     });
     m_history->git = [this](const QStringList &arguments, HistoryView::Answer answer) { m_git->git(arguments, std::move(answer)); };
     connect(m_history, &HistoryView::lineActivated, this, &MainWindow::openLocation);
-    connect(m_history, &HistoryView::revertRequested, m_git, &GitPanel::revertCommit);
+    connect(m_history, &HistoryView::menuRequested, m_git, [this](const QString &commit, QPoint at) { m_git->showCommitMenu(commit, at, false); });
+    connect(m_git, &GitPanel::commitRequested, this, [this](const QString &commit, const QString &subject) {
+        showPatchTab(subject.size() > 30 ? subject.left(29) + u'…' : subject);
+        m_history->showOnly(m_git->topLevel(), commit);
+    });
+    connect(m_git, &GitPanel::patchRequested, this, [this](const QString &title, const QString &patch) {
+        showPatchTab(title);
+        m_history->showText(m_git->topLevel(), patch);
+    });
+    connect(m_git, &GitPanel::terminalRequested, this, [this](const QString &command) {
+        showPanel(m_terminals);
+        m_terminals->open()->send(command.toUtf8() + '\r');
+        m_terminals->activate();
+    });
+    connect(m_git, &GitPanel::message, this, [this](const QString &text) { statusBar()->showMessage(text, 8000); });
+    connect(m_git, &GitPanel::failed, this, [this] { showPanel(m_output); });
     connect(m_git, &GitPanel::historyRequested, this, [this](const QString &path) { showHistory(path); });
-    connect(m_git, &GitPanel::stashRequested, this, [this](const QString &name) {
-        showHistory({});
-        m_history->showPatch({QStringLiteral("stash"), QStringLiteral("show"), QStringLiteral("--include-untracked"), QStringLiteral("-p"), name});
+    connect(m_git, &GitPanel::stashRequested, this, [this](const QString &commit) {
+        showPatchTab(tr("Stash"));
+        m_history->showText(m_git->topLevel(), {}); // not those of the commit before
+        m_history->showPatch({QStringLiteral("stash"), QStringLiteral("show"), QStringLiteral("--include-untracked"), QStringLiteral("-p"), commit});
     });
     connect(m_git, &GitPanel::saveRequested, this, &MainWindow::saveAll);
     connect(m_git, &GitPanel::statusChanged, this, [this] {
@@ -461,10 +478,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
     connect(m_diff, &DiffView::lineActivated, this, &MainWindow::openLocation);
     connect(m_git, &GitPanel::pulled, this, &MainWindow::refreshProject);
-    connect(m_git, &GitPanel::output, this, [this](const QString &text) {
-        showPanel(m_output);
-        m_output->append(text);
-    });
+    connect(m_git, &GitPanel::output, m_output, &OutputView::append);
     m_search->editorFor = [this](const QString &path) { return editorFor(path); };
     connect(m_search, &SearchPanel::filesChanged, m_git, &GitPanel::refresh);
     connect(m_search, &SearchPanel::matchActivated, this, [this](const QString &path, QPoint position, int length) {
@@ -669,7 +683,11 @@ void MainWindow::createMenus()
         m_sidebar->setCurrentWidget(m_git);
         m_git->focusMessage();
     });
+    add(gitMenu, "git.pull", [this] { m_git->pull(); });
+    add(gitMenu, "git.push", [this] { m_git->push(); });
+    add(gitMenu, "git.fetch", [this] { m_git->fetch(); });
     add(gitMenu, "git.stash", [this] { m_git->askForStash(); });
+    add(gitMenu, "git.unstash", [this] { m_git->unstash(); });
     add(gitMenu, "git.history", [this] { showHistory({}); });
     gitMenu->addSeparator();
     const auto ofFile = [&](const char *id, auto slot) {
@@ -687,6 +705,14 @@ void MainWindow::createMenus()
     ofFile("git.nextChange", [](CodeEditor *editor) { editor->stepChange(1); });
     ofFile("git.previousChange", [](CodeEditor *editor) { editor->stepChange(-1); });
     ofFile("git.undoChange", [](CodeEditor *editor) { editor->undoChange(); });
+    gitMenu->addSeparator();
+    ofFile("git.web", [this](const CodeEditor *) { withWebAddress([](const QUrl &url) { ForgePage::openUrl(url); }); });
+    ofFile("git.copyWeb", [this](const CodeEditor *) {
+        withWebAddress([this](const QUrl &url) {
+            QApplication::clipboard()->setText(url.toString(QUrl::FullyEncoded));
+            statusBar()->showMessage(tr("The link was copied"), 5000);
+        });
+    });
 
     m_run->fillMenu(menuBar()->addMenu(tr("&Project")));
 
@@ -1730,6 +1756,27 @@ void MainWindow::showHistory(const QString &path, const QString &commit)
     group->setTabText(group->indexOf(m_history), title);
     showPage(m_history);
     m_history->show(m_git->topLevel(), path, commit);
+}
+
+void MainWindow::showPatchTab(const QString &title)
+{
+    const QString text = QString(title).replace(u'&', QStringLiteral("&&"));
+    if (!groupOf(m_history))
+        m_tabs->addTab(m_history, text);
+    QTabWidget *group = groupOf(m_history);
+    group->setTabText(group->indexOf(m_history), text);
+    showPage(m_history);
+}
+
+void MainWindow::withWebAddress(std::function<void(const QUrl &)> done)
+{
+    const CodeEditor *editor = currentEditor();
+    m_git->readWebAddress(editor->path(), editor->cursorPosition().y(), [this, done](const QUrl &url) {
+        if (url.isEmpty())
+            statusBar()->showMessage(tr("This project is on no website that Fide knows."), 8000);
+        else
+            done(url);
+    });
 }
 
 void MainWindow::readCommitted()

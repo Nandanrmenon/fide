@@ -17,38 +17,8 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QShortcut>
-#include <QStyleOptionToolButton>
-#include <QStylePainter>
 #include <QToolButton>
 #include <QVBoxLayout>
-
-namespace {
-
-// Styles disagree on where the text of a wide button goes; Breeze centers it. Here it is
-// always below the heading.
-class ActionButton : public QToolButton
-{
-public:
-    using QToolButton::QToolButton;
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QStylePainter painter(this);
-        QStyleOptionToolButton option;
-        initStyleOption(&option);
-        option.text.clear();
-        option.icon = {};
-        painter.drawComplexControl(QStyle::CC_ToolButton, option);
-        const QRect area = rect().adjusted(4, 0, -4, 0);
-        icon().paint(&painter, QStyle::alignedRect(layoutDirection(), Qt::AlignLeft | Qt::AlignVCenter, iconSize(), area));
-        const QRect label = QStyle::visualRect(layoutDirection(), area, area.adjusted(iconSize().width() + 8, 0, 0, 0));
-        painter.drawItemText(label, int(QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft | Qt::AlignVCenter)), palette(),
-                             isEnabled(), text(), QPalette::WindowText);
-    }
-};
-
-} // namespace
 
 WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QListWidget), m_noRecent(new QLabel)
 {
@@ -61,14 +31,7 @@ WelcomeWindow::WelcomeWindow(QWidget *parent) : QWidget(parent), m_recent(new QL
     actions->setContentsMargins(20, 24, 20, 20);
     actions->setSpacing(2);
     const auto button = [actions](Icons::Shape icon, const QString &text) {
-        auto *out = new ActionButton;
-        out->setIcon(Icons::get(icon));
-        out->setIconSize({16, 16});
-        out->setText(text);
-        out->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        out->setAutoRaise(true);
-        out->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        out->setMinimumHeight(34);
+        auto *out = new SideButton(Icons::get(icon), text);
         actions->addWidget(out);
         return out;
     };

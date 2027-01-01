@@ -25,12 +25,15 @@ public:
     void show(const QString &root, const QString &path, const QString &commit = {});
     // Something else than a commit, such as a stash.
     void showPatch(const QStringList &arguments);
+    // Only what one commit changed, or a text in the same form.
+    void showOnly(const QString &root, const QString &commit);
+    void showText(const QString &root, const QString &patch);
     // After a commit or a switch of branches.
     void refresh();
 
 signals:
     void lineActivated(const QString &path, QPoint position);
-    void revertRequested(const QString &commit);
+    void menuRequested(const QString &commit, QPoint position);
 
 private:
     void load();
@@ -41,7 +44,7 @@ private:
     QString m_root;
     QString m_path;
     QString m_wanted; // the commit to choose once it is loaded
-    int m_count = 0;
+    int m_count;
     int m_request = 0;
     int m_diffRequest = 0;
 };

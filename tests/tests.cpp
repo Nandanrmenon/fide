@@ -1998,6 +1998,18 @@ private slots:
     {
         const GitStatus status = GitStatus::parse(QByteArrayLiteral("## main...origin/main [ahead 1]\0 M a b.txt\0R  new\0old\0?? u\0UU c\0"));
         QCOMPARE(status.branch, QStringLiteral("main → origin/main [ahead 1]"));
+        QCOMPARE(status.name, QStringLiteral("main"));
+        QCOMPARE(status.upstream, QStringLiteral("origin/main"));
+        QCOMPARE(status.ahead, 1);
+        QCOMPARE(status.behind, 0);
+        const GitStatus both = GitStatus::parse("## a/b...up/a/b [ahead 2, behind 13]");
+        QCOMPARE(both.name, QStringLiteral("a/b"));
+        QCOMPARE(both.upstream, QStringLiteral("up/a/b"));
+        QCOMPARE(both.ahead, 2);
+        QCOMPARE(both.behind, 13);
+        QCOMPARE(GitStatus::parse("## a...origin/a [gone]").upstream, QString());
+        QCOMPARE(GitStatus::parse("## No commits yet on main").name, QStringLiteral("main"));
+        QCOMPARE(GitStatus::parse("## HEAD (no branch)").name, QString());
         QCOMPARE(status.changes.size(), 4);
         QCOMPARE(status.changes[0].path, QStringLiteral("a b.txt"));
         QCOMPARE(status.changes[1].from, QStringLiteral("old"));
@@ -2119,11 +2131,9 @@ private slots:
         panel->createBranch(QStringLiteral("my work"));
         QTRY_COMPARE(run(QStringLiteral("branch --show-current")), QStringLiteral("my-work"));
         run(QStringLiteral("commit -q -a -m second"));
-        QTRY_VERIFY(panel->findChild<QPushButton *>()->isEnabled());
+        QTRY_VERIFY(panel->findChild<QToolButton *>(QStringLiteral("branch"))->isEnabled());
         const auto choose = [&](const QString &name) {
-            for (QPushButton *button : panel->findChildren<QPushButton *>())
-                if (button->text() == u"Branches")
-                    button->click();
+            panel->findChild<QToolButton *>(QStringLiteral("branch"))->click();
             QMenu *menu = nullptr;
             QTRY_VERIFY((menu = panel->findChild<QMenu *>(QStringLiteral("branches"))));
             for (QAction *action : menu->actions())

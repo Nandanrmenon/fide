@@ -2,11 +2,8 @@
 
 #include "diffview.h"
 
-#include <QApplication>
-#include <QClipboard>
 #include <QDir>
 #include <QHeaderView>
-#include <QMenu>
 #include <QTreeWidget>
 
 namespace {
@@ -14,7 +11,7 @@ constexpr int kStep = 300; // commits that are loaded at once
 const QString kMore = QStringLiteral("more");
 }
 
-HistoryView::HistoryView(QWidget *parent) : QSplitter(Qt::Vertical, parent), m_commits(new QTreeWidget), m_diff(new DiffView)
+HistoryView::HistoryView(QWidget *parent) : QSplitter(Qt::Vertical, parent), m_commits(new QTreeWidget), m_diff(new DiffView), m_count(kStep)
 {
     setObjectName(QStringLiteral("history"));
     m_commits->setHeaderLabels({tr("Commit"), tr("Author"), tr("Date"), tr("Hash")});
@@ -49,10 +46,7 @@ HistoryView::HistoryView(QWidget *parent) : QSplitter(Qt::Vertical, parent), m_c
         const QString commit = item ? item->data(0, Qt::UserRole).toString() : QString();
         if (commit.isEmpty() || commit == kMore)
             return;
-        QMenu menu;
-        menu.addAction(tr("Copy Hash"), this, [commit] { QApplication::clipboard()->setText(commit); });
-        menu.addAction(tr("Revert This Commit"), this, [this, commit] { emit revertRequested(commit); });
-        menu.exec(m_commits->viewport()->mapToGlobal(at));
+        emit menuRequested(commit, m_commits->viewport()->mapToGlobal(at));
     });
     connect(m_diff, &DiffView::lineActivated, this, &HistoryView::lineActivated);
 }
@@ -71,6 +65,25 @@ void HistoryView::show(const QString &root, const QString &path, const QString &
     if (!commit.isEmpty())
         showCommit(commit); // even if it is not among those that are loaded
     load();
+}
+
+void HistoryView::showOnly(const QString &root, const QString &commit)
+{
+    ++m_request; // commits that are still being read would take its place
+    m_root = root;
+    m_diff->setPath(root);
+    showCommit(commit);
+    m_commits->hide();
+}
+
+void HistoryView::showText(const QString &root, const QString &patch)
+{
+    ++m_request;
+    ++m_diffRequest;
+    m_root = root;
+    m_diff->setPath(root);
+    m_commits->hide();
+    m_diff->setPatch(patch, root);
 }
 
 void HistoryView::refresh()
@@ -144,8 +157,9 @@ void HistoryView::showPatch(const QStringList &arguments)
     m_commits->hide();
     const int request = ++m_diffRequest;
     // A repository's own settings could name programs for showing changes.
-    git(QStringList{arguments.first(), QStringLiteral("--no-ext-diff"), QStringLiteral("--no-textconv"), QStringLiteral("--no-color")}
-            + arguments.mid(1),
+    const qsizetype words = arguments.first() == u"stash" ? 2 : 1; // of the command, before its options
+    git(arguments.first(words) + QStringList{QStringLiteral("--no-ext-diff"), QStringLiteral("--no-textconv"), QStringLiteral("--no-color")}
+            + arguments.mid(words),
         [this, request](bool, const QByteArray &output) {
             if (request == m_diffRequest)
                 m_diff->setPatch(QString::fromUtf8(output), m_root);

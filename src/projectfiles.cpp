@@ -72,3 +72,12 @@ QStringList projectFiles(const QString &folder)
     }
     return out;
 }
+
+QString pathInProject(const QString &path, const QString &folder)
+{
+    const auto inside = [&](const QString &root) { return !root.isEmpty() && path.startsWith(root.endsWith(u'/') ? root : root + u'/'); };
+    if (path.isEmpty() || folder.isEmpty() || inside(folder))
+        return path;
+    const QString real = QFileInfo(folder).canonicalFilePath();
+    return inside(real) ? QDir(folder).filePath(QDir(real).relativeFilePath(path)) : path;
+}

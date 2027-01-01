@@ -6,6 +6,7 @@
 #include "linediff.h"
 #include "listrows.h"
 #include "passwordstore.h"
+#include "projectfiles.h"
 #include "terminalview.h"
 #include "tools.h"
 
@@ -193,7 +194,7 @@ public:
             m_output->setText(output());
             m_output->setVisible(m_output->isHidden());
         } else if (const QJsonValue place = m_state[u"locations"][0]; place.isObject())
-            emit m_panel->fileRequested(place[u"path"].toString(), qMax(0, place[u"line"].toInt(1) - 1));
+            emit m_panel->fileRequested(pathInProject(QDir::cleanPath(place[u"path"].toString()), m_panel->m_project), qMax(0, place[u"line"].toInt(1) - 1));
     }
 
 private:
@@ -1156,43 +1157,35 @@ void ChatPanel::showPlan(const QJsonArray &entries)
 
 // ---- What the agent wants from Fide ----
 
-// Without links. The file may not be there yet, nor its folders. Empty if that is not known.
-static QString realPath(const QString &path)
+bool ChatPanel::isInside(const QString &path, const QString &folder)
 {
     if (!QDir::isAbsolutePath(path))
-        return {};
+        return false;
+    // The file may not be there yet, nor its folders.
     QString existing = QDir::cleanPath(path), rest;
     while (!QFileInfo::exists(existing)) {
         if (QFileInfo(existing).isSymLink()) // to something that is not there
-            return {};
+            return false;
         const QString parent = QFileInfo(existing).path();
         if (parent == existing)
-            return {};
+            return false;
         rest = u'/' + QFileInfo(existing).fileName() + rest;
         existing = parent;
     }
-    return QFileInfo(existing).canonicalFilePath() + rest;
-}
-
-bool ChatPanel::isInside(const QString &path, const QString &folder)
-{
-    const QString real = realPath(path), root = QFileInfo(folder).canonicalFilePath();
+    const QString real = QFileInfo(existing).canonicalFilePath() + rest, root = QFileInfo(folder).canonicalFilePath();
     return !root.isEmpty() && real.startsWith(root.endsWith(u'/') ? root : root + u'/');
 }
 
 QString ChatPanel::nameIn(const QString &folder, const QString &path)
 {
-    // Agents may resolve the links in the path of the project.
-    if (isInside(path, folder))
-        return QDir(QFileInfo(folder).canonicalFilePath()).relativeFilePath(realPath(path));
-    return QDir(folder).relativeFilePath(path);
+    return QDir(folder).relativeFilePath(pathInProject(path, folder));
 }
 
 void ChatPanel::asked(const QJsonValue &id, const QString &method, const QJsonObject &params)
 {
     if (method == u"session/request_permission")
         return askPermission(id, params);
-    const QString path = params[u"path"].toString();
+    const QString path = pathInProject(QDir::cleanPath(params[u"path"].toString()), m_project);
     const bool reads = method == u"fs/read_text_file", writes = method == u"fs/write_text_file";
     if (!reads && !writes)
         return m_client->refuse(id, -32601, QStringLiteral("Method not found"));

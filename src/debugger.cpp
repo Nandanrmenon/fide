@@ -4,6 +4,7 @@
 #include "lspclient.h"
 #include "managedservers.h"
 #include "processrunner.h"
+#include "projectfiles.h"
 #include "tools.h"
 
 #include <QCoreApplication>
@@ -414,7 +415,7 @@ void Debugger::readFrames()
                 path = Lsp::pathFromUri(path);
             if (!QFileInfo(path).isFile())
                 path.clear();
-            m_frames << StackFrame{frame[u"id"].toInt(), frame[u"name"].toString(), QDir::cleanPath(path),
+            m_frames << StackFrame{frame[u"id"].toInt(), frame[u"name"].toString(), pathInProject(QDir::cleanPath(path), m_folder),
                                    {qMax(0, frame[u"column"].toInt() - 1), qMax(0, frame[u"line"].toInt() - 1)}};
         }
         // Code of the project is what the user wants to see, if an error is raised deep in a library.
